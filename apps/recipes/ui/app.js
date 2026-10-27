@@ -266,34 +266,41 @@ stepsEl.addEventListener("paste", (e) => {
   steps.edited = true;
 });
 
-// Blocks pasted (paragraphs, lists, headings): after the block the caret's in (split there), not inside it
-// (a heading in a list item, a list in a list); a few words: where the caret is.
+// Blocks pasted (paragraphs, lists, headings): beside the block the caret's in, not inside it (a heading
+// in a list item, a list in a list); a few words: where the caret is. Through the browser's own
+// insertHTML, so Ctrl+Z takes the paste back: with the caret put between the blocks (after the block at
+// its end, before it at its start; after a list, wherever in it), or, inside a paragraph, the paragraph
+// replaced by its part before the caret, what's pasted, and its part after.
 function insertBlocks(html) {
   const box = document.createElement("div");
   box.innerHTML = html;
   const sel = getSelection();
   const blocks = [...box.children].some((c) => /^(P|UL|OL|H[1-6]|BLOCKQUOTE|PRE|TABLE|HR|DIV|DL)$/.test(c.tagName));
   if (!blocks || !sel.rangeCount || !stepsEl.contains(sel.anchorNode)) return document.execCommand("insertHTML", false, html);
-  const range = sel.getRangeAt(0);
-  range.deleteContents();
-  const nodes = [...box.childNodes];
-  let top = range.startContainer;
+  if (!sel.isCollapsed) document.execCommand("delete"); // (what's selected: replaced, as a paste does)
+  const caret = sel.getRangeAt(0);
+  let top = caret.startContainer;
   while (top && top.parentNode !== stepsEl && top !== stepsEl) top = top.parentNode;
-  if (!top || top === stepsEl) stepsEl.insertBefore(box, stepsEl.childNodes[range.startOffset] ?? null), box.replaceWith(...nodes);
-  else {
-    const rest = document.createRange(); // what's after the caret in its block: after what's pasted
-    rest.setStart(range.startContainer, range.startOffset);
-    rest.setEndAfter(top);
-    const tail = rest.extractContents();
-    top.after(...nodes);
-    if (tail.textContent.trim()) nodes.at(-1).after(tail);
-    if (!top.textContent.trim()) top.remove();
-  }
-  const end = document.createRange();
-  end.selectNodeContents(nodes.at(-1));
-  end.collapse(false);
+  if (!top || top === stepsEl || top.nodeType !== Node.ELEMENT_NODE) return document.execCommand("insertHTML", false, html);
+  const part = (start) => { // the block's part before (or after) the caret, as HTML; "" when there's no text in it
+    const r = document.createRange();
+    if (start) r.setStartBefore(top), r.setEnd(caret.startContainer, caret.startOffset);
+    else r.setStart(caret.startContainer, caret.startOffset), r.setEndAfter(top);
+    const holder = document.createElement("div");
+    holder.append(r.cloneContents());
+    return holder.textContent.trim() ? holder.innerHTML : "";
+  };
+  const before = part(true), after = part(false);
+  const at = document.createRange();
+  if (before && after && !/^(UL|OL|TABLE|PRE)$/.test(top.tagName)) { // inside a paragraph (a heading, a quote): split there
+    at.setStartBefore(top);
+    at.setEndAfter(top);
+    html = before + html + after;
+  } else if (!before && after) at.setStartBefore(top); // at its start: before it
+  else at.setStartAfter(top); // at its end (or in a list): after it
   sel.removeAllRanges();
-  sel.addRange(end);
+  sel.addRange(at);
+  document.execCommand("insertHTML", false, html);
 }
 
 // Typing a block's Markdown at its start, then a space: that block (as textedit does).

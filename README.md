@@ -1391,7 +1391,9 @@ a paired phone.
   as they show there, its lists, headings, bold and links (nothing else of the
   page's: no styles or scripts); Markdown pasted in ("* In a large bowl…")
   comes as the list it is. "* ", "1. ", "# " typed at a line's start make a
-  list, a numbered one, a heading; Ctrl+B, Ctrl+I.
+  list, a numbered one, a heading; Ctrl+B, Ctrl+I. A paste goes beside the
+  paragraph or list it's in (a list pasted into a list joins it); Ctrl+Z takes
+  it back.
 - A recipe: ⅛, ¼, ½, 1× or 2×, or any amount typed beside them (1.5 is one
   and a half; the servings with it: "Serves 4" → 2), as written or in metric.
   As written, a little gets a smaller measure (⅛ of ¼ cup: 1½ teaspoons; under
