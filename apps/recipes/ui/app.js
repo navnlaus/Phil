@@ -1,10 +1,12 @@
 // recipes: the recipes (../store.js), a list of them and one shown: its
-// ingredients scaled (½ to 3×) and in metric or as written (ingredients.js),
-// its steps (Markdown). A new one, or one changed: its ingredients pasted in,
-// shown beside them as they're read. On the phone too (phil's app: its
+// ingredients scaled (⅛ to 2×, or any amount typed: 1.5) and in metric or as
+// written (ingredients.js), its steps (Markdown). A new one, or one changed:
+// its ingredients pasted in, shown beside them as they're read; its steps
+// edited as they read (markdown.js, as textedit edits Markdown: a web page's
+// pasted in made Markdown), or as their Markdown. On the phone too (phil's app: its
 // Recipes, from phil's link).
 import { closeWindow, embedded, onCloseRequest, ready, tooltips } from "../engine/ui/kit.js";
-import { render as renderMarkdown } from "../engine/ui/markdown.js";
+import { render as renderMarkdown, safe, toMarkdown } from "../engine/ui/markdown.js";
 import { celsius, html, parse, plain, show } from "./ingredients.js";
 
 tooltips();
@@ -88,7 +90,9 @@ function renderRecipe() {
   const metaHtml = [serves.replace(/[<&]/g, ""), from].filter(Boolean).join(" · ");
   put(meta, "innerHTML", metaHtml);
   meta.hidden = !metaHtml;
-  for (const b of $(".rc-scale").children) b.classList.toggle("here", Number(b.dataset.scale) === state.scale);
+  const chip = [...$(".rc-scale").children].find((b) => Number(b.dataset.scale) === state.scale);
+  for (const b of $(".rc-scale").children) b.classList.toggle("here", b === chip);
+  $(".rc-scale-input").classList.toggle("here", !chip);
   for (const b of $(".rc-units").children) b.classList.toggle("here", (b.dataset.metric === "1") === state.metric);
   keyed($(".rc-ingredients"), r.ingredients.map((ing, i) => ({ ing, i })), {
     key: ({ ing, i }) => `${i}:${ing.line}`,
@@ -102,6 +106,7 @@ function renderRecipe() {
       put(li, "innerHTML", h);
     },
   });
+  $(".rc-ingredients-head").hidden = !r.ingredients.length;
   const steps = r.steps ? renderMarkdown(state.metric ? celsius(r.steps) : r.steps).html : "";
   put($(".rc-steps"), "innerHTML", steps);
   $(".rc-steps").hidden = $(".rc-steps-head").hidden = !steps;
@@ -121,9 +126,20 @@ function render() {
 for (const b of $(".rc-scale").children) {
   b.onclick = () => {
     state.scale = Number(b.dataset.scale);
+    $(".rc-scale-input").value = "";
+    $(".rc-scale-input").classList.remove("bad");
     renderRecipe();
   };
 }
+// Any amount: 1.5 (or 1,5) is one and a half; empty: as written.
+$(".rc-scale-input").addEventListener("input", (e) => {
+  const text = e.target.value.trim(), n = Number(text.replace(",", "."));
+  const ok = !text || (Number.isFinite(n) && n > 0 && n <= 100);
+  e.target.classList.toggle("bad", !ok);
+  if (!ok) return;
+  state.scale = text ? n : 1;
+  renderRecipe();
+});
 for (const b of $(".rc-units").children) {
   b.onclick = () => {
     state.metric = b.dataset.metric === "1";
@@ -160,14 +176,14 @@ function edit(r = null) {
   form.elements.servings.value = r?.servings ?? "";
   form.elements.source.value = r?.source ?? "";
   form.elements.text.value = r?.text ?? "";
-  form.elements.steps.value = r?.steps ?? "";
+  loadSteps(r?.steps ?? "");
   state.editing.was = formData();
   render();
   showRead();
   form.elements.name.focus();
 }
 
-const formData = () => Object.fromEntries(["name", "servings", "source", "text", "steps"].map((k) => [k, form.elements[k].value]));
+const formData = () => (flushSteps(), Object.fromEntries(["name", "servings", "source", "text", "steps"].map((k) => [k, form.elements[k].value])));
 const formChanged = () => state.editing && JSON.stringify(formData()) !== JSON.stringify(state.editing.was);
 
 // Leaving the form: asked first, with changes.
@@ -193,6 +209,124 @@ function showRead() {
   $(".rc-read").hidden = !rows.length;
 }
 form.elements.text.addEventListener("input", showRead);
+
+// ---------------------------------------------------------------- the steps, edited as they read
+
+const stepsEl = $(".rc-steps-edit"), stepsText = form.elements.steps;
+const steps = { mode: "view", blocks: [], edited: false }; // blocks: the Markdown's, as rendered (toMarkdown keeps the unedited ones' source)
+
+function loadSteps(md) {
+  stepsText.value = md;
+  showStepsView();
+}
+
+function showStepsView() {
+  const { html, blocks } = renderMarkdown(stepsText.value);
+  stepsEl.innerHTML = stepsText.value.trim() ? html : "";
+  Object.assign(steps, { mode: "view", blocks, edited: false });
+  stepsEl.hidden = false;
+  stepsText.hidden = true;
+  showStepsMode();
+}
+
+function showStepsCode() {
+  flushSteps();
+  steps.mode = "code";
+  stepsEl.hidden = true;
+  stepsText.hidden = false;
+  showStepsMode();
+}
+
+// What was edited as it reads, into the Markdown.
+function flushSteps() {
+  if (steps.mode !== "view" || !steps.edited) return;
+  const md = toMarkdown(stepsEl, steps.blocks);
+  stepsText.value = md.trim() ? md : "";
+  steps.blocks = renderMarkdown(stepsText.value).blocks;
+  steps.edited = false;
+}
+
+function showStepsMode() {
+  for (const b of $(".rc-steps-mode").children) b.classList.toggle("here", b.dataset.mode === steps.mode);
+}
+for (const b of $(".rc-steps-mode").children) b.onclick = () => b.dataset.mode !== steps.mode && (b.dataset.mode === "view" ? showStepsView() : showStepsCode());
+
+document.execCommand("defaultParagraphSeparator", false, "p");
+stepsEl.addEventListener("input", () => (steps.edited = true));
+
+// Pasted: a web page's (its HTML, only what shows: markdown.js's safe()), or text, read as Markdown
+// ("* In a large bowl…" a list). HTML that's only lines (an editor's) with Markdown in them: the Markdown.
+stepsEl.addEventListener("paste", (e) => {
+  e.preventDefault();
+  const pastedHtml = e.clipboardData.getData("text/html"), text = e.clipboardData.getData("text/plain");
+  const structured = /<(ul|ol|li|h[1-6]|p|strong|b|em|i|a|table|blockquote|br)\b/i.test(pastedHtml);
+  const markdownish = /^\s*([-*+]\s|\d+[.)]\s|#{1,6}\s|>\s)/m.test(text);
+  const html = pastedHtml && (structured || !markdownish) ? safe(pastedHtml.replace(/<!--[\s\S]*?-->/g, "")) : renderMarkdown(text).html;
+  insertBlocks(html.replace(/\sdata-(block|made)="[^"]*"/g, ""));
+  steps.edited = true;
+});
+
+// Blocks pasted (paragraphs, lists, headings): after the block the caret's in (split there), not inside it
+// (a heading in a list item, a list in a list); a few words: where the caret is.
+function insertBlocks(html) {
+  const box = document.createElement("div");
+  box.innerHTML = html;
+  const sel = getSelection();
+  const blocks = [...box.children].some((c) => /^(P|UL|OL|H[1-6]|BLOCKQUOTE|PRE|TABLE|HR|DIV|DL)$/.test(c.tagName));
+  if (!blocks || !sel.rangeCount || !stepsEl.contains(sel.anchorNode)) return document.execCommand("insertHTML", false, html);
+  const range = sel.getRangeAt(0);
+  range.deleteContents();
+  const nodes = [...box.childNodes];
+  let top = range.startContainer;
+  while (top && top.parentNode !== stepsEl && top !== stepsEl) top = top.parentNode;
+  if (!top || top === stepsEl) stepsEl.insertBefore(box, stepsEl.childNodes[range.startOffset] ?? null), box.replaceWith(...nodes);
+  else {
+    const rest = document.createRange(); // what's after the caret in its block: after what's pasted
+    rest.setStart(range.startContainer, range.startOffset);
+    rest.setEndAfter(top);
+    const tail = rest.extractContents();
+    top.after(...nodes);
+    if (tail.textContent.trim()) nodes.at(-1).after(tail);
+    if (!top.textContent.trim()) top.remove();
+  }
+  const end = document.createRange();
+  end.selectNodeContents(nodes.at(-1));
+  end.collapse(false);
+  sel.removeAllRanges();
+  sel.addRange(end);
+}
+
+// Typing a block's Markdown at its start, then a space: that block (as textedit does).
+stepsEl.addEventListener("keydown", (e) => {
+  const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (ctrl && k === "b") document.execCommand("bold");
+  else if (ctrl && k === "i") document.execCommand("italic");
+  else if (e.key === " " && !ctrl && markdownShortcut()) { /* done */ }
+  else return;
+  e.preventDefault();
+  steps.edited = true;
+});
+function markdownShortcut() {
+  const sel = getSelection();
+  if (!sel.isCollapsed || sel.anchorNode?.nodeType !== Node.TEXT_NODE) return false;
+  const block = sel.anchorNode.parentElement.closest("p, div, h1, h2, h3, h4, h5, h6, li");
+  if (!block || !stepsEl.contains(block) || block.closest("pre")) return false;
+  const range = document.createRange();
+  range.setStart(block, 0);
+  range.setEnd(sel.anchorNode, sel.anchorOffset);
+  const before = range.toString();
+  let command;
+  if (/^#{1,6}$/.test(before)) command = ["formatBlock", `h${before.length}`];
+  else if (/^[-*+]$/.test(before) && block.tagName !== "LI") command = ["insertUnorderedList"];
+  else if (/^\d+[.)]$/.test(before) && block.tagName !== "LI") command = ["insertOrderedList"];
+  else if (before === ">") command = ["formatBlock", "blockquote"];
+  else return false;
+  sel.removeAllRanges();
+  sel.addRange(range);
+  document.execCommand("delete");
+  document.execCommand(command[0], false, command[1]);
+  return true;
+}
 
 form.onsubmit = async (e) => {
   e.preventDefault();
@@ -224,7 +358,7 @@ function close() {
 }
 
 document.addEventListener("keydown", (e) => {
-  const typing = e.target.closest("input, textarea");
+  const typing = e.target.closest("input, textarea, [contenteditable]");
   if (e.key === "Escape") {
     if (typing === $(".rc-filter") && state.filter) return;
     e.preventDefault();

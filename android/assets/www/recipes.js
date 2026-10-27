@@ -1,6 +1,6 @@
 // Recipes on the phone: the PC's (recipes', through phil's link; the app keeps
 // them, Serve's /recipes/list, for when the PC's away), a list of them, and
-// one over it: its ingredients scaled (½ to 3×) and in metric or as written
+// one over it: its ingredients scaled (⅛ to 2×, or any amount typed: 1.5) and in metric or as written
 // (ingredients.js, recipes' own), its steps. Added and changed on the PC.
 import { celsius, html, plain, show } from "./ingredients.js";
 import { render as renderMarkdown } from "./markdown.js";
@@ -100,6 +100,8 @@ function openRecipe(id) {
   if (!r.shown) history.pushState({ recipes: true, recipe: id }, "");
   r.shown = id;
   r.scale = 1;
+  $("#recipe .rc-scale-input").value = "";
+  $("#recipe .rc-scale-input").classList.remove("bad");
   renderRecipe();
   $("#recipe").hidden = false;
   $("#recipe .rc-page").scrollTop = 0;
@@ -121,7 +123,9 @@ function renderRecipe() {
   put($("#recipe .rc-title"), "textContent", x.name);
   const host = x.source ? x.source.replace(/^https?:\/\/(www\.)?/, "").replace(/[/?#].*$/, "") : "";
   put($("#recipe .rc-meta"), "innerHTML", [x.servings && esc(`Serves ${scaledServings(x.servings, r.scale)}`), host && `<a href="${esc(x.source)}">${esc(host)}</a>`].filter(Boolean).join(" · "));
-  for (const b of $("#recipe .rc-scale").children) b.classList.toggle("here", Number(b.dataset.scale) === r.scale);
+  const chip = [...$("#recipe .rc-scale").children].find((b) => Number(b.dataset.scale) === r.scale);
+  for (const b of $("#recipe .rc-scale").children) b.classList.toggle("here", b === chip);
+  $("#recipe .rc-scale-input").classList.toggle("here", !chip);
   const metric = $("#recipe .rc-metric");
   metric.classList.toggle("on", r.metric);
   metric.setAttribute("aria-checked", String(r.metric));
@@ -143,9 +147,20 @@ function renderRecipe() {
 for (const b of $("#recipe .rc-scale").children) {
   b.onclick = () => {
     r.scale = Number(b.dataset.scale);
+    $("#recipe .rc-scale-input").value = "";
+    $("#recipe .rc-scale-input").classList.remove("bad");
     renderRecipe();
   };
 }
+// Any amount: 1.5 (or 1,5) is one and a half; empty: as written.
+$("#recipe .rc-scale-input").addEventListener("input", (e) => {
+  const text = e.target.value.trim(), n = Number(text.replace(",", "."));
+  const ok = !text || (Number.isFinite(n) && n > 0 && n <= 100);
+  e.target.classList.toggle("bad", !ok);
+  if (!ok) return;
+  r.scale = text ? n : 1;
+  renderRecipe();
+});
 $("#recipe .rc-metric").onclick = () => {
   r.metric = !r.metric;
   try {

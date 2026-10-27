@@ -12,7 +12,8 @@
 // paragraph doesn't reformat the rest of the file. HTML, reference definitions
 // and footnotes can't be edited in place (their source stays as it is).
 //
-// textedit shows Markdown with it, and phil's terminal vu's pages (apps/phil/ui/blocks.js).
+// textedit shows Markdown with it, and phil's terminal vu's pages (apps/phil/ui/blocks.js);
+// recipes edits a recipe's steps with it.
 
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
@@ -81,8 +82,8 @@ const UNSEEN = /[\s\x00-\x1f]/g; // (what a browser skips in a link's scheme)
 let inert; // a document where nothing loads or runs: HTML is taken apart there
 const scratch = () => (inert ??= document.implementation.createHTMLDocument("")).createElement("div");
 
-/** `html` with only what shows: no scripts, handlers, frames, forms or styles; links to pages, pictures through resolve(). */
-function safe(html, ctx = null) {
+/** `html` with only what shows: no scripts, handlers, frames, forms or styles; links to pages, pictures through resolve(). (recipes': HTML pasted in.) */
+export function safe(html, ctx = null) {
   const box = scratch();
   box.innerHTML = html;
   sanitize(box, ctx);

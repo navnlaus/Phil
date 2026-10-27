@@ -31,6 +31,10 @@ textarea { resize: vertical; font: 13px/1.5 var(--mono, ui-monospace, monospace)
 .rc-meta a { color: var(--accent); }
 .rc-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 18px; user-select: none; }
 .rc-spacer { flex: 1; }
+.rc-times { display: flex; align-items: center; gap: 4px; color: var(--text-dim); }
+.rc-times input { width: 4.5em; height: 30px; padding: 0 8px; }
+.rc-times input.here { border-color: var(--accent); color: var(--accent); }
+.rc-times input.bad { border-color: var(--danger, #e5534b); }
 .seg { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--bg-raised); }
 .seg button { height: 26px; padding: 0 11px; border: 0; border-radius: 6px; color: var(--text-dim); }
 .seg button.here { background: var(--accent-bg); color: var(--accent); }
@@ -58,4 +62,10 @@ textarea { resize: vertical; font: 13px/1.5 var(--mono, ui-monospace, monospace)
 .rc-read td.u { white-space: nowrap; color: var(--text-dim); }
 .rc-read tr.sub td { font-weight: 700; color: var(--text-dim); padding-top: 10px; }
 .rc-read tr.plain td.i { color: var(--text-dim); font-style: italic; }
+.rc-steps-field { display: flex; flex-direction: column; gap: 5px; }
+.rc-steps-label { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; font-size: 13px; font-weight: 600; }
+.rc-steps-label .hint { font-weight: 400; }
+.rc-steps-edit { min-height: 180px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-raised); outline: none; user-select: text; }
+.rc-steps-edit:focus { border-color: var(--accent); }
+.rc-steps-edit:empty::before { content: "Paste or write the steps"; color: var(--text-dim); }
 .rc-form-buttons { display: flex; justify-content: flex-end; gap: 8px; }

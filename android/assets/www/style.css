@@ -309,7 +309,11 @@ body.editing { overflow: hidden; }
 .rc-meta:empty { display: none; }
 .rc-meta a, .rc-ings a { color: var(--accent); }
 .rc-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 0 8px; user-select: none; -webkit-user-select: none; }
-.rc-scale button { padding: 0 11px; }
+.rc-scale button { padding: 0 10px; }
+.rc-times { display: flex; align-items: center; gap: 4px; color: var(--text-dim); font-size: 14px; }
+.rc-times input { width: 3.6em; height: 34px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--border); border-radius: 17px; background: none; color: var(--text); font-size: 14px; text-align: center; user-select: text; -webkit-user-select: text; }
+.rc-times input.here { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
+.rc-times input.bad { border-color: var(--danger, #e5534b); }
 .rc-metric-row { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .rc-ings { display: grid; grid-template-columns: max-content 1fr; column-gap: 10px; margin: 0; padding: 0; list-style: none; }
 .rc-ings li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); font-size: 15px; line-height: 1.35; }

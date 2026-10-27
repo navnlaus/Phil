@@ -144,15 +144,15 @@ function densityOf(item) {
   return null;
 }
 
-/** "2¼", "⅓", "1.5" (decimals where no fraction comes close). */
-export function fraction(n) {
+/** "2¼", "⅓", "1.5" (decimals where no fraction comes close; `loose`: the closest fraction, a spoon's). */
+export function fraction(n, { loose = false } = {}) {
   if (n == null || !Number.isFinite(n)) return "";
   const whole = Math.floor(n + 1e-9), part = n - whole;
   if (part < 0.03) return String(whole);
   if (part > 0.97) return String(whole + 1);
-  const glyphs = [[1 / 8, "⅛"], [1 / 4, "¼"], [1 / 3, "⅓"], [3 / 8, "⅜"], [1 / 2, "½"], [5 / 8, "⅝"], [2 / 3, "⅔"], [3 / 4, "¾"], [7 / 8, "⅞"]];
+  const glyphs = [...(whole ? [] : [[1 / 16, "1/16"]]), [1 / 8, "⅛"], [1 / 4, "¼"], [1 / 3, "⅓"], [3 / 8, "⅜"], [1 / 2, "½"], [5 / 8, "⅝"], [2 / 3, "⅔"], [3 / 4, "¾"], [7 / 8, "⅞"]];
   const [v, g] = glyphs.reduce((best, x) => (Math.abs(x[0] - part) < Math.abs(best[0] - part) ? x : best));
-  if (Math.abs(v - part) > 0.04) return String(Math.round(n * 100) / 100);
+  if (Math.abs(v - part) > 0.04 && !loose) return String(Math.round(n * 100) / 100);
   return (whole ? String(whole) : "") + g;
 }
 
@@ -195,7 +195,19 @@ export function show(ing, { scale = 1, toMetric = false } = {}) {
       return { amount: y && y.unit === x.unit ? `${decimal(x.amount)}–${decimal(y.amount)}` : decimal(x.amount), unit: x.unit, item: ing.item, converted: true };
     }
   }
-  return { amount: range(fraction), unit: unitWord(ing, b ?? a), item: ing.unit ? ing.item : counted(ing.item, ing.amountTo ?? ing.amount, b ?? a), converted: false };
+  // Scaled down: a smaller measure for a little (under ¼ cup: tablespoons; under one: teaspoons).
+  let unit = ing.unit, typed = ing.unitText, x = a, y = b;
+  const long = typed && !ABBREVIATIONS.has(typed.toLowerCase());
+  if (scale < 1 && unit === "cup" && (y ?? x) < 0.25 - 1e-9) [unit, typed, x, y] = ["tbsp", long ? "tablespoons" : "tbsp", x * 16, y != null ? y * 16 : null];
+  if (scale < 1 && unit === "tbsp" && (y ?? x) < 1 - 1e-9) [unit, typed, x, y] = ["tsp", long ? "teaspoons" : "tsp", x * 3, y != null ? y * 3 : null];
+  const spoon = SPOONS.has(unit);
+  // Cups that no fraction measures (9/16): the quarter cups, and tablespoons for the rest ("½ cup + 1 tbsp").
+  if (unit === "cup" && y == null && !/^\d*[¼½¾⅓⅔⅛⅜⅝⅞]?$/.test(fraction(x))) {
+    const cups = Math.floor(x * 4 + 1e-9) / 4, tbsp = (x - cups) * 16;
+    return { amount: fraction(cups) || "0", unit: `${unitWord(unit, typed, cups || 1)} + ${fraction(tbsp, { loose: true })} tbsp`, item: ing.item, converted: false };
+  }
+  const amount = y != null ? `${fraction(x, { loose: spoon })}–${fraction(y, { loose: spoon })}` : fraction(x, { loose: spoon });
+  return { amount, unit: unitWord(unit, typed, y ?? x), item: ing.unit ? ing.item : counted(ing.item, ing.amountTo ?? ing.amount, y ?? x), converted: false };
 }
 
 // What's counted ("2 eggs"), one or more of it now: "1 egg", "2 eggs". Only its first word, and only when it crosses one.
@@ -209,11 +221,10 @@ function counted(item, was, now) {
 }
 
 // The unit as it was written, singular or plural for the amount now ("1½ teaspoons", "¾ teaspoon").
-function unitWord(ing, n) {
-  const typed = ing.unitText;
+function unitWord(unit, typed, n) {
   if (!typed) return "";
   if (ABBREVIATIONS.has(typed.toLowerCase()) || typed === typed.toUpperCase()) return typed; // (an abbreviation: as it is)
-  const w = typed.toLowerCase(), words = UNITS[ing.unit]?.words ?? [];
+  const w = typed.toLowerCase(), words = UNITS[unit]?.words ?? [];
   const one = w.endsWith("s") && words.includes(w.slice(0, -1)) ? w.slice(0, -1) : w.endsWith("es") && words.includes(w.slice(0, -2)) ? w.slice(0, -2) : w;
   const many = words.find((x) => x === `${one}s` || x === `${one}es`) ?? one;
   return n > 1 ? many : one;

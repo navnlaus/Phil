@@ -34,9 +34,10 @@
       <h1 class="rc-name"></h1>
       <p class="rc-meta hint"></p>
       <div class="rc-tools">
-        <div class="seg rc-scale" title="How much: half, as written, double…">
-          <button type="button" data-scale="0.5">½</button><button type="button" data-scale="1">1×</button><button type="button" data-scale="1.5">1½×</button><button type="button" data-scale="2">2×</button><button type="button" data-scale="3">3×</button>
+        <div class="seg rc-scale" title="How much: an eighth, a quarter, half, as written, double">
+          <button type="button" data-scale="0.125">⅛</button><button type="button" data-scale="0.25">¼</button><button type="button" data-scale="0.5">½</button><button type="button" data-scale="1">1×</button><button type="button" data-scale="2">2×</button>
         </div>
+        <label class="rc-times" title="Any amount: 1.5 is one and a half, 0.75 three quarters">× <input class="rc-scale-input" type="text" inputmode="decimal" placeholder="1.5" autocomplete="off" spellcheck="false" aria-label="How much"></label>
         <div class="seg rc-units">
           <button type="button" data-metric="0">As written</button><button type="button" data-metric="1">Metric</button>
         </div>
@@ -44,7 +45,7 @@
         <button type="button" class="rc-edit" title="Change it (E)">Edit</button>
         <button type="button" class="rc-delete">Delete</button>
       </div>
-      <h3 class="heading">Ingredients</h3>
+      <h3 class="heading rc-ingredients-head">Ingredients</h3>
       <ul class="rc-ingredients"></ul>
       <h3 class="heading rc-steps-head">Steps</h3>
       <div class="rc-steps markdown"></div>
@@ -65,7 +66,12 @@
           <table><tbody></tbody></table>
         </div>
       </div>
-      <label>Steps <span class="hint">optional; Markdown</span><textarea name="steps" rows="8"></textarea></label>
+      <div class="rc-steps-field">
+        <div class="rc-steps-label"><span>Steps <span class="hint">optional; paste a web page's (or Markdown), or write them: "* " a list, "1. " numbered, "# " a heading; Ctrl+B, Ctrl+I</span></span>
+          <div class="seg rc-steps-mode"><button type="button" data-mode="view" class="here">Text</button><button type="button" data-mode="code">Markdown</button></div></div>
+        <article class="rc-steps-edit markdown" contenteditable="true" spellcheck="true" aria-label="Steps"></article>
+        <textarea name="steps" rows="10" hidden></textarea>
+      </div>
       <div class="rc-form-buttons">
         <button type="button" class="rc-cancel">Cancel</button>
         <button type="submit" class="primary">Save</button>

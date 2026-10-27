@@ -61,7 +61,7 @@ quickly. The engine keeps running after its last window closes.
   Cameras; see [camview](#camview)).
 - **recipes**, your recipes: `recipes`, each with its ingredients pasted in
   as they're written and read as amounts, units and what they are, shown
-  halved, doubled (or 1½, 3×) and in metric; on a paired phone too (phil's
+  from an eighth to double (or any amount: 1.5) and in metric; on a paired phone too (phil's
   sidebar: Recipes; see [recipes](#recipes)).
 - **phil-editor** (`ed` with `alias ed=phil-editor`): the right editor for a
   file, jsonedit for JSON and textedit for other text. Typed in phil's terminal
@@ -570,8 +570,8 @@ and over [Tailscale](https://tailscale.com) away from it.
   repeat, Next up). The PC's songs stream through the pinned link (a proxy on
   127.0.0.1, for the player); their covers are musicview's, kept on the phone.
 - Recipes on the phone: "Recipes" in the app's bar. This PC's (recipes'),
-  kept on the phone for when the PC's away; a tap opens one: ½ to 3×, and
-  Metric (kept as set). They're added and changed on the PC.
+  kept on the phone for when the PC's away; a tap opens one: ⅛ to 2× or any
+  amount typed (1.5), and Metric (kept as set). They're added and changed on the PC.
 - Cameras on the phone: "Cams" in the app's bar. camview's cameras, a live
   tile each (its small stream; only the tiles on the screen play), filling the
   screen (no bar, the status bar hidden: Back goes to the files); a tap shows
@@ -1371,8 +1371,8 @@ Your recipes, in phil's sidebar (Recipes) or on their own (`recipes`), and on
 a paired phone.
 
 - New recipe (Ctrl+N): its name, how many it serves, where it's from (a web
-  address), its ingredients and its steps (Markdown, optional). The
-  ingredients are pasted in as they're written, one a line, bulleted or not:
+  address), its ingredients and its steps (optional). The ingredients are
+  pasted in as they're written, one a line, bulleted or not:
 
   ```
   * 2 1/4 cups [all purpose flour](https://…)
@@ -1386,8 +1386,17 @@ a paired phone.
   (cups, tbsp, tsp, oz, lb, g, ml, dl, sticks, pinches…) and what it is, its
   links kept; beside them as they're pasted, how they're read. A line with no
   amount stays as it is ("salt to taste"); one ending in ":" is a heading.
-- A recipe: ½, 1×, 1½×, 2× or 3× (the servings with it: "Serves 4" → 2), as
-  written or in metric. Metric: what's weighed in grams (a cup of flour 125 g,
+- The steps are edited as they read, as textedit edits Markdown, and kept as
+  Markdown (Text / Markdown switches to it). A web page's steps pasted in come
+  as they show there, its lists, headings, bold and links (nothing else of the
+  page's: no styles or scripts); Markdown pasted in ("* In a large bowl…")
+  comes as the list it is. "* ", "1. ", "# " typed at a line's start make a
+  list, a numbered one, a heading; Ctrl+B, Ctrl+I.
+- A recipe: ⅛, ¼, ½, 1× or 2×, or any amount typed beside them (1.5 is one
+  and a half; the servings with it: "Serves 4" → 2), as written or in metric.
+  As written, a little gets a smaller measure (⅛ of ¼ cup: 1½ teaspoons; under
+  ¼ cup, tablespoons; under one, teaspoons), spoons round to the nearest ⅛,
+  and cups no fraction measures get tablespoons ("½ cup + 1 tbsp"). Metric: what's weighed in grams (a cup of flour 125 g,
   of sugar 200 g, of butter 227 g, and so on for the usual baking things;
   ounces and pounds too), liquids in millilitres (a US cup is 236.6 ml),
   teaspoons and tablespoons kept (5 and 15 ml) unless the weight's known;
