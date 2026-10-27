@@ -7,6 +7,7 @@
 <title>phil</title>
 <!-- phil's look as on the PC: its shared styles, these, then the theme in use (which wins). -->
 <link rel="stylesheet" href="/theme/base.css" id="theme-base">
+<link rel="stylesheet" href="/ui/markdown.css">
 <link rel="stylesheet" href="/ui/style.css">
 <link rel="stylesheet" href="/theme/theme.css" id="theme">
 </head>
@@ -106,10 +107,32 @@
     <div id="viewer-body"></div>
     <div id="viewer-foot"><span id="viewer-name"></span><button id="viewer-action"></button></div>
   </div>
+  <!-- A text file, edited (editor.js): Markdown as it reads, or its code. -->
+  <div id="editor" hidden>
+    <div class="ed-top">
+      <button id="ed-close" class="icon" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <span class="ed-title"><span id="ed-name"></span><span id="ed-dirty" hidden aria-label="Unsaved changes">●</span><span id="ed-note"></span></span>
+      <div id="ed-switch" class="seg" hidden><button data-mode="view">Text</button><button data-mode="code">Code</button></div>
+      <button id="ed-save">Save</button>
+    </div>
+    <textarea id="ed-text" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Text"></textarea>
+    <article id="ed-md" class="markdown" contenteditable="true" spellcheck="true" hidden></article>
+    <div id="ed-tools" hidden>
+      <button data-tool="heading" aria-label="Heading">H</button>
+      <button data-tool="bold" aria-label="Bold"><b>B</b></button>
+      <button data-tool="italic" aria-label="Italic"><i>I</i></button>
+      <button data-tool="strike" aria-label="Strikethrough"><s>S</s></button>
+      <button data-tool="list" aria-label="List"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1" fill="currentColor"/><circle cx="4.5" cy="12" r="1" fill="currentColor"/><circle cx="4.5" cy="18" r="1" fill="currentColor"/></svg></button>
+      <button data-tool="numbered" aria-label="Numbered list"><svg viewBox="0 0 24 24"><path d="M10 6h10M10 12h10M10 18h10M4 4.5h1.5V9M4 9h3M4 14.5h3l-3 4h3"/></svg></button>
+      <button data-tool="quote" aria-label="Quote"><svg viewBox="0 0 24 24"><path d="M5 6v12M10 8h9M10 12h9M10 16h6"/></svg></button>
+      <button data-tool="link" aria-label="Link"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></button>
+    </div>
+  </div>
   <div id="toast" hidden></div>
 <script src="/ui/app.js" type="module"></script>
 <script src="/ui/music.js" type="module"></script>
 <script src="/ui/cams.js" type="module"></script>
 <script src="/ui/transfers.js" type="module"></script>
+<script src="/ui/editor.js" type="module"></script>
 </body>
 </html>

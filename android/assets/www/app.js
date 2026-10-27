@@ -5,9 +5,10 @@
 // are kept on the phone.
 //
 // A tap opens a folder, shows a picture (swipe for the next), plays a video
-// or a song (the next one in the folder after it), and opens anything else
-// (the phone's: in the app for it; the PC's: saved to the phone first). A
-// long press: what else can be done with it (Open with…, Send to PC, Save to
+// or a song (the next one in the folder after it), edits a text file
+// (editor.js: Markdown as it reads), and opens anything else (the phone's: in
+// the app for it; the PC's: saved to the phone first). A long press: what
+// else can be done with it (Open with…, Edit as text, Send to PC, Save to
 // phone). The + on a PC folder sends files from the phone into it. Back goes
 // back.
 
@@ -238,6 +239,7 @@ function pump() {
 function activate(e) {
   if (e.kind === "dir") return open(state.side, e.path);
   if (VIEWED.has(e.kind)) return view(e);
+  if (e.kind === "file" && globalThis.philEditor?.isText(e.name)) return globalThis.philEditor.open(state.side, e);
   if (state.side === "phone") return globalThis.Phil?.openFile(e.path);
   actions(e);
 }
@@ -247,6 +249,7 @@ function actions(e) {
   const side = state.side, list = [];
   if (e.kind === "dir") list.push(["Open", () => open(side, e.path)]);
   else if (VIEWED.has(e.kind)) list.push([e.kind === "image" ? "Show" : "Play", () => view(e)]);
+  if (e.kind === "file") list.push([globalThis.philEditor?.isText(e.name) ? "Edit" : "Edit as text", () => globalThis.philEditor?.open(side, e)]);
   if (side === "phone" && e.kind !== "dir") {
     list.push(["Open with…", () => globalThis.Phil?.openFile(e.path)]);
     if (state.pc.reachable) list.push([`Send to ${state.pc.name}`, () => sendToPc(e)]);
@@ -541,6 +544,7 @@ globalThis.philFiles = {
   where: () => ({ side: state.side, path: state.path, pcPaired: state.pc.paired }),
   reread: () => state.path && $("#viewer").hidden && open(state.side, state.path, { push: false, scroll: false }),
   openPhone: (path) => path && open("phone", path),
+  toast, // (editor.js)
 };
 // Back in the app (all files allowed meanwhile, the PC paired): looked at again.
 globalThis.philResumed = () => {

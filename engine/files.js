@@ -3,6 +3,8 @@
 //   GET /api/file?path=   read()
 //   PUT /api/file         write()
 //   POST /api/open        { path }: opens the file with its default app
+// (read and write are phil's phone link's too, link.js: the app's editor, with
+// no root saves)
 import { basename, dirname, join } from "@std/path";
 import { documentMarkdown, documentType, isDocument } from "./documents.js";
 import { httpError, json } from "./http.js";
@@ -28,7 +30,7 @@ function absolute(path) {
 // { path, text, mtime }, or { path, missing: true } for a file to be created.
 // A document (Word, RTF, ...: documents.js) comes as Markdown, for reading,
 // with `document`: what kind it is.
-async function read(path) {
+export async function read(path) {
   let stat;
   try {
     stat = await Deno.stat(path);
@@ -120,8 +122,8 @@ export function encode(text, encoding = "utf-8", bom = false) {
 // 409, unless `force`. Written to a temporary file then renamed over the old
 // one, keeping its permissions, so the file is never half-written. A file you
 // can't write (root's) is saved with sudo (sudoWrite): 401 when that needs
-// the password, which comes back as `sudo`.
-async function write({ path, text, mtime = null, force = false, sudo, encoding, bom }) {
+// the password, which comes back as `sudo`; not with `root: false` (403).
+export async function write({ path, text, mtime = null, force = false, sudo, encoding, bom }, { root = true } = {}) {
   absolute(path);
   if (typeof text !== "string") throw httpError(400, "text required");
   if (encoding !== undefined && !ENCODINGS.includes(encoding)) throw httpError(400, `encoding: one of ${ENCODINGS.join(", ")}`);
@@ -150,6 +152,7 @@ async function write({ path, text, mtime = null, force = false, sudo, encoding, 
   } catch (err) {
     await Deno.remove(tmp).catch(() => {});
     if (!(err instanceof Deno.errors.PermissionDenied)) throw err;
+    if (!root) throw httpError(403, `${basename(real)} can't be written here (it's root's)`);
     await sudoWrite(real, bytes, sudo);
   }
   wrote(real);

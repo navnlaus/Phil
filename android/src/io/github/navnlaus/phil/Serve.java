@@ -27,6 +27,9 @@ import org.json.JSONObject;
 //   /phone/...            the phone's own files (Local), their thumbnails (Thumbs)
 //   /pc/...               the PC's (link.js's /m/...), through the pinned link
 //                         (Net); their thumbnails kept here (Thumbs)
+//                         (/phone/text, /pc/text: a text file for the editor;
+//                         saved through MainActivity's saveText, a request's
+//                         body not being had here)
 //   /music/...            the music's (MusicService, music.js)
 //   /cams/...             the cameras' (Cams, cams.js): their list, their video
 //                         (straight from them, or through the PC), pan and tilt
@@ -129,6 +132,8 @@ final class Serve {
                 File f = new File(param(u, "path"));
                 return f.isFile() ? file(f, headers) : error(404, "No such file");
             }
+            case "text":
+                return json(Local.readText(new File(param(u, "path"))));
             default:
                 return error(404, "Not found");
         }
@@ -185,6 +190,8 @@ final class Serve {
                 return json(Net.call(store, "GET", "/m/api/summary?path=" + Uri.encode(param(u, "path")), null));
             case "audio":
                 return json(Net.call(store, "GET", "/m/api/audio?path=" + Uri.encode(param(u, "path")), null));
+            case "text":
+                return json(Net.call(store, "GET", "/m/api/text?path=" + Uri.encode(param(u, "path")), null));
             case "thumb": { // a thumbnail phil there may have to make: kept here by the file's path, size and time
                 String path = param(u, "path");
                 File t = thumbs.pc(Thumbs.pcName(path, num(u, "size"), num(u, "mtime")), (o) -> fetch("/m/thumb?path=" + Uri.encode(path), o));

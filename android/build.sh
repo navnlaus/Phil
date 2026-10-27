@@ -45,7 +45,7 @@ done < libs.txt
 # another, for testing updates). With the app's files changed and not committed yet:
 # the count they'll have (one more), so a phone with the last commit's is offered it.
 code=${PHIL_ANDROID_VERSION:-$(git rev-list --count HEAD 2>/dev/null || echo 1)}
-if [[ -z ${PHIL_ANDROID_VERSION:-} ]] && [[ -n $(git status --porcelain -- . ../themes/base.css ../themes/overlay.css ../apps/musicview/somafm.json 2>/dev/null | grep -v ' build/') ]]; then
+if [[ -z ${PHIL_ANDROID_VERSION:-} ]] && [[ -n $(git status --porcelain -- . ../themes/base.css ../themes/overlay.css ../apps/musicview/somafm.json ../engine/ui/markdown.js ../engine/ui/markdown.css 2>/dev/null | grep -v ' build/') ]]; then
   code=$((code + 1))
 fi
 name="1.0.$code"
@@ -55,13 +55,15 @@ rm -rf "$out/classes" "$out/dex" "$out/gen" "$out"/*.apk "$out/res.zip"
 mkdir -p "$out/classes" "$out/dex" "$out/gen"
 
 # The assets, with phil's look built in (the shared styles and the default theme,
-# from themes/: what the light phil wears until it has the PC's).
+# from themes/: what the light phil wears until it has the PC's), and textedit's
+# Markdown (engine/ui/markdown.*).
 rm -rf "$out/assets"
 mkdir -p "$out/assets"
 cp -r assets/. "$out/assets/"
 cp ../themes/base.css "$out/assets/www/theme-base.css"
 cp ../themes/overlay.css "$out/assets/www/theme-theme.css"
 cp ../apps/musicview/somafm.json "$out/assets/www/somafm.json" # (the radio, with no PC in reach)
+cp ../engine/ui/markdown.js ../engine/ui/markdown.css "$out/assets/www/" # (the editor's Markdown, as textedit's: editor.js)
 
 "$bt/aapt2" compile --dir res -o "$out/res.zip"
 "$bt/aapt2" link -I "$jar" --manifest AndroidManifest.xml -A "$out/assets" \

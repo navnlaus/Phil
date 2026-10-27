@@ -341,6 +341,23 @@ public class MainActivity extends Activity {
         }
 
         // The newer app the PC has: downloaded and installed (Android asks first).
+        // A text file saved, from the editor (editor.js): on the phone (Local), or on the PC; answers {path, mtime} or {error, status}.
+        @JavascriptInterface public void saveText(String id, String side, String json) {
+            new Thread(() -> {
+                JSONObject out;
+                try {
+                    JSONObject body = new JSONObject(json);
+                    out = "pc".equals(side) ? Net.call(store, "PUT", "/m/api/text", body) : Local.writeText(body);
+                } catch (Exception e) {
+                    out = new JSONObject();
+                    try {
+                        out.put("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()).put("status", e instanceof Net.Answer ? ((Net.Answer) e).status : 502);
+                    } catch (Exception ignored) { /* (can't be) */ }
+                }
+                callback(id, out);
+            }).start();
+        }
+
         @JavascriptInterface public void update() {
             Updater.install(MainActivity.this);
         }

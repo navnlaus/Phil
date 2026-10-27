@@ -24,7 +24,9 @@ import org.json.JSONObject;
 // as phil's server lists them (name, path, kind, size, mtime; folders first),
 // and a folder's summary for its tile (folders.js's: how many files and
 // folders, their size, and its first four pictures, or its first subfolders'
-// when it has too few), from the thumbnails made here (Thumbs).
+// when it has too few), from the thumbnails made here (Thumbs). And a text
+// file read and saved for the editor (editor.js), as textedit does on the PC
+// (engine/files.js: its encoding and BOM kept; not saved over a newer one).
 final class Local {
     private Local() {}
 
@@ -231,5 +233,78 @@ final class Local {
             return f;
         }
         return null;
+    }
+
+    // ---------------------------------------------------------------- text, for the editor
+
+    private static final long MAX_TEXT = 16L * 1024 * 1024;
+
+    // {path, text, mtime, encoding, bom}: UTF-8 (with or without a BOM) or UTF-16 with one; 415 when it isn't text.
+    static JSONObject readText(File f) throws Exception {
+        if (!f.exists()) throw new Net.Answer(404, "No such file");
+        if (!f.isFile()) throw new Net.Answer(400, f.getName() + " isn't a file");
+        if (f.length() > MAX_TEXT) throw new Net.Answer(413, f.getName() + " is too large to edit here (over 16 MB)");
+        byte[] b = java.nio.file.Files.readAllBytes(f.toPath());
+        String encoding = "utf-8";
+        int skip = 0;
+        if (b.length >= 3 && (b[0] & 0xff) == 0xef && (b[1] & 0xff) == 0xbb && (b[2] & 0xff) == 0xbf) skip = 3;
+        else if (b.length >= 2 && (b[0] & 0xff) == 0xff && (b[1] & 0xff) == 0xfe) {
+            encoding = "utf-16le";
+            skip = 2;
+        } else if (b.length >= 2 && (b[0] & 0xff) == 0xfe && (b[1] & 0xff) == 0xff) {
+            encoding = "utf-16be";
+            skip = 2;
+        }
+        String text;
+        try {
+            text = charset(encoding).newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(b, skip, b.length - skip)).toString();
+        } catch (java.nio.charset.CharacterCodingException e) {
+            text = null;
+        }
+        // Saving it back would ruin it.
+        if (text == null || text.indexOf('\0') >= 0) throw new Net.Answer(415, f.getName() + " isn't a text file (or isn't UTF-8 or UTF-16), so it can't be edited here");
+        return new JSONObject().put("path", f.getPath()).put("text", text).put("mtime", f.lastModified()).put("encoding", encoding).put("bom", skip > 0);
+    }
+
+    // {path, text, mtime (when it was read; null: a new file), encoding, bom, force}: saved, through a
+    // file beside it renamed over it (never half-written). 409 when it changed (or appeared, or went) since, unless force.
+    static JSONObject writeText(JSONObject b) throws Exception {
+        String path = b.optString("path");
+        if (!path.startsWith("/")) throw new Net.Answer(400, "path, please");
+        if (!b.has("text")) throw new Net.Answer(400, "text, please");
+        File f = new File(path);
+        if (f.exists() && !f.isFile()) throw new Net.Answer(400, path + " isn't a file");
+        long mtime = b.isNull("mtime") ? -1 : b.optLong("mtime", -1);
+        if (!b.optBoolean("force")) {
+            if (f.exists() && mtime < 0) throw new Net.Answer(409, f.getName() + " already exists.");
+            if (f.exists() && f.lastModified() != mtime) throw new Net.Answer(409, f.getName() + " changed on the phone since it was opened.");
+            if (!f.exists() && mtime >= 0) throw new Net.Answer(409, f.getName() + " was deleted since it was opened.");
+        }
+        String encoding = b.optString("encoding", "utf-8");
+        if (!Arrays.asList("utf-8", "utf-16le", "utf-16be").contains(encoding)) throw new Net.Answer(400, "encoding: utf-8, utf-16le or utf-16be");
+        byte[] body = b.getString("text").getBytes(charset(encoding));
+        byte[] bom = !b.optBoolean("bom") ? new byte[0] : encoding.equals("utf-8") ? new byte[] {(byte) 0xef, (byte) 0xbb, (byte) 0xbf}
+            : encoding.equals("utf-16le") ? new byte[] {(byte) 0xff, (byte) 0xfe} : new byte[] {(byte) 0xfe, (byte) 0xff};
+        File real = f.exists() ? f.getCanonicalFile() : f; // (through a link: the file it points to)
+        File tmp = new File(real.getParentFile(), "." + real.getName() + "." + Long.toHexString(System.nanoTime()) + ".tmp");
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+            out.write(bom);
+            out.write(body);
+            out.getFD().sync();
+        } catch (java.io.IOException e) {
+            tmp.delete();
+            throw new Net.Answer(403, "Couldn't save " + f.getName() + ": " + e.getMessage());
+        }
+        if (!tmp.renameTo(real)) {
+            tmp.delete();
+            throw new Net.Answer(403, "Couldn't save " + f.getName());
+        }
+        return new JSONObject().put("path", path).put("mtime", f.lastModified());
+    }
+
+    private static java.nio.charset.Charset charset(String encoding) {
+        return encoding.equals("utf-16le") ? java.nio.charset.StandardCharsets.UTF_16LE
+            : encoding.equals("utf-16be") ? java.nio.charset.StandardCharsets.UTF_16BE : java.nio.charset.StandardCharsets.UTF_8;
     }
 }

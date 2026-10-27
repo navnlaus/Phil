@@ -35,13 +35,14 @@
 // The app's light phil (its own page, in the app: the phone's files and these)
 // asks for this PC's at /m/: folders as phil lists them, with phil's thumbnails
 // and folder summaries (the app keeps the thumbnails), files (played,
-// downloaded), files sent into a folder; and /link/theme, phil's look. And the
+// downloaded; text ones read and saved, in its editor), files sent into a folder; and /link/theme, phil's look. And the
 // cameras (camview's): their list, with the RTSP addresses of the ones on this
 // network (the app plays those itself when the phone is on it too: its Rtsp.java),
 // and any of them through here (live.js: ffmpeg's copy, as camview's page gets
 // it), their pan, tilt and zoom too.
 
 import { basename, dirname, join, normalize } from "@std/path";
+import { read as readText, write as writeText } from "../../engine/files.js";
 import { httpError, json, serveFile, text } from "../../engine/http.js";
 import { currentTheme, themeFile } from "../../engine/themes.js";
 import * as cameras from "../camview/cameras.js";
@@ -255,6 +256,12 @@ export function createLink({ configDir, broadcast, thumbs, list, summary: summar
       }
       case "GET /m/thumb":
         return thumbnail(req, pathParam(url));
+      case "GET /m/api/text": // a text file, for the app's editor (as textedit reads it: engine/files.js)
+        return json(await readText(pathParam(url)));
+      case "PUT /m/api/text": { // {path, text, mtime, encoding, bom, force}: saved (as textedit saves it; never as root)
+        const body = await req.json();
+        return json(await writeText({ ...body, path: normalize(String(body.path ?? "")), sudo: undefined }, { root: false }));
+      }
       case "POST /m/api/upload": // the light phil's: into the folder shown
         return json(await receive(req, pathParam(url, "dir"), url.searchParams.get("name"), phone));
     }

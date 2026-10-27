@@ -539,10 +539,17 @@ and over [Tailscale](https://tailscale.com) away from it.
   its own files (pictures, videos, a PDF's first page, a song's cover art);
   the PC's are phil's own, fetched once. Both are kept in the app's cache (400
   MB at most; the least used go first). Pictures show (swipe for the next),
-  and videos and music play (the next song in the folder after one). The
-  phone's other files open in their app; the PC's are saved to the phone first.
-  A long press: Open with…, Send to the PC, Save to phone. On a PC folder, +
-  sends files from the phone into it.
+  and videos and music play (the next song in the folder after one). Text
+  files, the phone's and the PC's, open in phil's editor, as textedit has them:
+  Markdown as it reads, edited so (only what's edited is written anew; the
+  tools over the keyboard: heading, bold, italic, strikethrough, lists, quote,
+  link; or "# ", "- ", "1. ", "> " typed at a line's start), or as its code
+  (Text / Code); anything else as text. Saved as it was (its encoding, BOM and
+  line breaks), not over a newer one without asking; a PC file of root's
+  isn't saved from the phone. Back asks before losing changes. The phone's
+  other files open in their app; the PC's are saved to the phone first. A long
+  press: Edit (as text), Open with…, Send to the PC, Save to phone. On a PC
+  folder, + sends files from the phone into it.
 - The app's bar: the settings (the gear) at its left (hidden files, the phone as
   a camera, updates, the PC and sharing), then where it is, then which view:
   Files, Music or Cams (the one shown highlighted), and Up at its right.
