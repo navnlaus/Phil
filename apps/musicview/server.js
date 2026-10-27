@@ -19,22 +19,31 @@
 //   POST   /api/player             {cmd, ...}: toggle, play, pause, next, previous, stop, seek {at},
 //                                  volume {value}, shuffle {on}, repeat {mode}, songs {paths, at} (played),
 //                                  station {id}, queueNext {paths}, queueAdd {paths}, playAt {i},
-//                                  remove {i}, clearNext; the player as it is then
+//                                  remove {i}, clearNext, files {paths, at} (any songs, in the music
+//                                  folders or not: phil's, a song double-clicked); the player as it is then
 //   GET    /api/view               how musicview was left (tab, sort...); PUT: changed
 //   POST   /api/show               {path}: a song in its folder, in a phil window
+//
+// What's playing, for the bar (Omarchy's: the phil-music widget, data/omarchy-bar/phil-music):
+// $XDG_RUNTIME_DIR/phil/music.json, {pid, updated, now ({title, artist, album, station}, or
+// null: nothing), paused, position, duration, volume}, written as the player changes (as it
+// plays: once a second, its position) and every 10 seconds while there's something in it:
+// `updated` going stale means this engine is gone. Not incognito.
 //
 // The control socket (`musicview play`, `musicview --album NAME`...: launch.js) drives the player
 // too: {to: "musicview", player: {cmd, album, artist, genre, song, station, shuffle, volume}};
 // cmd also next-station and previous-station (the radio's list, round).
 //
 // Incognito (the engine's profile): the library's read, never written.
-import { dirname, join } from "@std/path";
+import { basename, dirname, join } from "@std/path";
 import { httpError, json, serveFile, text } from "../../engine/http.js";
 import { ask } from "../../engine/instance.js";
 import { serverConfig } from "../phil/launch.js";
 import { Hooks, metadataFile } from "../phil/hooks.js";
 import { coverFile } from "./covers.js";
-import { Library, scan, onFilesChanged } from "./library.js";
+import { mediaKind } from "../../engine/media.js";
+import { readAudio } from "../phil/audio.js";
+import { Library, scan, onFilesChanged, songOf } from "./library.js";
 import { logo, nowPlaying, somafmStations, stream } from "./radio.js";
 import { Player } from "./player.js";
 
@@ -58,18 +67,60 @@ export function createServer({ profile = {}, controlSocket = null }) {
     ...kept,
     onChange: (state) => {
       tell("player", state);
+      writeBar(state);
       if (state.now?.station) lastStation = state.now.station.id;
       const keep = JSON.stringify({ volume: state.volume, shuffle: state.shuffle, repeat: state.repeat });
       if (keep !== keptNow) library.set("player", keptNow = keep);
     },
   });
   // (mpv goes with the engine: player.js's shell, its stdin closed.)
+
+  // The bar's file (above).
+  const barFile = config.incognito ? null : join(Deno.env.get("XDG_RUNTIME_DIR") || "/tmp", "phil", "music.json");
+  let barWriting = Promise.resolve(), barBeat = 0, barHad = false;
+  // (Nothing in the player, as before: not written, the file maybe another engine's, playing.)
+  function writeBar(s, { force = false } = {}) {
+    if (!barFile || (!s.now && !barHad && !force)) return;
+    barHad = !!s.now;
+    const song = s.now?.song, station = s.now?.station;
+    const now = song ? { title: song.title || basename(song.path).replace(/\.[^.]+$/, ""), artist: song.artist || song.albumArtist || null, album: song.album || null }
+      : station ? { station: station.name, title: s.now.playing?.title || null, artist: s.now.playing?.artist || null } : null;
+    const data = JSON.stringify({ pid: Deno.pid, updated: Date.now(), now, paused: s.paused, position: s.position, duration: s.duration, volume: s.volume }) + "\n";
+    barWriting = barWriting.then(async () => {
+      await Deno.mkdir(dirname(barFile), { recursive: true });
+      const tmp = `${barFile}.${crypto.randomUUID().slice(0, 8)}.tmp`;
+      await Deno.writeTextFile(tmp, data);
+      await Deno.rename(tmp, barFile);
+    }).catch(() => {}); // (no runtime folder: no bar)
+    clearInterval(barBeat);
+    barBeat = now ? setInterval(() => writeBar(player.state()), 10_000) : 0;
+  }
   let lastStation = null; // the station played last (next-station goes on from it)
   const songsByPath = () => new Map(library.songs().map((s) => [s.path, s]));
   const songsAt = (paths) => {
     const all = songsByPath();
     return (Array.isArray(paths) ? paths : []).map((p) => all.get(p)).filter(Boolean);
   };
+
+  // Any songs, by their paths (phil's: a song double-clicked, then the rest of its folder),
+  // played from the `at`th: the library's where it has them, else their tags read here (that
+  // one's first, the others' as it plays).
+  async function playFiles(paths, at) {
+    const list = (Array.isArray(paths) ? paths : []).filter((p) => typeof p === "string" && p.startsWith("/") && mediaKind(p) === "audio");
+    if (!list.length) throw httpError(400, "No songs");
+    const all = songsByPath();
+    const unread = new Set();
+    const songs = list.map((p) => all.get(p) ?? (unread.add(p), { path: p }));
+    const read = async (song) => unread.delete(song.path) && Object.assign(song, songOf(song.path, await readAudio(song.path).catch(() => null)));
+    const i = Math.max(0, Math.min(list.length - 1, Number(at) || 0));
+    await read(songs[i]);
+    await player.playList(songs, i);
+    if (!unread.size) return;
+    (async () => {
+      for (const song of songs) await read(song);
+      player.songsRead();
+    })();
+  }
 
   const tell = (event, data) => {
     const line = new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -81,6 +132,14 @@ export function createServer({ profile = {}, controlSocket = null }) {
       }
     }
   };
+
+  // Nothing yet: what an engine before this one left, gone; not another's still running (one
+  // retired by an install, its music playing on).
+  if (barFile) {
+    Deno.readTextFile(barFile).then((t) => JSON.parse(t).pid).catch(() => null)
+      .then((pid) => pid && pid !== Deno.pid && Deno.stat(`/proc/${pid}`).then(() => true, () => false))
+      .then((other) => other || player.at >= 0 || writeBar(player.state(), { force: true }));
+  }
 
   // SomaFM's stations, the first time (somafm.json).
   if (!library.get("somafm")) {
@@ -159,6 +218,7 @@ export function createServer({ profile = {}, controlSocket = null }) {
       case "playAt": return player.playAt(Number(b.i));
       case "remove": return player.remove(Number(b.i));
       case "clearNext": return player.clearNext();
+      case "files": return playFiles(b.paths, b.at);
       default: throw httpError(400, `No command ${b.cmd}`);
     }
   }

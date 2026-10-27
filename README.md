@@ -213,9 +213,9 @@ new build.
   (`apps/phil/dbus.js`), which opens a phil window per request with the items
   selected, and exits after 10 idle minutes. While Nautilus is running it
   holds that D-Bus name itself, so those requests go to Nautilus until it quits.
-- On [Omarchy](https://omarchy.org): a widget for its bar
-  (`data/omarchy-bar/phil`, installed to `~/.config/omarchy/plugins/phil` and
-  put before the clock). It shows copies, moves and deletes that have taken
+- On [Omarchy](https://omarchy.org): two widgets for its bar, in
+  `~/.config/omarchy/plugins`. The first is `data/omarchy-bar/phil`, put
+  before the clock. It shows copies, moves and deletes that have taken
   more than 10 seconds: "󰆏 Top Gear 45%" with a thin progress bar under it
   ("+2" when there are more), all of them with speed and time left in its
   tooltip; a click opens where the first one goes in phil. phil keeps them in
@@ -223,6 +223,14 @@ new build.
   hides them when that's more than 15 seconds old, phil being gone. panda-dl's
   downloads under way (torrents too) are there as well ("󰇚 name 45%"), with no
   phil window open too (phil asks panda-dl every few seconds for it).
+  The second, `data/omarchy-bar/phil-music`, is put after it. It shows what
+  musicview's player is playing: "󰝚 Song — Artist", with a thin bar under it
+  for how far into the song it is. Paused, it shows 󰏤; for a station, 󰐹 and
+  what's on it. Its tooltip has the album, the time and the volume. A click
+  plays or pauses, a middle click goes to the next song (or station), a right
+  click opens Music & radio, and the wheel sets the volume. The engine keeps it
+  in `$XDG_RUNTIME_DIR/phil/music.json` (not incognito), and the widget hides
+  when there's nothing in the player or the engine is gone.
 - phil's Android app, if it's been built (`android/build.sh`; see
   [Phones](#phones)): in `~/.local/share/phil/phil.apk`, for "Add a phone…" to
   offer to phones.
@@ -313,8 +321,11 @@ place of its file name, its artist over it, and how long it is in its
 details ("MP3 · 3:20 · 3.1 MB · Oct 24"). Hovering shows the file's name and
 the album. The tags are read with ffprobe once a tile comes into view, and kept
 next to the thumbnails (`<thumb-dir>/<W>x<H>/audio/`). A song without tags
-keeps its name, and one without cover art, the music icon. A double-click opens
-it in the app that plays songs.
+keeps its name, and one without cover art, the music icon. A double-click (or
+Enter) plays it in phil's own player (musicview's, below), with the folder's
+other songs after it, in the order they're shown. It doesn't have to be in a
+music folder. With Music & radio turned off in Preferences, it opens in the
+app that plays songs.
 
 A song's Properties has a tab of its own, named for its format (MP3, FLAC…).
 It shows the song's format, length, bitrate, sample rate and cover. Every tag
@@ -944,7 +955,7 @@ It is a real terminal (xterm.js on a pseudo-terminal), started with your
 
 | | |
 |---|---|
-| double-click / Enter | open folder, view image in imageview, play video in videoplayer, edit a `.json` file in jsonedit or any other text file (notes, code, configs, logs; whatever reads as text) in textedit, all in this window (a Word, RTF or OpenDocument document: read in textedit, as Markdown), or open the file with its default app (right-click a video → "Play in mpv"; any file → "Edit as text") |
+| double-click / Enter | open folder, view image in imageview, play video in videoplayer, play a song in phil's player (the folder's songs after it), edit a `.json` file in jsonedit or any other text file (notes, code, configs, logs; whatever reads as text) in textedit, all in this window (a Word, RTF or OpenDocument document: read in textedit, as Markdown), or open the file with its default app (right-click a video → "Play in mpv"; any file → "Edit as text") |
 | double-click a script (`#!`, `.sh`…) or program | run it in the terminal, covering the window; Esc stops it and puts the terminal back |
 | arrows, Home/End, PgUp/PgDn | move selection (with Shift: extend it) |
 | Ctrl+click / Shift+click, Ctrl+A | add to / extend / select all; click empty space to clear |
@@ -1313,7 +1324,11 @@ closed (the engine keeps running), till it's stopped.
   and repeat are kept.
 - **In phil's sidebar.** While something's playing (or paused), the bottom of
   phil's sidebar shows it: its cover, title and artist (a click opens Music &
-  radio), with previous, play/pause and next by the gear.
+  radio), with previous, play/pause and next by the gear. A song
+  double-clicked in phil plays here, with the rest of its folder after it, in
+  or out of the music folders.
+- **In Omarchy's bar.** The phil-music widget shows what's playing, with
+  play/pause, next and the volume (see [Install](#install)).
 - **On the command line.** `musicview play`, `pause`, `toggle`, `next`,
   `previous` (`prev`), `stop`, `status` (what's playing), `next-station` and
   `previous-station` (the radio's list in order, after the station playing or

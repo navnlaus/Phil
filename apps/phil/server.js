@@ -249,7 +249,7 @@ export function createServer({ profile, controlSocket }) {
     return () => stops.forEach((stop) => stop());
   };
   // Copies, moves and deletes under way (and panda-dl's downloads), for the bar (the phil widget for
-  // Omarchy's bar, extras/omarchy-bar): $XDG_RUNTIME_DIR/phil/progress.json,
+  // Omarchy's bar, data/omarchy-bar/phil): $XDG_RUNTIME_DIR/phil/progress.json,
   // {pid, updated, jobs: [{id, op (copy, move, delete, download), name, items,
   // dest, percent, bytes, total, speed (bytes/s), eta (s), paused, counting,
   // found, started}]}, written at most once a

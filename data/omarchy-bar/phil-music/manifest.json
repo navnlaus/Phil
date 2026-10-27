@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "phil-music",
+  "name": "phil music",
+  "version": "1.0.0",
+  "author": "navnlaus",
+  "license": "Unlicense",
+  "description": "What phil's music player (musicview) is playing, with play/pause, next and its volume, from $XDG_RUNTIME_DIR/phil/music.json.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "phil music",
+    "category": "Media",
+    "allowMultiple": false,
+    "defaultSection": "center"
+  }
+}

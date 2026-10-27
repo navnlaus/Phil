@@ -124,6 +124,11 @@ export class Player {
     this.#changed();
   }
 
+  /** Its songs' tags read since they were queued (the songs changed in place): told again. */
+  songsRead() {
+    this.#changed();
+  }
+
   // ---------------------------------------------------------------- controls
 
   toggle() {

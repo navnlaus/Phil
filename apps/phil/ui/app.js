@@ -1609,6 +1609,14 @@ function showMusic(s) {
   $(".mm-prev").disabled = $(".mm-next").disabled = live;
 }
 
+// A song opened (double-clicked, Enter): in the player, the folder's songs after it, as they're
+// shown here. The player can't play (no mpv): in the music player that plays them.
+async function playSongs(entry) {
+  const songs = state.view.filter((e) => e.kind === "audio");
+  const r = await fetch(`${MUSIC}/api/player`, { method: "POST", body: JSON.stringify({ cmd: "files", paths: songs.map((e) => e.path), at: songs.indexOf(entry) }) }).catch(() => null);
+  if (!r?.ok) openExternal(entry.path);
+}
+
 const musicCommand = (cmd) => fetch(`${MUSIC}/api/player`, { method: "POST", body: JSON.stringify({ cmd }) }).catch(() => {});
 $(".mm-play").onclick = () => musicCommand("toggle");
 $(".mm-prev").onclick = () => musicCommand("previous");
@@ -2102,7 +2110,8 @@ function open(index) {
   if (entry.kind === "dir") navigate(entry.path);
   else if (entry.kind === "image") openInApp("imageview", { file: entry.path, sort: state.settings.sort });
   else if (entry.kind === "video") openInApp("videoplayer", { file: entry.path, sort: state.settings.sort });
-  else if (entry.kind === "pdf" || entry.kind === "audio") openExternal(entry.path); // (a song: in the music player that plays them)
+  else if (entry.kind === "audio" && musicViewOn()) playSongs(entry);
+  else if (entry.kind === "pdf" || entry.kind === "audio") openExternal(entry.path); // (a song, Music & radio turned off: in the music player that plays them)
   else if (isJson(entry)) openInApp("jsonedit", { file: entry.path });
   else if (isDocument(entry)) openInApp("textedit", { file: entry.path }); // to read, as Markdown; "Open with default app" to edit
   else openFile(entry);

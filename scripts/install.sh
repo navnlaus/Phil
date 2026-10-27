@@ -9,7 +9,8 @@
 #    apps (the inode/directory MIME default), and "Show in folder" from
 #    browsers, file pickers and portals, which use the
 #    org.freedesktop.FileManager1 D-Bus service instead
-#  - on Omarchy, a widget for its bar: copies, moves and deletes under way
+#  - on Omarchy, widgets for its bar: copies, moves and deletes under way
+#    (phil), and what the music player is playing (phil-music)
 #  - desktop entries for jsonedit, textedit and imageview, the default apps for
 #    JSON, text and image files (what xdg-open, browsers' download lists and
 #    file pickers use), and for videoplayer and imageresize, offered under
@@ -86,22 +87,26 @@ xdg-mime default textedit.desktop $text_types
 xdg-mime default imageview.desktop $(sed -n 's/^MimeType=//p' data/imageview.desktop | tr ';' ' ')
 # Have the session bus pick up the new service file.
 busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1 || true
-# Omarchy: phil's widget for its bar (long copies, moves and deletes, with
-# their progress), a shell plugin in ~/.config/omarchy/plugins/phil, put
-# before the clock unless it's on the bar already. Only when it's changed: the
+# Omarchy: phil's widgets for its bar, shell plugins in ~/.config/omarchy/plugins:
+# phil (long copies, moves and deletes, with their progress), put before the
+# clock, and phil-music (what musicview's player is playing), put after phil,
+# unless they're on the bar already. Only when they've changed: the
 # shell reloads its plugins on a change, and a reload gives every widget the
 # settings it had when the bar was built, not what's been changed since (the
 # taskbar's pins vanish, and its next edit writes that back to shell.json).
 omarchy_config=${XDG_CONFIG_HOME:-$HOME/.config}/omarchy
 if [[ -d $omarchy_config ]] && command -v omarchy >/dev/null; then
   plugin_changed=
-  for f in manifest.json BarWidget.qml; do
-    cmp -s "data/omarchy-bar/phil/$f" "$omarchy_config/plugins/phil/$f" && continue
-    install -Dm644 "data/omarchy-bar/phil/$f" "$omarchy_config/plugins/phil/$f"
-    plugin_changed=1
+  for plugin in phil phil-music; do
+    for f in manifest.json BarWidget.qml; do
+      cmp -s "data/omarchy-bar/$plugin/$f" "$omarchy_config/plugins/$plugin/$f" && continue
+      install -Dm644 "data/omarchy-bar/$plugin/$f" "$omarchy_config/plugins/$plugin/$f"
+      plugin_changed=1
+    done
   done
   [[ -n $plugin_changed ]] && { omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true; }
   omarchy bar put phil --section center --before omarchy.clock >/dev/null 2>&1 || echo "Couldn't put phil's widget on the bar: omarchy bar put phil"
+  omarchy bar put phil-music --section center --after phil >/dev/null 2>&1 || echo "Couldn't put phil's music widget on the bar: omarchy bar put phil-music"
 fi
 # Running engines (and phils from before the engine) keep their open windows
 # but stop taking new ones and exit once those are closed, so the next launch

@@ -71,13 +71,11 @@ export class Library {
 
   put(root, path, stat, info) {
     if (!this.#write) return;
-    const t = info?.tags ?? {};
-    const num = (v) => Number.parseInt(String(v ?? "").split("/")[0], 10) || null;
+    const s = songOf(path, info);
     const old = this.#db.prepare("SELECT added FROM songs WHERE path = ?").get(path);
     this.#db.prepare("INSERT OR REPLACE INTO songs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
       path, root, stat.size, stat.mtime?.getTime() ?? 0, old?.added ?? Date.now(),
-      t.title || null, t.artist || null, t.album || null, t.album_artist || null, num(t.track), num(t.disc),
-      num(String(t.date ?? t.year ?? "").slice(0, 4)), t.genre || null, info?.duration ?? null, info?.cover ? 1 : 0,
+      s.title, s.artist, s.album, s.albumArtist, s.track, s.disc, s.year, s.genre, s.duration, s.cover ? 1 : 0,
     );
   }
 
@@ -127,6 +125,17 @@ export class Library {
   set(name, value) {
     if (this.#write) this.#db.prepare("INSERT OR REPLACE INTO kv VALUES (?, ?)").run(name, value);
   }
+}
+
+/** A song as songs() has it ({path, title, artist, album, albumArtist, track, disc, year, genre, duration, cover}), from its tags (audio.js's readAudio; null: none read). */
+export function songOf(path, info) {
+  const t = info?.tags ?? {};
+  const num = (v) => Number.parseInt(String(v ?? "").split("/")[0], 10) || null;
+  return {
+    path, title: t.title || null, artist: t.artist || null, album: t.album || null, albumArtist: t.album_artist || null,
+    track: num(t.track), disc: num(t.disc), year: num(String(t.date ?? t.year ?? "").slice(0, 4)), genre: t.genre || null,
+    duration: info?.duration ?? null, cover: !!info?.cover,
+  };
 }
 
 /**
