@@ -33,6 +33,7 @@ import org.json.JSONObject;
 //   /music/...            the music's (MusicService, music.js)
 //   /cams/...             the cameras' (Cams, cams.js): their list, their video
 //                         (straight from them, or through the PC), pan and tilt
+//   /recipes/list         the PC's recipes (recipes.js), kept here for when it's away
 final class Serve {
     static final String HOST = "phil.invalid";
     static final String ORIGIN = "https://" + HOST + "/";
@@ -63,6 +64,7 @@ final class Serve {
             if (p.startsWith("/pc/")) return pc(p.substring(4), u, req.getRequestHeaders());
             if (p.startsWith("/music/")) return music(p.substring(7), u);
             if (p.startsWith("/cams/")) return cams(p.substring(6), u);
+            if (p.equals("/recipes/list")) return recipes();
             return error(404, "Not found");
         } catch (Net.Answer e) {
             if (e.status == 401) forget();
@@ -162,6 +164,27 @@ final class Serve {
         for (long left = start; left > 0; ) left -= in.skip(left);
         out.put("content-length", String.valueOf(end - start + 1));
         return response(status, Local.mime(f), limited(in, end - start + 1), out);
+    }
+
+    // ---------------------------------------------------------------- recipes
+
+    // {recipes, away?, paired}: the PC's (kept), or as last kept when it's out of reach.
+    private WebResourceResponse recipes() throws Exception {
+        File kept = new File(context.getFilesDir(), "recipes.json");
+        JSONObject out = null;
+        if (store.paired()) {
+            try {
+                out = Net.call(store, "GET", "/m/api/recipes", null);
+                write(kept, out.toString());
+            } catch (Net.Answer e) {
+                if (e.status == 401) forget();
+            } catch (IOException e) { /* away: as kept */ }
+        }
+        if (out == null) {
+            out = kept.exists() ? new JSONObject(Net.read(new FileInputStream(kept))) : new JSONObject().put("recipes", new org.json.JSONArray());
+            out.put("away", true);
+        }
+        return json(out.put("paired", store.paired()).put("pc", store.pcName()));
     }
 
     // ---------------------------------------------------------------- the PC's

@@ -59,6 +59,10 @@ quickly. The engine keeps running after its last window closes.
 - **camview**, network cameras live: `camview`, every camera that's on, side
   by side; `camview camera`, one, with pan, tilt and zoom (phil's sidebar:
   Cameras; see [camview](#camview)).
+- **recipes**, your recipes: `recipes`, each with its ingredients pasted in
+  as they're written and read as amounts, units and what they are, shown
+  halved, doubled (or 1½, 3×) and in metric; on a paired phone too (phil's
+  sidebar: Recipes; see [recipes](#recipes)).
 - **phil-editor** (`ed` with `alias ed=phil-editor`): the right editor for a
   file, jsonedit for JSON and textedit for other text. Typed in phil's terminal
   panel, it opens the editor in that phil window (the panel's shell has
@@ -552,7 +556,7 @@ and over [Tailscale](https://tailscale.com) away from it.
   folder, + sends files from the phone into it.
 - The app's bar: the settings (the gear) at its left (hidden files, the phone as
   a camera, updates, the PC and sharing), then where it is, then which view:
-  Files, Music or Cams (the one shown highlighted), and Up at its right.
+  Files, Music, Cams or Recipes (the one shown highlighted), and Up at its right.
 - Music on the phone: "Music" in the app's bar. The phone's own songs (by
   their tags, as Android's media index has them), this PC's (musicview's
   library, while it's in reach) and the radio (musicview's stations, kept on
@@ -565,6 +569,9 @@ and over [Tailscale](https://tailscale.com) away from it.
   while there's something in it; a tap opens the big one (position, shuffle,
   repeat, Next up). The PC's songs stream through the pinned link (a proxy on
   127.0.0.1, for the player); their covers are musicview's, kept on the phone.
+- Recipes on the phone: "Recipes" in the app's bar. This PC's (recipes'),
+  kept on the phone for when the PC's away; a tap opens one: ½ to 3×, and
+  Metric (kept as set). They're added and changed on the PC.
 - Cameras on the phone: "Cams" in the app's bar. camview's cameras, a live
   tile each (its small stream; only the tiles on the screen play), filling the
   screen (no bar, the status bar hidden: Back goes to the files); a tap shows
@@ -1357,6 +1364,44 @@ closed (the engine keeps running), till it's stopped.
 
 Preferences' "Music & radio" hides the sidebar's row and the music folders'
 icon. Incognito reads the library but never writes it.
+
+## recipes
+
+Your recipes, in phil's sidebar (Recipes) or on their own (`recipes`), and on
+a paired phone.
+
+- New recipe (Ctrl+N): its name, how many it serves, where it's from (a web
+  address), its ingredients and its steps (Markdown, optional). The
+  ingredients are pasted in as they're written, one a line, bulleted or not:
+
+  ```
+  * 2 1/4 cups [all purpose flour](https://…)
+  * 1 1/2 teaspoons baking powder
+  * 2 eggs beaten
+  For the topping:
+  2-3 Tbsp maple syrup
+  ```
+
+  Each is read as an amount (2, 1.5, 1/4, 2 1/4, ½, 1½, a range: 2-3), a unit
+  (cups, tbsp, tsp, oz, lb, g, ml, dl, sticks, pinches…) and what it is, its
+  links kept; beside them as they're pasted, how they're read. A line with no
+  amount stays as it is ("salt to taste"); one ending in ":" is a heading.
+- A recipe: ½, 1×, 1½×, 2× or 3× (the servings with it: "Serves 4" → 2), as
+  written or in metric. Metric: what's weighed in grams (a cup of flour 125 g,
+  of sugar 200 g, of butter 227 g, and so on for the usual baking things;
+  ounces and pounds too), liquids in millilitres (a US cup is 236.6 ml),
+  teaspoons and tablespoons kept (5 and 15 ml) unless the weight's known;
+  °F in the steps gets °C beside it. Converted amounts are in the accent
+  color; hover one for the line as written. Halving an egg count says "1
+  egg". Links (an ingredient's, where it's from) open in the browser.
+- Edit (E), Delete; Find (Ctrl+F) looks in names and ingredients.
+- In `~/.local/share/phil/recipes.sqlite` (yours, not a cache: back it up
+  with your files): each recipe's ingredients as pasted and as read, read
+  again whenever how they're read improves.
+- On the phone: "Recipes" in the app's bar (see [Phones](#phones)).
+
+Preferences' "Recipes" hides the sidebar's row. Incognito reads the recipes
+but never saves them.
 
 ## camview
 

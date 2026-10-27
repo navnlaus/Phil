@@ -154,7 +154,7 @@ export function createServer({ profile, controlSocket }) {
     if (sidebarMemory !== undefined) return sidebarMemory;
     try {
       const { folders } = JSON.parse(await Deno.readTextFile(sidebarFile));
-      return Array.isArray(folders) ? folders.filter((p) => typeof p === "string" && (p.startsWith("/") || p === MEDIA_PLACE || p === MUSIC_PLACE)) : null;
+      return Array.isArray(folders) ? folders.filter((p) => typeof p === "string" && (p.startsWith("/") || p === MEDIA_PLACE || p === MUSIC_PLACE || p === RECIPES_PLACE)) : null;
     } catch {
       return null;
     }
@@ -167,6 +167,7 @@ export function createServer({ profile, controlSocket }) {
     let folders = (await sidebarFolders()) ?? await defaultFolders();
     if (!folders.includes(MEDIA_PLACE)) folders.push(MEDIA_PLACE); // (where it is by default: after the folders)
     if (!folders.includes(MUSIC_PLACE)) folders.splice(folders.indexOf(MEDIA_PLACE) + 1, 0, MUSIC_PLACE); // (and Music & radio after it)
+    if (!folders.includes(RECIPES_PLACE)) folders.splice(folders.indexOf(MUSIC_PLACE) + 1, 0, RECIPES_PLACE); // (and Recipes after that)
     const adding = [];
     for (const path of add) {
       if (typeof path !== "string" || !path.startsWith("/")) throw httpError(400, "paths, please");
@@ -1454,6 +1455,7 @@ async function addToConfig(path) {
 // The Media view's place in the sidebar's list of folders (sidebar.json): where it's shown.
 const MEDIA_PLACE = "phil:media";
 const MUSIC_PLACE = "phil:music"; // the sidebar's Music & radio: musicview, over the window
+const RECIPES_PLACE = "phil:recipes"; // the sidebar's Recipes: recipes, over the window
 
 // The sidebar's folders by default: home and its usual folders (the XDG ones), those there are.
 async function defaultFolders() {
@@ -1469,7 +1471,8 @@ const xdgIcons = { DESKTOP: "folder", DOCUMENTS: "folder", DOWNLOAD: "download",
 
 // The sidebar: its folders (`folders`, the user's list: dragged there, removed,
 // in their order; null for the default ones), each `folder: true`, and the
-// Media view (`media: true`; after the folders unless the list says where),
+// Media view (`media: true`; after the folders unless the list says where;
+// Music & radio, `music: true`, and Recipes, `recipes: true`, after it),
 // then the drives and shares, then the whole file system. Folders that aren't
 // there (a drive's, while it isn't mounted) are left out until they are.
 async function places(folders = null) {
@@ -1480,13 +1483,18 @@ async function places(folders = null) {
   const list = folders ?? await defaultFolders();
   const withMedia = list.includes(MEDIA_PLACE) ? list : [...list, MEDIA_PLACE];
   const withMusic = withMedia.includes(MUSIC_PLACE) ? withMedia : withMedia.toSpliced(withMedia.indexOf(MEDIA_PLACE) + 1, 0, MUSIC_PLACE);
-  for (const path of withMusic) {
+  const withRecipes = withMusic.includes(RECIPES_PLACE) ? withMusic : withMusic.toSpliced(withMusic.indexOf(MUSIC_PLACE) + 1, 0, RECIPES_PLACE);
+  for (const path of withRecipes) {
     if (path === MEDIA_PLACE) {
       out.push({ name: "Media", path: null, media: true, folder: true });
       continue;
     }
     if (path === MUSIC_PLACE) {
       out.push({ name: "Music & radio", path: null, music: true, folder: true });
+      continue;
+    }
+    if (path === RECIPES_PLACE) {
+      out.push({ name: "Recipes", path: null, recipes: true, folder: true });
       continue;
     }
     if (seen.has(path) || !(await isDir(path))) continue;

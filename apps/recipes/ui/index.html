@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Recipes</title>
+  <!-- Relative URLs: recipes is also served inside other apps (engine/server.js): phil's sidebar's Recipes. -->
+  <link rel="stylesheet" href="themes/base.css">
+  <link rel="stylesheet" href="engine/ui/markdown.css">
+  <link rel="stylesheet" href="ui/style.css">
+  <link rel="stylesheet" href="themes/current.css"> <!-- the theme in use: its colors (engine/themes.js) -->
+  <script type="module" src="ui/app.js"></script>
+</head>
+<body>
+  <!-- Icons (Lucide's, ISC: phil's ui/vendor/lucide-sprite.svg). -->
+  <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-chef-hat" viewBox="0 0 24 24"><path d="M17 21a1 1 0 0 0 1-1v-5.35c0-.457.316-.844.727-1.041a4 4 0 0 0-2.134-7.589 5 5 0 0 0-9.186 0 4 4 0 0 0-2.134 7.588c.411.198.727.585.727 1.041V20a1 1 0 0 0 1 1Z"/><path d="M6 17h12"/></symbol>
+  </svg>
+
+  <header class="rc-head">
+    <h2>Recipes</h2>
+    <input class="rc-filter" type="search" placeholder="Find (name or ingredient)" spellcheck="false" autocomplete="off" aria-label="Find">
+    <button type="button" class="primary rc-new" title="A new recipe (Ctrl+N)"><svg><use href="#i-plus"/></svg>New recipe</button>
+    <button type="button" class="icon close" title="Close (Esc)"><svg><use href="#i-x"/></svg></button>
+  </header>
+
+  <div class="rc-body">
+    <nav class="rc-list" aria-label="Recipes"></nav>
+
+    <!-- One recipe: scaled, in metric or as written. -->
+    <article class="rc-recipe" hidden>
+      <h1 class="rc-name"></h1>
+      <p class="rc-meta hint"></p>
+      <div class="rc-tools">
+        <div class="seg rc-scale" title="How much: half, as written, double…">
+          <button type="button" data-scale="0.5">½</button><button type="button" data-scale="1">1×</button><button type="button" data-scale="1.5">1½×</button><button type="button" data-scale="2">2×</button><button type="button" data-scale="3">3×</button>
+        </div>
+        <div class="seg rc-units">
+          <button type="button" data-metric="0">As written</button><button type="button" data-metric="1">Metric</button>
+        </div>
+        <span class="rc-spacer"></span>
+        <button type="button" class="rc-edit" title="Change it (E)">Edit</button>
+        <button type="button" class="rc-delete">Delete</button>
+      </div>
+      <h3 class="heading">Ingredients</h3>
+      <ul class="rc-ingredients"></ul>
+      <h3 class="heading rc-steps-head">Steps</h3>
+      <div class="rc-steps markdown"></div>
+    </article>
+
+    <!-- A recipe added or changed: the ingredients pasted in, as they're read beside them. -->
+    <form class="rc-form" hidden>
+      <label>Name <input name="name" type="text" required autocomplete="off" placeholder="Pancakes"></label>
+      <div class="rc-row">
+        <label>Serves <input name="servings" type="text" autocomplete="off" placeholder="4, or 12 pancakes"></label>
+        <label class="grow">From <input name="source" type="url" autocomplete="off" placeholder="https://… (optional)"></label>
+      </div>
+      <div class="rc-paste">
+        <label class="grow">Ingredients <span class="hint">one a line, as written: "2 1/4 cups flour"; bullets and links fine; "For the sauce:" a heading</span>
+          <textarea name="text" spellcheck="false" rows="12"></textarea></label>
+        <div class="rc-read">
+          <span class="label">Read as</span>
+          <table><tbody></tbody></table>
+        </div>
+      </div>
+      <label>Steps <span class="hint">optional; Markdown</span><textarea name="steps" rows="8"></textarea></label>
+      <div class="rc-form-buttons">
+        <button type="button" class="rc-cancel">Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+
+    <div class="rc-empty hint" hidden></div>
+  </div>
+</body>
+</html>

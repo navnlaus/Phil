@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=recipes
+GenericName=Recipes
+Comment=Your recipes: halved, doubled or in metric; on the phone too
+Exec=@BIN@
+Icon=accessories-dictionary
+Terminal=false
+Categories=Utility;
+Keywords=recipes;cooking;baking;ingredients;metric;food;
+StartupWMClass=recipes

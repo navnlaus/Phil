@@ -493,7 +493,7 @@ $("#settings").onclick = (e) => {
 
 // ---------------------------------------------------------------- the view: files, music, cameras
 
-const viewNow = () => (document.body.classList.contains("music-view") ? "music" : document.body.classList.contains("cams-view") ? "cams" : "files");
+const viewNow = () => (["music", "cams", "recipes"].find((v) => document.body.classList.contains(`${v}-view`)) ?? "files");
 // The one shown, highlighted (music.js and cams.js call it as they come and go).
 globalThis.philViews = {
   update() {
@@ -506,8 +506,10 @@ for (const b of $("#views").children) {
     if (to === from) return;
     if (from === "music") globalThis.philMusic?.off();
     if (from === "cams") globalThis.philCams?.off();
+    if (from === "recipes") globalThis.philRecipes?.off();
     if (to === "music") globalThis.philMusic?.on();
     else if (to === "cams") globalThis.philCams?.on();
+    else if (to === "recipes") globalThis.philRecipes?.on();
     else {
       history.pushState({ side: state.side, path: state.path }, "");
       render();

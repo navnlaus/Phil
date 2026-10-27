@@ -1466,11 +1466,11 @@ function markPlace(path) {
 
 function renderPlaces() {
   if (holdWhilePressed(renderPlaces)) return;
-  keyed($("#places"), state.init.places.filter((p) => (!p.media || mediaViewOn()) && (!p.music || musicViewOn())), {
-    key: (p) => (p.media ? "media" : p.music ? "music" : p.unmounted ? `device:${p.device}` : p.path),
-    kind: (p) => (p.media ? "media" : p.music ? "music" : p.unmounted ? "unmounted" : isMount(p) ? "mount" : "folder"),
-    make: (p) => (p.media ? makeMediaPlace() : p.music ? makeMusicPlace() : p.unmounted ? makeUnmountedPlace() : makePlace(p)),
-    show: (a, p) => (p.media ? showMediaPlaceRow(a) : p.music ? putIcon(a, "l:audio-lines") : p.unmounted ? showUnmountedPlace(a, p) : showPlace(a, p)),
+  keyed($("#places"), state.init.places.filter((p) => (!p.media || mediaViewOn()) && (!p.music || musicViewOn()) && (!p.recipes || recipesViewOn())), {
+    key: (p) => (p.media ? "media" : p.music ? "music" : p.recipes ? "recipes" : p.unmounted ? `device:${p.device}` : p.path),
+    kind: (p) => (p.media ? "media" : p.music ? "music" : p.recipes ? "recipes" : p.unmounted ? "unmounted" : isMount(p) ? "mount" : "folder"),
+    make: (p) => (p.media ? makeMediaPlace() : p.music ? makeMusicPlace() : p.recipes ? makeRecipesPlace() : p.unmounted ? makeUnmountedPlace() : makePlace(p)),
+    show: (a, p) => (p.media ? showMediaPlaceRow(a) : p.music ? putIcon(a, "l:audio-lines") : p.recipes ? putIcon(a, "l:chef-hat") : p.unmounted ? showUnmountedPlace(a, p) : showPlace(a, p)),
   });
   showTransfers();
 }
@@ -1565,6 +1565,34 @@ function makeMusicPlace() {
 }
 
 const musicViewOn = () => !choosing && state.settings.musicView !== false;
+
+// Recipes' row (after Music & radio's): recipes, over the whole window as mediaview is.
+function makeRecipesPlace() {
+  const a = document.createElement("a");
+  a.className = "folder recipes-place";
+  a.dataset.place = "phil:recipes";
+  a.title = "Your recipes: halved, doubled, in metric; on the phone too (Esc comes back)";
+  a.append(document.createTextNode("Recipes"));
+  a.onclick = (e) => (e.preventDefault(), openRecipesView());
+  a.oncontextmenu = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    showMenu(e.clientX, e.clientY, [
+      ["Open", () => openRecipesView()],
+      ["Hide it (Preferences shows it again)", () => setRecipesViewOn(false)],
+    ]);
+  };
+  return a;
+}
+const recipesViewOn = () => !choosing && state.settings.recipesView !== false;
+const recipesOpen = () => !appView.hidden && appView.querySelector("iframe")?.title === "recipes";
+const openRecipesView = () => (recipesOpen() ? null : openInApp("recipes", {}));
+function setRecipesViewOn(on) {
+  state.settings.recipesView = on;
+  saveSettings(0);
+  if (!on && recipesOpen()) closeApp();
+  renderPlaces();
+}
 // Over the whole window, as mediaview is (Esc or × closes it; the music plays on: the engine's).
 const openMusicView = () => (musicOpen() ? null : openInApp("musicview", {}));
 const musicOpen = () => !appView.hidden && appView.querySelector("iframe")?.title === "musicview";
@@ -1849,6 +1877,7 @@ const mediaOpen = () => !appView.hidden && appView.querySelector("iframe")?.titl
 const showMediaPlace = () => {
   $("#places .media-place")?.classList.toggle("active", mediaOpen());
   $("#places .music-place")?.classList.toggle("active", musicOpen()); // (Music & radio's too)
+  $("#places .recipes-place")?.classList.toggle("active", recipesOpen()); // (and Recipes')
 };
 
 // A folder just marked as media: mediaview makes it ready (its videos found,
@@ -1956,6 +1985,7 @@ for (const input of prefsView.querySelectorAll("[data-pref]")) {
     else state.settings[key] = input.checked;
     applySettings();
     if (key === "musicView") return setMusicViewOn(input.checked);
+    if (key === "recipesView") return setRecipesViewOn(input.checked);
     if (key === "mediaView") {
       for (const el of prefsView.querySelectorAll(".prefs-media-search")) el.hidden = !input.checked;
       return setMediaViewOn(input.checked);

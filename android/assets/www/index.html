@@ -15,8 +15,8 @@
   <header id="bar">
     <button id="settings-button" class="icon" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
     <div id="where"><span id="title">phil</span><span id="path"></span></div>
-    <!-- Which view: the files, the music (music.js), the cameras (cams.js); the one shown, highlighted. -->
-    <div id="views" role="tablist"><button data-view="files" class="here" role="tab">Files</button><button data-view="music" role="tab">Music</button><button data-view="cams" role="tab">Cams</button></div>
+    <!-- Which view: the files, the music (music.js), the cameras (cams.js), the recipes (recipes.js); the one shown, highlighted. -->
+    <div id="views" role="tablist"><button data-view="files" class="here" role="tab">Files</button><button data-view="music" role="tab">Music</button><button data-view="cams" role="tab">Cams</button><button data-view="recipes" role="tab">Recipes</button></div>
     <button id="cols" class="icon" aria-label="Tile size"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg></button>
     <button id="up" class="icon" aria-label="Up"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
   </header>
@@ -49,6 +49,27 @@
         <button class="icon dir" data-zoom="1" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
         <button class="icon dir" data-zoom="-1" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
       </div>
+    </div>
+  </div>
+  <!-- The recipes (recipes.js): the PC's, a list; one over everything, scaled, in metric or as written. -->
+  <main id="recipes" hidden>
+    <input class="rc-find" type="search" placeholder="Find (name or ingredient)" aria-label="Find" hidden>
+    <div class="rc-items"></div>
+    <p class="rc-none" hidden></p>
+  </main>
+  <div id="recipe" hidden>
+    <div class="rc-top">
+      <button class="icon rc-close" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></button>
+      <span class="rc-title"></span>
+    </div>
+    <div class="rc-page">
+      <p class="rc-meta"></p>
+      <div class="rc-tools">
+        <span class="chips rc-scale"><button data-scale="0.5">½</button><button data-scale="1">1×</button><button data-scale="1.5">1½</button><button data-scale="2">2×</button><button data-scale="3">3×</button></span>
+        <span class="rc-metric-row">Metric <button class="switch rc-metric" role="switch" aria-label="Metric"><span></span></button></span>
+      </div>
+      <ul class="rc-ings"></ul>
+      <div class="rc-steps-box"><h4>Steps</h4><div class="rc-steps markdown"></div></div>
     </div>
   </div>
   <!-- The PC's copies to this phone (transfers.js), along the bottom. -->
@@ -134,5 +155,6 @@
 <script src="/ui/cams.js" type="module"></script>
 <script src="/ui/transfers.js" type="module"></script>
 <script src="/ui/editor.js" type="module"></script>
+<script src="/ui/recipes.js" type="module"></script>
 </body>
 </html>

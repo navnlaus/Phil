@@ -66,6 +66,10 @@ export const APPS = {
     launch: () => import("../apps/camview/launch.js"),
     server: () => import("../apps/camview/server.js"),
   },
+  recipes: {
+    launch: () => import("../apps/recipes/launch.js"),
+    server: () => import("../apps/recipes/server.js"),
+  },
   "phil-editor": {
     launch: () => import("../apps/phil-editor/launch.js"),
   },

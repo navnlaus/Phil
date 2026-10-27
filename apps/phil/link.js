@@ -35,7 +35,8 @@
 // The app's light phil (its own page, in the app: the phone's files and these)
 // asks for this PC's at /m/: folders as phil lists them, with phil's thumbnails
 // and folder summaries (the app keeps the thumbnails), files (played,
-// downloaded; text ones read and saved, in its editor), files sent into a folder; and /link/theme, phil's look. And the
+// downloaded; text ones read and saved, in its editor), files sent into a folder;
+// the recipes (recipes', the app keeps them); and /link/theme, phil's look. And the
 // cameras (camview's): their list, with the RTSP addresses of the ones on this
 // network (the app plays those itself when the phone is on it too: its Rtsp.java),
 // and any of them through here (live.js: ffmpeg's copy, as camview's page gets
@@ -49,6 +50,7 @@ import * as cameras from "../camview/cameras.js";
 import * as live from "../camview/live.js";
 import { Library } from "../musicview/library.js";
 import { coverFile } from "../musicview/covers.js";
+import { Recipes } from "../recipes/store.js";
 import { downloadDir, reportsDir } from "./browserdownloads.js";
 import { gioInfo, mount } from "./locate.js";
 
@@ -236,6 +238,8 @@ export function createLink({ configDir, broadcast, thumbs, list, summary: summar
         const file = music ? await coverFile(pathParam(url), music.covers).catch(() => null) : null;
         return file ? serveFile(req, file, { "cache-control": "private, max-age=31536000, immutable" }) : text(404, "No cover");
       }
+      case "GET /m/api/recipes": // recipes' (its database, read), for the app's Recipes (it keeps a copy)
+        return json({ recipes: new Recipes(undefined, { write: false }).list() });
       case "GET /m/api/cameras": // the cameras, for the app's: camview's list, each with its streams (not its own camera)
         return json({ cameras: (await camerasForApp()).filter((c) => c.id !== `phone:${phone.id}`) });
       case "GET /m/cam/stream": // ?id=&profile=&mode=: one's live video, as camview's page has it (live.js)
