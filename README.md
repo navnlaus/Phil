@@ -678,6 +678,12 @@ its download settings, and which phil this is: the commit it's built from
 ("6205209 on main, built Oct 19, 2026 02:10"; running from the source, git's
 now).
 
+Restart engine (under Engine, there) closes phil's windows and has a new
+engine open them again: the one it was pressed in at its folder (the others
+closed). It starts with what the engine reads only as it starts (the log,
+`"sharedTextures"`: pages' frames shared on the GPU, false not) and the build
+installed; terminals' shells keep running, as they do through any restart.
+
 ### Themes
 
 The theme, picked under the sidebar's gear or set by hand in

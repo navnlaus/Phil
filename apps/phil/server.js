@@ -30,7 +30,7 @@ import { filesChanged } from "../musicview/library.js";
 export const UI_DIR = new URL("./ui/", import.meta.url);
 const DEFAULT_THEME = "overlay"; // see ~/.config/phil/themes (engine/themes.js)
 
-export function createServer({ profile, controlSocket }) {
+export function createServer({ profile, controlSocket, restart }) {
   const config = serverConfig(profile);
   // Thumbnails at once per drive go by its speed test (thumbs.js): the drive a
   // file is on, by its mount point, and that drive's last test.
@@ -696,6 +696,12 @@ export function createServer({ profile, controlSocket }) {
       }
       case "GET /api/version": // Preferences: the commit it's built from
         return json(await buildInfo());
+      case "POST /api/restart": { // Preferences' Restart engine: {dir}, the folder this window's reopened at
+        if (!restart) throw httpError(409, "Not the background engine (--standalone, --browser): nothing to restart");
+        const { dir } = await req.json();
+        restart({ open: { app: "phil", ...(typeof dir === "string" && dir ? { dir } : {}) } });
+        return json({ ok: true });
+      }
       case "GET /api/themes": // the bottom bar's theme picker
         return json({ themes: await themeNames(), dir: themesDir(), theme: await currentTheme() });
       case "PUT /api/theme": // {theme}: picked there

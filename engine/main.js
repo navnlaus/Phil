@@ -272,14 +272,19 @@ async function serve({ profile = {}, request = null, browser = false, standalone
     return;
   }
 
-  // What reaches the control socket (the worker's): a window to open, retire, quit.
-  let retired = false;
+  // What reaches the control socket (the worker's): a window to open, retire, quit; and an
+  // app's restart (phil's Preferences), its windows closed and a new engine opening `restart`.
+  let retired = false, restart = null;
   server.onmessage = ({ data }) => {
     const message = data.control;
     if (!message) return;
     if (message.open) openWindow(message);
     else if (message.retire) windows.retire(retired = true);
     else if (message.quit) windows.quit();
+    else if (message.restart && !retired) {
+      restart = message.restart;
+      windows.quit();
+    }
   };
   if (request) openWindow(request);
   await windows.run();
@@ -287,5 +292,9 @@ async function serve({ profile = {}, request = null, browser = false, standalone
   cleanUp();
   // A retired engine already gave up the socket, and a newer one may own the path now.
   if (instance && !retired) Deno.removeSync(instance);
+  if (restart) {
+    server.terminate(); // (its ports given up for the new one's)
+    await startEngine({ profile, request: restart }, instance);
+  }
   Deno.exit(0);
 }

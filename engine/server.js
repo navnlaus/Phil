@@ -2,7 +2,8 @@
 // own HTTP server on 127.0.0.1, so its pages have an origin of their own and
 // keep their absolute URLs. Posts { urls: {app: url}, control } once all are
 // listening; then { control: message } for each request to the engine's
-// control socket (a window to open, retire, quit).
+// control socket (a window to open, retire, quit), and { control: { restart } }
+// from an app.
 import { APPS } from "./apps.js";
 import { readClipboard, writeClipboard } from "./clipboard.js";
 import { errorResponse, json, staticFile, text } from "./http.js";
@@ -17,12 +18,14 @@ self.onmessage = (e) => start(e.data);
 async function start({ profile, controlSocket, tls }) {
   const token = crypto.randomUUID();
   const quit = () => self.postMessage({ quit: true });
+  // A new engine in this one's place, opening `request`'s window (phil's Preferences: Restart engine).
+  const restart = controlSocket ? (request) => self.postMessage({ control: { restart: request } }) : null;
   watchThemes();
   // Every app's server, then a listening port for each.
   const apps = {};
   await Promise.all(Object.entries(APPS).filter(([, app]) => app.server).map(async ([name, app]) => {
     const mod = await app.server();
-    apps[name] = { uiDir: mod.UI_DIR, server: await mod.createServer({ profile, quit, controlSocket }) };
+    apps[name] = { uiDir: mod.UI_DIR, server: await mod.createServer({ profile, quit, restart, controlSocket }) };
   }));
   const urls = {};
   await Promise.all(Object.keys(apps).map(async (name) => (urls[name] = await serve(name, apps, { token, quit, tls }))));

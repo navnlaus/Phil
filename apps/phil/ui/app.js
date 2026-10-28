@@ -2091,6 +2091,18 @@ folderSizesSelect.onchange = async () => {
 themeSelect.onchange = () => api("/api/theme", { method: "PUT", body: JSON.stringify({ theme: themeSelect.value }) }).catch((err) => alert(err.message));
 $("#prefs-transfers").onclick = () => openTransfersView();
 $("#prefs-phone").onclick = () => addPhone();
+// A new engine in this one's place (engine/main.js), this window reopened at its folder.
+$("#prefs-restart").onclick = async () => {
+  const button = $("#prefs-restart"), hint = prefsView.querySelector(".prefs-restart-hint");
+  button.disabled = true;
+  try {
+    await api("/api/restart", { method: "POST", body: JSON.stringify({ dir: decodeURIComponent(location.hash.slice(1)) }) });
+    button.textContent = "Restarting…";
+  } catch (err) {
+    button.disabled = false;
+    hint.textContent = err.message;
+  }
+};
 
 function setTheme(theme) {
   state.settings.theme = theme;
