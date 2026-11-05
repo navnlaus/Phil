@@ -959,6 +959,9 @@ It is a real terminal (xterm.js on a pseudo-terminal), started with your
   After `exit`, the local shell goes to where the view is. phil sends the
   remote shell its prompt hooks along with the ssh command (a temporary rc
   file there that removes itself); `ssh` with arguments is plain ssh.
+- A program's own copying reaches the desktop's clipboard, over ssh too: OSC 52
+  (Claude Code's, Neovim's, tmux's with `set-clipboard on`). The clipboard is
+  never read back to them.
 - Ctrl+Insert copies the selected text, Shift+Insert pastes; Ctrl+C and Ctrl+V
   stay the shell's. On Omarchy, Super+C / Super+V do the same once Hyprland
   counts phil as a terminal (it sends terminals Ctrl+Insert / Shift+Insert, and

@@ -152,6 +152,17 @@ class Shell {
       else if (changed && path.startsWith("/")) this.onCwd(path);
       return true;
     });
+    // A program's copy (OSC 52: "c;<base64>"), what one over ssh has (Claude Code's, Neovim's,
+    // tmux's): to the desktop's clipboard. Never read back ("?": not answered), nor copied
+    // again from an earlier shell's screen given again.
+    this.term.parser.registerOscHandler(52, (data) => {
+      const b64 = data.slice(data.indexOf(";") + 1);
+      if (this.replaying || !b64 || b64 === "?") return true;
+      try {
+        copyText(new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))));
+      } catch { /* not base64 */ }
+      return true;
+    });
     // Questions to the terminal in an earlier shell's screen given again (vu's for its cell
     // size, a program's for what terminal this is): long answered, not answered again into
     // what runs there now.
