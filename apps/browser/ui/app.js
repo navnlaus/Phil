@@ -640,7 +640,7 @@ function contextMenu(tab, m) {
   // page saved by yt-dlp (YouTube's, a site's player's that's no address of its own).
   const video = m.video || (m.media === "video" && /^https?:/i.test(m.src) ? m.src : null);
   if (video) {
-    items.push({ label: "Save video", run: () => saveVideo(tab, video) }, { label: "Copy video address", run: () => copyText(video) });
+    items.push({ label: "Save video", run: () => saveVideo(tab, video, m.frame, !!m.video) }, { label: "Copy video address", run: () => copyText(video) });
   }
   if ((video || m.media === "video") && state.tools?.ytdlp) items.push({ label: "Save the page's video (yt-dlp)", run: () => savePageVideo(tab) });
   if (video || m.media === "video") items.push({ label: "Video stats", run: () => tab.view.send({ videoStats: true }) }); // (over it: shown or hidden again)
@@ -812,10 +812,13 @@ function fullscreen(on, tab = state.here) {
 // ---------------------------------------------------------------- downloads
 
 // A video's address saved: a stream (HLS) by ffmpeg, as one MP4; a file as any download.
-function saveVideo(tab, url) {
-  if (!/\.m3u8(\?|#|$)|mpegurl/i.test(url)) return startDownload(tab, url);
+// A video mpv plays (its stream's address, a playlist's whatever its name), saved as its player had
+// it: `frame`, the page (a frame of it) it played in, its referrer.
+// (One Chromium plays itself: a file, downloaded as any.)
+function saveVideo(tab, url, frame = "", stream = true) {
+  if (!stream) return startDownload(tab, url);
   notice("Saving the video…");
-  post("/api/save-video", { url, referrer: tab.url, title: tab.title, window: WINDOW_ID }).catch((err) => notice(`The video couldn't be saved: ${err.message}`));
+  post("/api/save-video", { url, referrer: frame || tab.url, title: tab.title, window: WINDOW_ID }).catch((err) => notice(`The video couldn't be saved: ${err.message}`));
 }
 
 // What plays on the page, saved by yt-dlp (its best video and sound in one file; logged in as the browser is).

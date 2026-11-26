@@ -1494,7 +1494,9 @@ phil's look, its theme.
 - **Video** Chromium can't play here (H.264, HLS's: CEF's builds have no such codecs) is
   played by mpv, in the page's own `<video>` (salir's `video: "mpv"`: its controls, CSS,
   captions the site's still). **Saving videos**: a video's context menu, Save video (a
-  file as any download; a stream put together by ffmpeg into one MP4), or Save the page's
+  file as any download; a stream, by yt-dlp, its best quality as the page's player asked for
+  it: the frame it played in its referrer, the browser's languages, agent and cookies; ffmpeg
+  if there's no yt-dlp), or Save the page's
   video (yt-dlp, logged in as the browser is: YouTube's, and some 1800 sites'), in the
   downloads with their progress, canceled from there or phil's Transfers. **Video stats**
   (a video's context menu): its fps, drops, late frames, decoder, bitrate, buffer, over it.

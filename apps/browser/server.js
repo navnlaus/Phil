@@ -22,7 +22,8 @@
 //   POST   /api/import-brave        Brave's bookmarks and history taken in: {bookmarks, pages}
 //   GET    /api/events              (server-sent) addresses to open in a new tab (`browser URL` with a window open)
 //   POST   /api/focused             {id}: this window was the one last used
-//   POST   /api/save-video          {url, referrer, title, window}: a stream saved as one MP4 (ffmpeg)
+//   POST   /api/save-video          {url, referrer, title, window}: a stream saved as one MP4 (yt-dlp: its
+//                                    best quality, as the player asked for it; else ffmpeg)
 //   POST   /api/save-page-video     {page, window}: what plays on a page saved (yt-dlp)
 //   POST   /api/job-cancel          {id}: one of those stopped
 //   (Their progress to the window that asked: {job} on /api/events.)
@@ -140,8 +141,15 @@ export function createServer({ profile = {} }) {
         }
         case "POST /api/save-video": {
           const { url: video, referrer, title, window } = await body();
-          if (!(await tools).ffmpeg) throw httpError(501, "ffmpeg isn't installed");
-          const j = await saveStream(String(video), { title, referrer, userAgent: identity.userAgent, onChange: jobChanged(window, priv) });
+          const t = await tools;
+          if (!t.ytdlp && !t.ffmpeg) throw httpError(501, "neither yt-dlp nor ffmpeg is installed (pacman -S yt-dlp)");
+          // (yt-dlp: the best quality of a stream's, its pieces whatever they're named; asked for
+          // as the page's player asks: its frame the referrer, the browser's agent, languages, cookies.)
+          const languages = identity.acceptLanguage.split(",").map((l, i) => (i ? `${l};q=${(1 - i / 10).toFixed(1)}` : l)).join(",");
+          const cookies = priv || !(await exists(join(cookiesDir, "Cookies"))) ? null : cookiesDir;
+          const j = t.ytdlp
+            ? await saveWithYtdlp(String(video), { cookies, referrer, userAgent: identity.userAgent, languages, title, onChange: jobChanged(window, priv) })
+            : await saveStream(String(video), { title, referrer, userAgent: identity.userAgent, onChange: jobChanged(window, priv) });
           jobs.set(j.id, j);
           return json({ id: j.id });
         }

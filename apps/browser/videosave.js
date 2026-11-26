@@ -85,15 +85,23 @@ export async function saveStream(url, { title = "", referrer = "", userAgent = "
   return j;
 }
 
-/** What plays on the page at `page` saved by yt-dlp (its best video and sound, in one file). */
-export async function saveWithYtdlp(page, { cookies = null, onChange }) {
+/** What plays on the page at `page` saved by yt-dlp (its best video and sound, in one file). A
+ * stream's address too (an HLS playlist: its best quality; its pieces whatever they're named, some
+ * disguised as images): asked for as the page's player asks (`referrer`: the frame it played in;
+ * `userAgent`, `languages`: the browser's), the file named `title`. */
+export async function saveWithYtdlp(page, { cookies = null, referrer = "", userAgent = "", languages = "", title = "", onChange }) {
   if (!/^https?:\/\//i.test(page)) throw new Error("an http(s) address, please");
   const dir = join(home(), "Downloads");
   await Deno.mkdir(dir, { recursive: true });
   const j = job("ytdlp", page, onChange);
   j.url = page;
   const args = [
-    "--newline", "--no-colors", "--no-playlist", "--no-mtime", "-P", dir, "-o", "%(title).150B [%(id)s].%(ext)s",
+    "--newline", "--no-colors", "--no-playlist", "--no-mtime", "-P", dir, "-o", title ? `${safeName(title).replace(/%/g, "%%")}.%(ext)s` : "%(title).150B [%(id)s].%(ext)s",
+    ...(referrer ? ["--referer", referrer] : []),
+    ...(userAgent ? ["--user-agent", userAgent] : []),
+    // (Some servers refuse a request without the languages a browser asks for: a bot's.)
+    ...(languages ? ["--add-header", `Accept-Language:${languages}`] : []),
+    ...(title ? ["--merge-output-format", "mp4"] : []),
     "--progress-template", "download:PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s",
     "--print", "before_dl:NAME %(title).150B [%(id)s].%(ext)s", "--print", "after_move:PATH %(filepath)s",
     ...(cookies ? ["--cookies-from-browser", `chromium:${cookies}`] : []),
