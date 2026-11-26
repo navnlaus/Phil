@@ -230,6 +230,11 @@ export class BrowserStore {
     this.db.run("UPDATE playlist SET watched = ? WHERE video = ? AND watched IS NULL", Date.now(), video);
   }
 
+  /** `video` marked watched (`on`) or not, wherever it's in the playlist. */
+  setWatched(video, on) {
+    this.db.run("UPDATE playlist SET watched = ? WHERE video = ?", on ? Date.now() : null, video);
+  }
+
   /** The latest videos added not watched yet (each once, however many days it's on). */
   unwatched(limit = 3) {
     return this.db.all(`SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY video ORDER BY added DESC) AS n FROM playlist WHERE watched IS NULL)

@@ -1468,7 +1468,9 @@ phil's look, its theme.
   right of the menu, or the session ending: every window then) opens with them again next
   time, others in windows of their own; a window closed while others stay is forgotten.
   Not a private window's. A new tab is empty but for the playlist's three latest not
-  watched yet (a video's page visited: watched), the address bar ready to type in.
+  watched yet (a video's page visited: watched), phil's music (what plays, its cover,
+  where it is, previous, play or pause, next) and phil's downloads and torrents under
+  way (panda-dl's, live), the address bar ready to type in.
 - **Downloads through phil**: a download, or a magnet: link, goes to phil's download
   manager (panda-dl: HTTP and BitTorrent, in phil's Transfers), into ~/Downloads; one it
   can't take (a page's own blob:, panda-dl not there) is downloaded by the browser as before.
@@ -1480,7 +1482,11 @@ phil's look, its theme.
   Playlist tab opened behind if it isn't open. It's listed as YouTube lists videos
   (thumbnail, length, title, channel, views, how long ago: oEmbed's at once, yt-dlp's
   after), the latest day first, older days a page each (Newer, Older, any day by its
-  date); the menu's Playlist opens it. Any other link middle-clicked opens in a tab behind.
+  date); the menu's Playlist opens it. A video clicked plays there, at the top, the
+  window's width (YouTube's embed): played to its end, or Page Down, it's marked watched
+  and the next plays (Page Up: the one before; Space: play or pause; ←, →: 5 s; Esc: no
+  player); one YouTube plays on its own site only says so, with YouTube's page and the
+  next. Each card's check: watched or not, one click. Any other link middle-clicked opens in a tab behind.
 - **Ads and trackers**, as Brave and uBlock Origin block them (apps/browser/adblock.js):
   EasyList, EasyPrivacy, uBlock's filters (badware, privacy, quick fixes, unbreak) and
   Peter Lowe's list, fetched weekly to ~/.cache/phil/browser. Their network rules decide

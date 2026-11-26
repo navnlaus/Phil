@@ -23,6 +23,7 @@
 //   POST   /api/playlist            {url}: a YouTube video added to today's (what's known of it found out after)
 //   GET    /api/playlist?day=       {days: [{day, count}], day, videos}: a day's (the latest's if none)
 //   DELETE /api/playlist?day=&video=
+//   POST   /api/playlist/watched    {video, watched}; GET /api/playlist/unwatched?limit=: the latest not watched
 //   (A change to the playlist to every window: {playlist: {day}} on /api/events.)
 //   GET    /api/events              (server-sent) addresses to open in a new tab (`browser URL` with a window open)
 //   POST   /api/focused             {id}: this window was the one last used
@@ -201,6 +202,13 @@ export function createServer({ profile = {} }) {
             if ((await tools).ytdlp) store.setPlaylistInfo(video, await fullInfo(video).catch(() => ({}))), told();
           })();
           return json({ day, video });
+        }
+        case "POST /api/playlist/watched": {
+          // {video, watched}: marked so (its check; played to its end, or skipped, in the playlist's player).
+          const { video, watched } = await body();
+          store.setWatched(String(video), !!watched);
+          toldPlaylist({ video });
+          return json({ ok: true });
         }
         case "GET /api/playlist/unwatched":
           return json({ videos: store.unwatched(Number(url.searchParams.get("limit")) || 3) });
