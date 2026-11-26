@@ -37,7 +37,9 @@ export function parse(args, { cwd = Deno.cwd() } = {}) {
   if (args.some((a) => a === "-h" || a === "--help")) return { help: HELP };
   const incognito = args.includes("--incognito") || Deno.env.get("PHIL_INCOGNITO") === "1";
   const priv = args.includes("--private");
-  const unknown = args.find((a) => a.startsWith("-") && a !== "--incognito" && a !== "--private");
+  // (--session=ID: a window opened to take a session kept back, server.js's restore.)
+  const session = args.find((a) => a.startsWith("--session="))?.slice("--session=".length) ?? null;
+  const unknown = args.find((a) => a.startsWith("-") && a !== "--incognito" && a !== "--private" && !a.startsWith("--session="));
   if (unknown) throw new Error(`Unknown option ${unknown}`);
   // (A file given as its path: its file:// address.)
   const urls = args.filter((a) => !a.startsWith("-")).map((a) => {
@@ -49,15 +51,16 @@ export function parse(args, { cwd = Deno.cwd() } = {}) {
   });
   const profile = incognito ? { incognito: true } : undefined;
   return {
-    open: { urls, private: priv },
+    open: { urls, private: priv, session },
     profile,
     // A running browser takes the addresses as new tabs (its server: control); none, a window.
     send: urls.length && !priv ? { socket: socketPath(profile ?? {}), message: { to: "browser", open: urls } } : undefined,
   };
 }
 
-export function windowUrl(base, { urls = [], private: priv = false } = {}) {
+export function windowUrl(base, { urls = [], private: priv = false, session = null } = {}) {
   for (const u of urls) base.searchParams.append("url", u);
+  if (session) base.searchParams.set("session", session);
   if (priv) base.searchParams.set("private", "1");
   return base;
 }

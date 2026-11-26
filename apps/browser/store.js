@@ -1,7 +1,8 @@
 // The browser's own data, in DuckDB ($XDG_DATA_HOME/phil/browser.duckdb: yours, not a
 // cache; engine/duckdb.js): where you've been (visits, and each page's title and how
 // often), bookmarks (in folders: the bookmarks bar's, the others'), each site's zoom,
-// the downloads, the settings, and the playlist (YouTube videos middle-clicked, by day). An incognito engine's is in memory: gone with it.
+// the downloads, the settings, the playlist (YouTube videos middle-clicked, by day, each
+// watched or not), and the sessions (each window's tabs, to open again). An incognito engine's is in memory: gone with it.
 import { join } from "@std/path";
 import { openDuckDB } from "../../engine/duckdb.js";
 
@@ -36,6 +37,8 @@ export class BrowserStore {
       CREATE TABLE IF NOT EXISTS downloads (id VARCHAR PRIMARY KEY, url VARCHAR, name VARCHAR, path VARCHAR, total BIGINT, received BIGINT, state VARCHAR, started BIGINT, ended BIGINT);
       CREATE TABLE IF NOT EXISTS settings (key VARCHAR PRIMARY KEY, value VARCHAR);
       CREATE TABLE IF NOT EXISTS playlist (day VARCHAR NOT NULL, video VARCHAR NOT NULL, url VARCHAR NOT NULL, added BIGINT NOT NULL, title VARCHAR, channel VARCHAR, channel_url VARCHAR, duration INTEGER, views BIGINT, published VARCHAR, PRIMARY KEY (day, video));
+      ALTER TABLE playlist ADD COLUMN IF NOT EXISTS watched BIGINT;
+      CREATE TABLE IF NOT EXISTS sessions (win VARCHAR PRIMARY KEY, tabs VARCHAR NOT NULL, here INTEGER NOT NULL DEFAULT 0, updated BIGINT NOT NULL);
     `);
     if (!this.db.get("SELECT 1 AS x FROM bookmarks WHERE id = 1")) {
       this.db.run("INSERT INTO bookmarks (id, parent, folder, title, position) VALUES (1, NULL, true, 'Bookmarks bar', 0), (2, NULL, true, 'Other bookmarks', 1)");
@@ -222,8 +225,36 @@ export class BrowserStore {
     return this.db.all("SELECT * FROM playlist WHERE day = ? ORDER BY added DESC", day);
   }
 
+  /** `video` watched (its page visited), wherever it's in the playlist. */
+  watched(video) {
+    this.db.run("UPDATE playlist SET watched = ? WHERE video = ? AND watched IS NULL", Date.now(), video);
+  }
+
+  /** The latest videos added not watched yet (each once, however many days it's on). */
+  unwatched(limit = 3) {
+    return this.db.all(`SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY video ORDER BY added DESC) AS n FROM playlist WHERE watched IS NULL)
+      WHERE n = 1 ORDER BY added DESC LIMIT ?`, limit);
+  }
+
   removeFromPlaylist(day, video) {
     this.db.run("DELETE FROM playlist WHERE day = ? AND video = ?", day, video);
+  }
+
+  // ---------------------------------------------------------------- sessions
+
+  /** A window's tabs ([{url, title}]) and which it's on, kept to be opened again. */
+  saveSession(window, tabs, here) {
+    this.db.run("INSERT INTO sessions VALUES (?, ?, ?, ?) ON CONFLICT (win) DO UPDATE SET tabs = excluded.tabs, here = excluded.here, updated = excluded.updated",
+      window, JSON.stringify(tabs), here, Date.now());
+  }
+
+  /** The windows kept, the last changed first: [{window, tabs, here}]. */
+  sessions() {
+    return this.db.all("SELECT * FROM sessions ORDER BY updated DESC").map((s) => ({ window: s.win, tabs: JSON.parse(s.tabs), here: s.here })); // ("window": DuckDB's word: "win")
+  }
+
+  forgetSession(window) {
+    this.db.run("DELETE FROM sessions WHERE win = ?", window);
   }
 
   clearDownloads() {

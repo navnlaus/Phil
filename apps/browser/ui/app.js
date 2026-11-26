@@ -7,7 +7,7 @@
 //
 // Over a web view, the pointer is its; while something of the browser's is shown over it
 // (a menu, the suggestions, a dialog), the browser's (pointer(): its {input: false}).
-import { clipboardKey, copyText, pasteText, ready, tooltips } from "../engine/ui/kit.js";
+import { clipboardKey, closeWindow, copyText, pasteText, ready, tooltips } from "../engine/ui/kit.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -130,6 +130,7 @@ function makeView(tab, how) {
     ...(state.settings.blockAds && state.adblock ? { filters: state.adblock.filters, cosmetic: state.adblock.cosmetic } : {}),
     // (Video Chromium can't play here, H.264 and HLS's: mpv's, in the page's own <video>.)
     video: "mpv",
+    handOff: true, // (its downloads, and magnet: links, phil's: handOff() below)
     // (What it says it is: the most common browser, Chrome's latest on Windows; server.js.)
     ...(state.identity ? { identity: state.identity } : {}),
   });
@@ -315,7 +316,7 @@ function onView(tab, m) {
   if (m.popup) {
     const bg = m.popup.disposition === "background";
     // (A YouTube video middle-clicked: to the playlist, not a tab; the page it'd be, not made.)
-    if (bg && youtubeVideo(m.popup.url)) tab.view.send({ discardPopup: m.popup.id }), addToPlaylist(m.popup.url);
+    if (bg && keepsPlaylist() && youtubeVideo(m.popup.url)) tab.view.send({ discardPopup: m.popup.id }), addToPlaylist(m.popup.url);
     else newTab(m.popup.url, { adopt: m.popup.id, background: bg, after: tab });
   }
   // A popup salir didn't open (an ad's: the lists' popup rules, or opened by a listener on a whole
@@ -331,9 +332,10 @@ function onView(tab, m) {
   // window: a tab too); a YouTube video's, middle-clicked, to the playlist instead.
   if (m.openUrl) {
     const { url, disposition } = m.openUrl;
-    if (disposition === "background" && youtubeVideo(url)) addToPlaylist(url);
+    if (disposition === "background" && keepsPlaylist() && youtubeVideo(url)) addToPlaylist(url);
     else newTab(url, { background: disposition === "background", after: tab });
   }
+  if (m.handOff) handOff(tab, m.handOff);
   if (m.closed) close(tab);
   if (m.focused !== undefined) tab.focusedWeb = m.focused;
   if (m.focused && here && editing()) doneEditing(), updateToolbar(); // (the page has the keyboard: what's typed is left)
@@ -628,7 +630,7 @@ function mainMenu(x, y) {
     { label: "History", key: "Ctrl+H", icon: "clock", run: () => openInternal("history") },
     { label: "Bookmarks", key: "Ctrl+Shift+O", icon: "bookmark", run: () => openInternal("bookmarks") },
     { label: "Downloads", key: "Ctrl+J", icon: "download", run: () => openInternal("downloads") },
-    { label: "Playlist", icon: "list-video", run: () => openInternal("playlist") },
+    ...(keepsPlaylist() ? [{ label: "Playlist", icon: "list-video", run: () => openInternal("playlist") }] : []),
     null,
     { element: zoomRow },
     { label: "Find in page", key: "Ctrl+F", icon: "search", run: openFind, disabled: !tab?.view },
@@ -653,7 +655,7 @@ function contextMenu(tab, m) {
       { label: "Open link in new tab", run: () => newTab(m.link, { background: true, after: tab }) },
       { label: "Open link in new window", run: () => post("/api/window", { url: m.link, private: PRIVATE }) },
       { label: "Open link in private window", run: () => post("/api/window", { url: m.link, private: true }) },
-      ...(youtubeVideo(m.link) ? [{ label: "Add to the playlist", run: () => addToPlaylist(m.link) }] : []),
+      ...(keepsPlaylist() && youtubeVideo(m.link) ? [{ label: "Add to the playlist", run: () => addToPlaylist(m.link) }] : []),
       { label: "Copy link address", run: () => copyText(m.link) },
       { label: "Save link", run: () => startDownload(tab, m.link) },
       null,
@@ -1175,6 +1177,65 @@ function openInternal(name, arg = null) {
   renderPage(tab);
 }
 
+// ---------------------------------------------------------------- downloads, through phil
+
+// A download (or a magnet: link: a torrent) handed to phil's download manager (panda-dl: HTTP and
+// BitTorrent; in phil's Transfers, phil's folder bar), into ~/Downloads (the Settings' folder); if it
+// can't take it, downloaded here as before (a torrent: said so).
+async function handOff(tab, { url, name }) {
+  const torrent = /^magnet:/i.test(url) || /\.torrent(\?|#|$)/i.test(url);
+  try {
+    const res = await fetch("/engine/embed/phil/api/download", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "add", uri: url, dir: state.downloadsDir }) });
+    if (!res.ok) throw new Error((await res.text().catch(() => "")) || `${res.status}`); // (phil's: the reason, as text)
+    notice(`${torrent ? "The torrent" : `“${name || hostOf(url) || "The download"}”`} is downloading in phil (its Transfers)`);
+  } catch (err) {
+    console.warn(`browser: phil's download manager didn't take ${url}: ${err.message}`);
+    if (/^magnet:/i.test(url)) return notice(`phil couldn't take the torrent: ${err.message}`);
+    tab.view?.send({ download: url }); // (here, then: as any download)
+  }
+}
+
+// ---------------------------------------------------------------- phil's music, in the toolbar
+
+// What phil's music player plays (musicview's, in the engine every phil app runs in), with its
+// previous, play or pause and next; hidden while it has nothing.
+function music() {
+  const el = $("#music"), base = "/engine/embed/musicview/api";
+  const show = (p) => {
+    const now = p?.now;
+    el.hidden = !now;
+    if (!now) return;
+    const what = now.song ? [now.song.title || now.song.path?.split("/").pop(), now.song.artist].filter(Boolean).join(" — ")
+      : [now.station?.name, typeof now.playing === "string" ? now.playing : now.playing?.title].filter(Boolean).join(" — ");
+    $(".what", el).textContent = what;
+    el.title = what;
+    $(".toggle use", el).setAttribute("href", `#i-${p.paused ? "play" : "pause"}`);
+  };
+  const cmd = (c) => fetch(`${base}/player`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cmd: c }) }).then((r) => r.json()).then(show).catch(() => {});
+  $(".prev", el).addEventListener("click", () => cmd("previous"));
+  $(".toggle", el).addEventListener("click", () => cmd("toggle"));
+  $(".next", el).addEventListener("click", () => cmd("next"));
+  fetch(`${base}/player`).then((r) => r.json()).then(show).catch(() => {});
+  const events = new EventSource(`${base}/events`);
+  events.addEventListener("player", (e) => show(JSON.parse(e.data)));
+}
+
+// ---------------------------------------------------------------- the session
+
+// This window's tabs kept (not a private window's), to be opened again when the browser's started
+// next if it's the last closed (server.js: restore).
+function keepSession() {
+  if (PRIVATE || state.incognito) return;
+  let told = "";
+  setInterval(() => {
+    const tabs = state.tabs.map((t) => ({ url: t.url, title: t.title }));
+    const json = JSON.stringify([tabs, state.tabs.indexOf(state.here)]);
+    if (json === told) return;
+    told = json;
+    post("/api/session", { window: WINDOW_ID, tabs, here: Math.max(0, state.tabs.indexOf(state.here)) }).catch(() => (told = ""));
+  }, 2000);
+}
+
 // ---------------------------------------------------------------- the playlist
 
 // A YouTube video's id, if `url` is one's page (as playlist.js has it).
@@ -1239,28 +1300,35 @@ async function playlistPage(tab) {
   $(".older", page).addEventListener("click", () => older && go(older));
   $(".days", page).addEventListener("change", (e) => go(e.target.value));
   const grid = $(".grid", page);
-  for (const v of videos) {
-    const card = document.createElement("a");
-    card.className = "video";
-    card.href = v.url;
-    card.title = v.title || v.url;
-    card.innerHTML = `<span class="thumb"><img loading="lazy" alt="" src="https://i.ytimg.com/vi/${encodeURIComponent(v.video)}/mqdefault.jpg">${clock(Number(v.duration)) ? `<span class="len">${clock(Number(v.duration))}</span>` : ""}</span>
-      <span class="meta"><span class="t">${esc(v.title || "…")}</span><span class="ch">${esc(v.channel || "")}</span><span class="st">${esc([viewsText(v.views), agoText(v.published)].filter(Boolean).join(" · "))}</span></span>
-      <button class="icon x" title="Remove it from the playlist">${icon("x")}</button>`;
-    // (Opened in a tab of its own, after this one: the playlist stays; Ctrl or the middle button: behind it.)
-    card.addEventListener("click", (e) => {
-      e.preventDefault();
-      if (e.target.closest(".x")) return;
-      newTab(v.url, { background: e.ctrlKey || e.metaKey, after: tab });
-    });
-    card.addEventListener("auxclick", (e) => e.button === 1 && (e.preventDefault(), newTab(v.url, { background: true, after: tab })));
-    $(".x", card).addEventListener("click", async (e) => {
-      e.preventDefault();
-      await api(`/api/playlist?day=${encodeURIComponent(day)}&video=${encodeURIComponent(v.video)}`, { method: "DELETE" }).catch(() => {});
-    });
-    grid.append(card);
-  }
+  // (Opened in a tab of its own, after this one: the playlist stays.)
+  for (const v of videos) grid.append(videoCard(v, tab, { open: (url, background) => newTab(url, { background, after: tab }) }));
 }
+
+// A playlist's video, as YouTube lists it (thumbnail, length, title, channel, views, how long
+// ago); clicked: open(url, false); Ctrl or the middle button: open(url, true); its ×: it's removed.
+function videoCard(v, tab, { open }) {
+  const card = document.createElement("a");
+  card.className = "video";
+  card.href = v.url;
+  card.title = v.title || v.url;
+  card.innerHTML = `<span class="thumb"><img loading="lazy" alt="" src="https://i.ytimg.com/vi/${encodeURIComponent(v.video)}/mqdefault.jpg">${clock(Number(v.duration)) ? `<span class="len">${clock(Number(v.duration))}</span>` : ""}</span>
+    <span class="meta"><span class="t">${esc(v.title || "…")}</span><span class="ch">${esc(v.channel || "")}</span><span class="st">${esc([viewsText(v.views), agoText(v.published)].filter(Boolean).join(" · "))}</span></span>
+    <button class="icon x" title="Remove it from the playlist">${icon("x")}</button>`;
+  card.addEventListener("click", (e) => {
+    e.preventDefault();
+    if (!e.target.closest(".x")) open(v.url, e.ctrlKey || e.metaKey);
+  });
+  card.addEventListener("auxclick", (e) => e.button === 1 && (e.preventDefault(), open(v.url, true)));
+  $(".x", card).addEventListener("click", async (e) => {
+    e.preventDefault();
+    await api(`/api/playlist?day=${encodeURIComponent(v.day)}&video=${encodeURIComponent(v.video)}`, { method: "DELETE" }).catch(() => {});
+  });
+  return card;
+}
+
+// Whether this window keeps a playlist (not a private window's, not an incognito engine's: there a
+// YouTube video middle-clicked opens as any link does).
+const keepsPlaylist = () => !PRIVATE && !state.incognito;
 
 function renderPage(tab) {
   const name = internalOf(tab.url) ?? "newtab";
@@ -1268,30 +1336,17 @@ function renderPage(tab) {
   ({ newtab: newTabPage, history: historyPage, bookmarks: bookmarksPage, downloads: downloadsPage, settings: settingsPage, playlist: playlistPage })[name](tab);
 }
 
-async function newTabPage(tab) {
-  page.innerHTML = `<div class="bp newtab"><div class="brand">${PRIVATE ? "PRIVATE WINDOW" : "BROWSER"}</div>
-    <form>${icon("search")}<input type="search" placeholder="Search ${esc(state.engines[state.settings.search]?.name ?? "")} or type an address" autocomplete="off" spellcheck="false"></form>
-    <div class="tiles"></div>${PRIVATE ? `<p class="hint" style="margin-top:30px;max-width:520px;text-align:center">Nothing this window does is kept: not where it's been, not its cookies (gone when it's closed). Downloads and bookmarks are kept.</p>` : ""}</div>`;
-  const input = $("input", page);
-  $("form", page).addEventListener("submit", (e) => (e.preventDefault(), go(input.value, { tab, typed: true })));
-  if (tab === state.here) input.focus();
-  if (PRIVATE) return;
-  const { sites } = await api("/api/top").catch(() => ({ sites: [] }));
-  const tiles = $(".tiles", page);
-  if (!tiles) return;
-  const bar = childrenOf(1).filter((b) => !b.folder);
-  const seen = new Set();
-  for (const s of [...sites, ...bar].filter((s) => !seen.has(s.url) && seen.add(s.url)).slice(0, 16)) {
-    const t = document.createElement("a");
-    t.className = "tile";
-    t.innerHTML = `<span class="face"></span><span class="name"></span>`;
-    $(".face", t).append(favicon(s.url, null));
-    $(".name", t).textContent = s.title || hostOf(s.url);
-    t.title = s.url;
-    t.addEventListener("click", (e) => (e.ctrlKey ? newTab(s.url, { background: true }) : go(s.url, { tab })));
-    t.addEventListener("auxclick", (e) => e.button === 1 && newTab(s.url, { background: true }));
-    tiles.append(t);
-  }
+// A new tab: nothing but the playlist's three latest not watched yet (if this window keeps one);
+// the address bar has the keyboard (as it's made: `focus`).
+async function newTabPage(tab, { focus = true } = {}) {
+  page.innerHTML = `<div class="newtab-blank"></div>`;
+  if (focus && tab === state.here) address.focus();
+  if (!keepsPlaylist()) return;
+  const { videos } = await api("/api/playlist/unwatched?limit=3").catch(() => ({ videos: [] }));
+  const box = $(".newtab-blank", page);
+  if (!box || state.here !== tab || !videos.length) return;
+  box.innerHTML = `<div class="heading">Not watched yet · the playlist</div><div class="grid"></div>`;
+  for (const v of videos) $(".grid", box).append(videoCard(v, tab, { open: (url, background) => (background ? newTab(url, { background, after: tab }) : go(url, { tab })) }));
 }
 
 function historyPage(tab) {
@@ -1515,13 +1570,26 @@ addEventListener("keydown", (e) => {
 
 async function start() {
   const s = await api("/api/state");
-  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, adblock: s.adblock, identity: s.identity, incognito: s.incognito, kept: s.kept, tools: s.tools ?? {} });
+  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, adblock: s.adblock, identity: s.identity, incognito: s.incognito, kept: s.kept, tools: s.tools ?? {}, downloadsDir: s.downloadsDir });
   document.body.classList.toggle("private", PRIVATE || s.incognito);
   $("#private-badge").hidden = !(PRIVATE || s.incognito);
   renderBar();
+  // The tabs of the last window closed, opened again (its own session, given: a window opened to
+  // take one), then those it was given.
   const urls = params.getAll("url");
+  const kept = PRIVATE || s.incognito ? null : await api(`/api/restore?window=${WINDOW_ID}${params.get("session") ? `&session=${encodeURIComponent(params.get("session"))}` : ""}`).catch(() => null);
+  if (kept?.tabs?.length) {
+    kept.tabs.forEach((t, i) => {
+      const tab = newTab(t.url, { background: urls.length > 0 || i !== kept.here });
+      tab.title = t.title;
+      updateTabElement(tab);
+    });
+  }
   if (urls.length) urls.forEach((u, i) => newTab(addressFor(u) ?? "", { background: i > 0 }));
-  else newTab("");
+  else if (!kept?.tabs?.length) newTab("");
+  keepSession();
+  music();
+  $("#btn-close").addEventListener("click", () => closeWindow());
   // `browser URL` with this window the one last used: new tabs here.
   const events = new EventSource(`/api/events?id=${WINDOW_ID}${PRIVATE ? "&private=1" : ""}`);
   events.onmessage = (e) => {
@@ -1530,6 +1598,7 @@ async function start() {
     if (m.job) onDownload({ ...m.job, id: `job:${m.job.id}`, jobId: m.job.id, job: true });
     // The playlist changed (a video added, what's known of it found, one removed): shown again.
     if (m.playlist && state.here && !state.here.view && internalOf(state.here.url) === "playlist") playlistPage(state.here);
+    if (m.playlist && state.here && !state.here.view && internalOf(state.here.url) === "newtab") newTabPage(state.here, { focus: false });
   };
   const focused = () => post("/api/focused", { id: WINDOW_ID }).catch(() => {});
   addEventListener("focus", focused);

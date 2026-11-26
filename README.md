@@ -1464,8 +1464,18 @@ phil's look, its theme.
   (F12), **fullscreen** (F11; a video's own), a page's **context menu** (links,
   pictures, a selection, a field's edit commands), its **alert/confirm/prompt** as
   the browser's.
+- **Its tabs kept**: each window's, as they change (DuckDB); the last window closed (its ×
+  right of the menu, or the session ending: every window then) opens with them again next
+  time, others in windows of their own; a window closed while others stay is forgotten.
+  Not a private window's. A new tab is empty but for the playlist's three latest not
+  watched yet (a video's page visited: watched), the address bar ready to type in.
+- **Downloads through phil**: a download, or a magnet: link, goes to phil's download
+  manager (panda-dl: HTTP and BitTorrent, in phil's Transfers), into ~/Downloads; one it
+  can't take (a page's own blob:, panda-dl not there) is downloaded by the browser as before.
+- **phil's music** in the toolbar: what musicview plays (a song, a station), with
+  previous, play or pause and next; hidden while it plays nothing.
 - **A playlist** of YouTube videos (apps/browser/playlist.js; DuckDB, by the day each was
-  added): a YouTube video middle-clicked (a link to one, anywhere: watch?v=, youtu.be,
+  added; not in a private window, where YouTube's links are as any): a YouTube video middle-clicked (a link to one, anywhere: watch?v=, youtu.be,
   Shorts) goes to today's instead of a tab (or right-click: Add to the playlist), the
   Playlist tab opened behind if it isn't open. It's listed as YouTube lists videos
   (thumbnail, length, title, channel, views, how long ago: oEmbed's at once, yt-dlp's

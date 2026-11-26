@@ -69,6 +69,18 @@ export function createServer({ profile = {} }) {
 
   // Windows listening for addresses to open (server-sent events), and the one last used.
   const windows = new Map(); // id -> {send, focused}
+  // A change to the playlist, to every window.
+  const toldPlaylist = (m) => {
+    for (const w of windows.values()) w.send({ playlist: m });
+  };
+  // A window gone: its tabs forgotten if it was closed on its own (others still open a moment
+  // later); kept if it was the last (the browser closed, or the session ending: all at once).
+  const windowGone = (id) => {
+    if (!windows.delete(id)) return;
+    setTimeout(() => {
+      if ([...windows.values()].some((w) => !w.private)) store.forgetSession(id);
+    }, 3000);
+  };
   const started = new Map(); // a download's id -> when it began
   // Videos being saved (videosave.js), by id; and whether their programs are here.
   const jobs = new Map();
@@ -93,12 +105,18 @@ export function createServer({ profile = {} }) {
           return json({
             settings: store.settings(), engines: SEARCH_ENGINES, bookmarks: store.bookmarks(), zoom: store.zoomLevels(),
             adblock: await exists(adblock.filters) && await exists(adblock.cosmetic) ? adblock : null, identity, incognito, kept, tools: await tools,
+            downloadsDir: await Deno.mkdir(join(home(), "Downloads"), { recursive: true }).then(() => join(home(), "Downloads"), () => join(home(), "Downloads")), // (phil's download manager's, too)
           });
         case "PUT /api/settings":
           return json(store.setSettings(await body()));
         case "POST /api/visit": {
           const { url: page, title, typed } = await body();
-          if (!priv) store.visit(String(page), title ? String(title) : null, { typed: !!typed });
+          if (!priv) {
+            store.visit(String(page), title ? String(title) : null, { typed: !!typed });
+            // (A playlist's video's page: it's watched.)
+            const video = youtubeVideo(String(page));
+            if (video) store.watched(video), toldPlaylist({ video });
+          }
           return json({ ok: true });
         }
         case "POST /api/title": {
@@ -174,9 +192,7 @@ export function createServer({ profile = {} }) {
           if (!video) throw httpError(400, "not a YouTube video's address");
           const day = today();
           store.addToPlaylist({ day, video, url: `https://www.youtube.com/watch?v=${video}` });
-          const told = () => {
-            for (const w of windows.values()) w.send({ playlist: { day, video } });
-          };
+          const told = () => toldPlaylist({ day, video });
           told();
           // (What's known of it, found out: its title at once, the rest by yt-dlp.)
           (async () => {
@@ -186,6 +202,32 @@ export function createServer({ profile = {} }) {
           })();
           return json({ day, video });
         }
+        case "GET /api/playlist/unwatched":
+          return json({ videos: store.unwatched(Number(url.searchParams.get("limit")) || 3) });
+        case "POST /api/session": {
+          // {window, tabs: [{url, title}], here}: a window's tabs, to be opened again.
+          const { window: w, tabs, here } = await body();
+          if (!priv && Array.isArray(tabs)) store.saveSession(String(w), tabs.slice(0, 200).map((t) => ({ url: String(t.url ?? ""), title: String(t.title ?? "") })), Number(here) || 0);
+          return json({ ok: true });
+        }
+        case "GET /api/restore": {
+          // What a window starting opens again: the session it's given (?session=: another window
+          // opened for it), else, no other window open, the last one kept; the rest kept, each in
+          // a window of its own.
+          if (priv) return json({ tabs: null });
+          const me = url.searchParams.get("window") ?? "", asked = url.searchParams.get("session");
+          const kept = store.sessions();
+          if (asked) {
+            const s = kept.find((k) => k.window === asked);
+            if (s) store.forgetSession(s.window);
+            return json(s ? { tabs: s.tabs, here: s.here } : { tabs: null });
+          }
+          if ([...windows].some(([id, w]) => id !== me && !w.private) || !kept.length) return json({ tabs: null });
+          const [first, ...rest] = kept;
+          store.forgetSession(first.window);
+          for (const s of rest) spawn(engineCommand()[0], [...engineCommand().slice(1), "browser", ...(incognito ? ["--incognito"] : []), `--session=${s.window}`]);
+          return json({ tabs: first.tabs, here: first.here });
+        }
         case "GET /api/playlist": {
           const days = store.playlistDays();
           const day = url.searchParams.get("day") || days[0]?.day || today();
@@ -193,7 +235,7 @@ export function createServer({ profile = {} }) {
         }
         case "DELETE /api/playlist":
           store.removeFromPlaylist(url.searchParams.get("day") ?? "", url.searchParams.get("video") ?? "");
-          for (const w of windows.values()) w.send({ playlist: { day: url.searchParams.get("day") } });
+          toldPlaylist({ day: url.searchParams.get("day") });
           return json({ ok: true });
         case "GET /api/downloads":
           return json({ downloads: store.downloads() });
@@ -241,11 +283,11 @@ export function createServer({ profile = {} }) {
               c.enqueue(bytes.encode(": hello\n\n"));
             },
             cancel() {
-              windows.delete(id);
+              windowGone(id);
             },
           });
           req.signal?.addEventListener("abort", () => {
-            windows.delete(id);
+            windowGone(id);
             try {
               controller?.close();
             } catch { /* closed */ }
