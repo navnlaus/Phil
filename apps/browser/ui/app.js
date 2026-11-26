@@ -1450,16 +1450,16 @@ function videoCard(tab, { play }) {
   card.tabIndex = 0;
   card.innerHTML = `<span class="thumb"><img loading="lazy" alt=""><span class="len" hidden></span></span>
     <span class="meta"><span class="t"></span><span class="ch"></span><span class="st"></span></span>
-    <label class="watched-box" title="Watched"><input type="checkbox"><span>${icon("check")}</span></label>
+    <button class="icon check" title="Not watched (click: watched)">${icon("check")}</button>
     <button class="icon x" title="Remove it from the playlist">${icon("x")}</button>`;
   card.addEventListener("click", (e) => {
     e.preventDefault();
-    if (e.target.closest(".x, .watched-box")) return;
+    if (e.target.closest(".x, .check")) return;
     if (e.ctrlKey || e.metaKey) newTab(card.v.url, { background: true, after: tab });
     else play(card.v);
   });
   card.addEventListener("auxclick", (e) => e.button === 1 && (e.preventDefault(), newTab(card.v.url, { background: true, after: tab })));
-  $(".watched-box input", card).addEventListener("change", (e) => post("/api/playlist/watched", { video: card.v.video, watched: e.target.checked }).catch(() => (e.target.checked = !!card.v.watched)));
+  $(".check", card).addEventListener("click", () => post("/api/playlist/watched", { video: card.v.video, watched: !card.v.watched }).catch(() => {}));
   $(".x", card).addEventListener("click", async (e) => {
     e.preventDefault();
     await api(`/api/playlist?day=${encodeURIComponent(card.v.day)}&video=${encodeURIComponent(card.v.video)}`, { method: "DELETE" }).catch(() => {});
@@ -1479,8 +1479,7 @@ function fillCard(card, v) {
   $(".t", card).textContent = v.title || "…";
   $(".ch", card).textContent = v.channel || "";
   $(".st", card).textContent = [viewsText(v.views), agoText(v.published)].filter(Boolean).join(" · ");
-  $(".watched-box input", card).checked = !!v.watched;
-  $(".watched-box", card).title = v.watched ? "Watched (click: not)" : "Not watched (click: watched)";
+  $(".check", card).title = v.watched ? "Watched (click: not)" : "Not watched (click: watched)";
 }
 
 // The playlist's tab (this one, a new tab, or the one open) playing `video`.
