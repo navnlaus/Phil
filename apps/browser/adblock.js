@@ -17,6 +17,9 @@ import { join } from "@std/path";
 
 const AGENT = "phil-browser";
 const DAYS = 7;
+// What's made from the lists, its version: made again at once when it's not this one (a fix to
+// how it's made: 2, uBlock's scriptlets registered as "fn , {" were left out: abort-current-script).
+const FORMAT = 2;
 const UASSETS = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/";
 const LISTS = [
   { url: "https://easylist.to/easylist/easylist.txt" },
@@ -43,14 +46,15 @@ const ENV = {
 const PROCEDURAL = /:(has-text|upward|xpath|remove|style|matches-css|matches-css-before|matches-css-after|min-text-length|watch-attr|matches-path|matches-attr|matches-prop|others|remove-attr|remove-class|matches-media|if|if-not|shadow|-abp-[\w-]+|contains|nth-ancestor|spath)\(/;
 
 export function adblockPaths(dir) {
-  return { filters: join(dir, "filters.txt"), cosmetic: join(dir, "cosmetic.json") };
+  return { filters: join(dir, "filters.txt"), cosmetic: join(dir, "cosmetic.json"), format: join(dir, "format") };
 }
 
 /** The lists and scriptlets fetched again if they're older than DAYS (or `force`); their paths. */
 export async function refreshAdblock(dir, { force = false } = {}) {
   const paths = adblockPaths(dir);
   const st = await Deno.stat(paths.cosmetic).catch(() => null);
-  if (!force && st?.mtime && Date.now() - st.mtime.getTime() < DAYS * 86_400_000) return paths;
+  const format = Number(await Deno.readTextFile(paths.format).catch(() => "1"));
+  if (!force && format === FORMAT && st?.mtime && Date.now() - st.mtime.getTime() < DAYS * 86_400_000) return paths;
   const lists = await Promise.all(LISTS.map(async (l) => ({ ...l, text: await fetchList(l.url).catch((err) => (console.error(`browser: ${l.url}: ${err.message}`), "")) })));
   if (!lists.some((l) => l.text)) throw new Error("no filter list could be fetched");
   const resources = await fetchScriptlets();
@@ -58,6 +62,7 @@ export async function refreshAdblock(dir, { force = false } = {}) {
   await Deno.mkdir(dir, { recursive: true });
   await write(paths.filters, lists.map((l) => l.text).join("\n"));
   await write(paths.cosmetic, JSON.stringify(cosmetic));
+  await write(paths.format, String(FORMAT));
   return paths;
 }
 
@@ -184,7 +189,7 @@ export function extractScriptlets(source) {
     deps: (/\bdependencies:\s*\[([^\]]*)\]/.exec(obj)?.[1] ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     trusted: /\brequiresTrust:\s*true/.test(obj),
   });
-  for (const m of source.matchAll(/^registerScriptlet\((\w+),\s*\{/gm)) regs.push(details(objectOf(m.index), m[1]));
+  for (const m of source.matchAll(/^registerScriptlet\(\s*(\w+)\s*,\s*\{/gm)) regs.push(details(objectOf(m.index), m[1])); // ("fn , {": as some of its files have it)
   for (const m of source.matchAll(/^builtinScriptlets\.push\(\{/gm)) {
     const obj = objectOf(m.index);
     regs.push(details(obj, /\bfn:\s*(\w+)/.exec(obj)?.[1]));

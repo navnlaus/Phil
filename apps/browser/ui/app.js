@@ -316,6 +316,15 @@ function onView(tab, m) {
     const bg = m.popup.disposition === "background";
     newTab(m.popup.url, { adopt: m.popup.id, background: bg, after: tab });
   }
+  // A popup salir didn't open (an ad's: the lists' popup rules, or opened by a listener on a whole
+  // page, as popunders are): said, once a while for a site, to be opened if it was wanted.
+  if (m.popupBlocked) {
+    const { url } = m.popupBlocked, key = hostOf(tab.url);
+    if (Date.now() - (popupsTold.get(key) ?? 0) > 15_000) {
+      popupsTold.set(key, Date.now());
+      notice(`Blocked a pop-up${url && /^https?:/.test(url) ? ` to ${hostOf(url)}` : ""}`, /^https?:/.test(url) ? [["Open it", () => newTab(url, { after: tab })]] : []);
+    }
+  }
   if (m.closed) close(tab);
   if (m.focused !== undefined) tab.focusedWeb = m.focused;
   if (m.pointerdown !== undefined) closePopovers();
@@ -976,6 +985,8 @@ function updateDownloadRow(d, { append = false } = {}) {
 // ---------------------------------------------------------------- notices
 
 let noticeTimer = 0;
+
+const popupsTold = new Map(); // a site -> when a popup of its was last said to be blocked
 
 function notice(text, actions = []) {
   const n = $("#notice");

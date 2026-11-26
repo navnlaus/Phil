@@ -1471,7 +1471,9 @@ phil's look, its theme.
   run in a site's pages before their own scripts (YouTube's player responses with the
   ads taken out: json-prune, trusted-replace-xhr-response...; their code from uBlock's
   latest release, taken from its source as text); a site's own element-hiding rules hide
-  what's left. A page's own address is never refused.
+  what's left. A page's own address is never refused. Pop-ups: the lists' popup rules,
+  and popunders (an ad tab opened at a page's first clicks, by a script listening for any
+  click on it) aren't opened (salir); "Blocked a pop-up to …", with "Open it", says so.
 - **Logins kept**: cookies (session ones too) and sites' storage stay in the profile
   across restarts, written to disk as each page has loaded (and every 30 s); their key is
   Chromium's own, not the desktop keyring's (one not open yet after a reboot would log
