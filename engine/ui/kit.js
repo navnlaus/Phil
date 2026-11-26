@@ -325,6 +325,11 @@ function fieldMenus() {
     if (!f) return;
     e.preventDefault();
     close();
+    // (Its selection once what its focus does is done: a field selecting all as it's focused,
+    // the address bar's, does it a moment after.)
+    setTimeout(() => openFieldMenu(f, e.clientX, e.clientY));
+  });
+  function openFieldMenu(f, x, y) {
     let from = null, to = null;
     try {
       (from = f.selectionStart), (to = f.selectionEnd);
@@ -375,9 +380,9 @@ function fieldMenus() {
     (f.closest("dialog[open]") ?? document.body).append(menu);
     dispatchEvent(new CustomEvent("kit-popover", { detail: true }));
     const { width, height } = menu.getBoundingClientRect();
-    menu.style.left = `${Math.max(4, Math.min(e.clientX, innerWidth - width - 4))}px`;
-    menu.style.top = `${Math.max(4, Math.min(e.clientY, innerHeight - height - 4))}px`;
-  });
+    menu.style.left = `${Math.max(4, Math.min(x, innerWidth - width - 4))}px`;
+    menu.style.top = `${Math.max(4, Math.min(y, innerHeight - height - 4))}px`;
+  }
 }
 // (A frame in an engine's window too: salir's is its top's.)
 const inEngine = (() => {
