@@ -8,8 +8,10 @@ import qs.Ui
 // it), with a thin bar under it, how far into the song. Click: play/pause; middle
 // click: the next song (the next station); right click: musicview's window; the
 // wheel: the volume. From what the engine writes ($XDG_RUNTIME_DIR/phil/music.json,
-// see apps/musicview/server.js): nothing shows when there's nothing in the player,
-// or when that's more than 25 s old (it's written every 10 s while there is).
+// see apps/musicview/server.js; more than 25 s old: the engine's gone). Nothing in the
+// player (or no engine): what was played last, dimmed ("󰐊 Song — Artist":
+// $XDG_STATE_HOME/phil/music-last.json), click: played again (`musicview play-last`,
+// the engine started if it isn't); nothing ever: just 󰝚, click: musicview's window.
 BarWidget {
   id: root
   moduleName: "phil-music"
@@ -23,10 +25,31 @@ BarWidget {
   readonly property real position: music && playing
     ? Math.max(0, (music.position || 0) + (paused ? 0 : (now - music.updated) / 1000)) : 0
   readonly property real duration: music && music.duration ? music.duration : 0
+  property var last: null // what was played last: {song: {title, artist}} or {station: {name}}
 
-  visible: playing !== null
-  implicitWidth: playing ? button.implicitWidth : 0
+  implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
+
+  FileView {
+    id: lastFile
+    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/phil/music-last.json"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: {
+      try {
+        root.last = JSON.parse(text())
+      } catch (e) {
+        root.last = null
+      }
+    }
+    onLoadFailed: root.last = null
+  }
+  function lastLabel(l) {
+    if (!l) return ""
+    if (l.station) return l.station.name || ""
+    return l.song ? (l.song.artist ? l.song.title + " — " + l.song.artist : l.song.title) || "" : ""
+  }
 
   FileView {
     id: file
@@ -86,10 +109,18 @@ BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.playing ? root.icon(root.playing) + " " + root.short(root.label(root.playing)) : ""
-    tooltipText: root.playing ? root.tooltip(root.playing) : ""
+    text: root.playing ? root.icon(root.playing) + " " + root.short(root.label(root.playing))
+      : root.last ? "󰐊 " + root.short(root.lastLabel(root.last)) : "󰝚"
+    opacity: root.playing ? 1 : 0.6
+    tooltipText: root.playing ? root.tooltip(root.playing)
+      : root.last ? "Played last: " + root.lastLabel(root.last) + "\nClick: play it · Right click: Music & radio" : "Music & radio (click)"
     onPressed: function(b) {
-      if (!root.bar || !root.playing) return
+      if (!root.bar) return
+      if (!root.playing) {
+        if (b === Qt.LeftButton && root.last) root.bar.run("musicview play-last")
+        else if (b === Qt.LeftButton || b === Qt.RightButton) root.bar.run("musicview")
+        return
+      }
       if (b === Qt.LeftButton) root.bar.run("musicview toggle")
       else if (b === Qt.MiddleButton) root.bar.run(root.playing.station ? "musicview next-station" : "musicview next")
       else if (b === Qt.RightButton) root.bar.run("musicview")

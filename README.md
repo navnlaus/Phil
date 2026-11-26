@@ -1357,11 +1357,14 @@ closed (the engine keeps running), till it's stopped.
   double-clicked in phil plays here, with the rest of its folder after it, in
   or out of the music folders.
 - **In Omarchy's bar.** The phil-music widget shows what's playing, with
-  play/pause, next and the volume (see [Install](#install)).
+  play/pause, next and the volume (see [Install](#install)); always there: with
+  nothing playing (or no engine running), what was played last, dimmed, a click
+  playing it again (`musicview play-last`, the engine started for it).
 - **On the command line.** `musicview play`, `pause`, `toggle`, `next`,
   `previous` (`prev`), `stop`, `status` (what's playing), `next-station` and
   `previous-station` (the radio's list in order, after the station playing or
-  played last, round again). `musicview play --else-station NAME`: play, or,
+  played last, round again), `play-last` (what was played last: a station, or a
+  song and on through its album; kept through the engine's restarts). `musicview play --else-station NAME`: play, or,
   with nothing in the player to resume, that station. `musicview --album
   NAME`, `--artist NAME`, `--genre NAME`, `--song NAME`, `--station NAME`
   (or its id: `groovesalad`) play that, with `--shuffle` or `--no-shuffle`, and
@@ -1468,14 +1471,13 @@ phil's look, its theme.
   right of the menu, or the session ending: every window then) opens with them again next
   time, others in windows of their own; a window closed while others stay is forgotten.
   Not a private window's. A new tab is empty but for the playlist's three latest not
-  watched yet (a video's page visited: watched), phil's music (what plays, its cover,
-  where it is, previous, play or pause, next) and phil's downloads and torrents under
-  way (panda-dl's, live), the address bar ready to type in.
+  watched yet, phil's music (what plays, its cover, where it is, previous, play or
+  pause, next) and phil's five latest downloads and torrents (panda-dl's, live: clicked,
+  shown in phil; one under way, its Cancel; all of them in Downloads, the browser's own
+  too), the address bar ready to type in.
 - **Downloads through phil**: a download, or a magnet: link, goes to phil's download
   manager (panda-dl: HTTP and BitTorrent, in phil's Transfers), into ~/Downloads; one it
   can't take (a page's own blob:, panda-dl not there) is downloaded by the browser as before.
-- **phil's music** in the toolbar: what musicview plays (a song, a station), with
-  previous, play or pause and next; hidden while it plays nothing.
 - **A playlist** of YouTube videos (apps/browser/playlist.js; DuckDB, by the day each was
   added; not in a private window, where YouTube's links are as any): a YouTube video middle-clicked (a link to one, anywhere: watch?v=, youtu.be,
   Shorts) goes to today's instead of a tab (or right-click: Add to the playlist), the
@@ -1483,10 +1485,11 @@ phil's look, its theme.
   (thumbnail, length, title, channel, views, how long ago: oEmbed's at once, yt-dlp's
   after), the latest day first, older days a page each (Newer, Older, any day by its
   date); the menu's Playlist opens it. A video clicked plays there, at the top, the
-  window's width (YouTube's embed): played to its end, or Page Down, it's marked watched
-  and the next plays (Page Up: the one before; Space: play or pause; ←, →: 5 s; Esc: no
-  player); one YouTube plays on its own site only says so, with YouTube's page and the
-  next. Each card's check: watched or not, one click. Any other link middle-clicked opens in a tab behind.
+  window's width (YouTube's embed): played to its end, or Page Down, the next plays
+  (Page Up: the one before; Space: play or pause; ←, →: 5 s; Esc: no player; fullscreen:
+  its keys the player's, Esc out of it); paused, it stays so as tabs change; one YouTube
+  plays on its own site only says so, with YouTube's page and the next. Watched or not:
+  each card's checkbox, and nothing else. Any other link middle-clicked opens in a tab behind.
 - **Ads and trackers**, as Brave and uBlock Origin block them (apps/browser/adblock.js):
   EasyList, EasyPrivacy, uBlock's filters (badware, privacy, quick fixes, unbreak) and
   Peter Lowe's list, fetched weekly to ~/.cache/phil/browser. Their network rules decide

@@ -114,9 +114,6 @@ export function createServer({ profile = {} }) {
           const { url: page, title, typed } = await body();
           if (!priv) {
             store.visit(String(page), title ? String(title) : null, { typed: !!typed });
-            // (A playlist's video's page: it's watched.)
-            const video = youtubeVideo(String(page));
-            if (video) store.watched(video), toldPlaylist({ video });
           }
           return json({ ok: true });
         }

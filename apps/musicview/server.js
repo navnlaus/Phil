@@ -24,6 +24,10 @@
 //   GET    /api/view               how musicview was left (tab, sort...); PUT: changed
 //   POST   /api/show               {path}: a song in its folder, in a phil window
 //
+// What was played last ($XDG_STATE_HOME/phil/music-last.json: {song: {path, title, artist, album}}
+// or {station: {id, name}}, and when), kept through the engine's restarts: the bar's widget shows
+// it when nothing plays, and `musicview play-last` plays it again. Not incognito.
+//
 // What's playing, for the bar (Omarchy's: the phil-music widget, data/omarchy-bar/phil-music):
 // $XDG_RUNTIME_DIR/phil/music.json, {pid, updated, now ({title, artist, album, station}, or
 // null: nothing), paused, position, duration, volume}, written as the player changes (as it
@@ -68,6 +72,7 @@ export function createServer({ profile = {}, controlSocket = null }) {
     onChange: (state) => {
       tell("player", state);
       writeBar(state);
+      keepLast(state);
       if (state.now?.station) lastStation = state.now.station.id;
       const keep = JSON.stringify({ volume: state.volume, shuffle: state.shuffle, repeat: state.repeat });
       if (keep !== keptNow) library.set("player", keptNow = keep);
@@ -96,6 +101,20 @@ export function createServer({ profile = {}, controlSocket = null }) {
     barBeat = now ? setInterval(() => writeBar(player.state()), 10_000) : 0;
   }
   let lastStation = null; // the station played last (next-station goes on from it)
+  // What was played last (above), written as it changes.
+  const lastFile = config.incognito ? null : join(dirname(config.stateFile), "music-last.json");
+  let lastKept = "";
+  function keepLast(s) {
+    const song = s.now?.song, station = s.now?.station;
+    if (!lastFile || (!song && !station)) return;
+    const last = song ? { song: { path: song.path, title: song.title || basename(song.path).replace(/\.[^.]+$/, ""), artist: song.artist || song.albumArtist || null, album: song.album || null } }
+      : { station: { id: station.id, name: station.name } };
+    const key = JSON.stringify(last);
+    if (key === lastKept) return;
+    lastKept = key;
+    const tmp = `${lastFile}.${crypto.randomUUID().slice(0, 8)}.tmp`;
+    Deno.writeTextFile(tmp, JSON.stringify({ ...last, at: Date.now() }) + "\n").then(() => Deno.rename(tmp, lastFile)).catch(() => {});
+  }
   const songsByPath = () => new Map(library.songs().map((s) => [s.path, s]));
   const songsAt = (paths) => {
     const all = songsByPath();
@@ -289,6 +308,22 @@ export function createServer({ profile = {}, controlSocket = null }) {
       const s = all[at < 0 ? (step > 0 ? 0 : all.length - 1) : (at + step + all.length) % all.length];
       await player.playStation(s);
       return { ok: true, say: `Playing ${s.name}` };
+    }
+    // What was played last, again: a station; a song, and on through its album.
+    if (p.cmd === "play-last") {
+      const last = lastFile ? JSON.parse(await Deno.readTextFile(lastFile).catch(() => "{}")) : {};
+      if (last.station) {
+        const s = library.stations().find((x) => x.id === last.station.id);
+        if (!s) return { ok: false, error: `${last.station.name} isn't in the stations any more` };
+        await player.playStation(s);
+        return { ok: true, say: `Playing ${s.name}` };
+      }
+      const song = last.song && songsByPath().get(last.song.path);
+      if (!song) return { ok: false, error: last.song ? `${last.song.title} isn't in the music folders any more` : "Nothing's been played yet" };
+      const inOrder = (a, b) => (a.disc ?? 1) - (b.disc ?? 1) || (a.track ?? 1e6) - (b.track ?? 1e6);
+      const album = song.album ? library.songs().filter((x) => x.album === song.album && (x.albumArtist || x.artist) === (song.albumArtist || song.artist)).sort(inOrder) : [song];
+      await player.playList(album, Math.max(0, album.findIndex((x) => x.path === song.path)));
+      return { ok: true, say: `Playing ${song.title || basename(song.path)}` };
     }
     if (p.cmd === "play" && player.at < 0 && p["else-station"]) return fromCommandLine({ station: p["else-station"] }); // nothing to resume: that station
     if (p.cmd === "play" && player.at < 0) { // nothing yet: everything, by artist and album
