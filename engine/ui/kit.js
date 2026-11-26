@@ -301,7 +301,10 @@ export function tooltips() {
  * through the desktop's clipboard as the keys do (copyText, pasteText); the
  * field's focus and selection are given back before each. Every app's, as it
  * loads this; an app's own menu for its fields, if it has one, is left alone
- * (a listener before this one that prevents the default).
+ * (a listener before this one that prevents the default). Open and closed, a
+ * "kit-popover" event on the window ({detail: true | false}): an app whose
+ * embeds (salir's web views) are over its page has them leave the pointer to
+ * it meanwhile, or the menu's clicks are theirs.
  */
 const FIELD = "input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=reset], [type=range], [type=color], [type=file], [type=image], [type=hidden]), textarea";
 function fieldMenus() {
@@ -310,6 +313,7 @@ function fieldMenus() {
     if (!menu) return;
     menu.remove();
     menu = null;
+    dispatchEvent(new CustomEvent("kit-popover", { detail: false }));
   };
   addEventListener("pointerdown", (e) => menu && !menu.contains(e.target) && close(), true);
   addEventListener("keydown", (e) => menu && e.key === "Escape" && (e.preventDefault(), close()), true);
@@ -369,6 +373,7 @@ function fieldMenus() {
       menu.append(b);
     }
     (f.closest("dialog[open]") ?? document.body).append(menu);
+    dispatchEvent(new CustomEvent("kit-popover", { detail: true }));
     const { width, height } = menu.getBoundingClientRect();
     menu.style.left = `${Math.max(4, Math.min(e.clientX, innerWidth - width - 4))}px`;
     menu.style.top = `${Math.max(4, Math.min(e.clientY, innerHeight - height - 4))}px`;

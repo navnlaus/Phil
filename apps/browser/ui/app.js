@@ -545,6 +545,8 @@ function closeSuggest() {
 
 // While something of the browser's is shown over the web view, its pointer is the browser's, and
 // the keyboard; shut, the keyboard's the page's again (unless a field of the browser's has it).
+// (And the kit's: a text field's right-click menu.)
+addEventListener("kit-popover", (e) => overlay(e.detail));
 function overlay(open) {
   state.overlays = Math.max(0, state.overlays + (open ? 1 : -1));
   for (const t of state.tabs) t.view?.send({ input: state.overlays === 0 });
