@@ -293,3 +293,93 @@ export function tooltips() {
   for (const type of ["pointerdown", "keydown", "wheel", "blur"]) addEventListener(type, () => (hide(), (target = null)), true);
   addEventListener("scroll", hide, { capture: true, passive: true });
 }
+
+/**
+ * Right-click in a text field: its menu (undo, redo, cut, copy, paste, delete,
+ * select all), as a browser's. In the engine's windows (salir's) only, which
+ * show none of their own; in a browser, the browser's. Cut, copy and paste go
+ * through the desktop's clipboard as the keys do (copyText, pasteText); the
+ * field's focus and selection are given back before each. Every app's, as it
+ * loads this; an app's own menu for its fields, if it has one, is left alone
+ * (a listener before this one that prevents the default).
+ */
+const FIELD = "input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=reset], [type=range], [type=color], [type=file], [type=image], [type=hidden]), textarea";
+function fieldMenus() {
+  let menu = null;
+  const close = () => {
+    if (!menu) return;
+    menu.remove();
+    menu = null;
+  };
+  addEventListener("pointerdown", (e) => menu && !menu.contains(e.target) && close(), true);
+  addEventListener("keydown", (e) => menu && e.key === "Escape" && (e.preventDefault(), close()), true);
+  addEventListener("blur", close);
+  addEventListener("resize", close);
+  addEventListener("contextmenu", (e) => {
+    if (e.defaultPrevented) return;
+    const f = e.target.closest?.(FIELD);
+    if (!f) return;
+    e.preventDefault();
+    close();
+    let from = null, to = null;
+    try {
+      (from = f.selectionStart), (to = f.selectionEnd);
+    } catch { /* (a kind with no selection: number, email) */ }
+    const some = from !== null && from !== to, fixed = f.readOnly || f.disabled, secret = f.type === "password";
+    const back = () => {
+      f.focus();
+      try {
+        if (from !== null) f.setSelectionRange(from, to);
+      } catch { /* (as above) */ }
+    };
+    const chosen = () => f.value.slice(from ?? 0, to ?? f.value.length);
+    const items = [
+      ["Undo", "Ctrl+Z", !fixed, () => document.execCommand("undo")],
+      ["Redo", "Ctrl+Shift+Z", !fixed, () => document.execCommand("redo")],
+      null,
+      ["Cut", "Ctrl+X", !fixed && !secret && some, () => copyText(chosen()).then(() => (back(), document.execCommand("delete")))],
+      ["Copy", "Ctrl+C", !secret && some, () => copyText(chosen())],
+      ["Paste", "Ctrl+V", !fixed, () => pasteText().then((t) => t && (back(), document.execCommand("insertText", false, t)))],
+      ["Delete", "", !fixed && some, () => document.execCommand("delete")],
+      null,
+      ["Select all", "Ctrl+A", !!f.value, () => f.select()],
+    ];
+    menu = document.createElement("div");
+    menu.className = "kit-menu";
+    menu.setAttribute("role", "menu");
+    for (const it of items) {
+      if (!it) {
+        menu.append(document.createElement("hr"));
+        continue;
+      }
+      const [label, key, on, run] = it;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("role", "menuitem");
+      b.disabled = !on;
+      b.innerHTML = `<span></span><kbd></kbd>`;
+      b.firstChild.textContent = label;
+      b.lastChild.textContent = key;
+      b.addEventListener("pointerdown", (ev) => ev.preventDefault()); // (the field keeps the keyboard)
+      b.addEventListener("click", () => {
+        close();
+        back();
+        run();
+      });
+      menu.append(b);
+    }
+    (f.closest("dialog[open]") ?? document.body).append(menu);
+    const { width, height } = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(4, Math.min(e.clientX, innerWidth - width - 4))}px`;
+    menu.style.top = `${Math.max(4, Math.min(e.clientY, innerHeight - height - 4))}px`;
+  });
+}
+// (A frame in an engine's window too: salir's is its top's.)
+const inEngine = (() => {
+  try {
+    return !!(globalThis.salir ?? globalThis.top?.salir);
+  } catch {
+    return false;
+  }
+})();
+if (inEngine && typeof document !== "undefined") fieldMenus();
