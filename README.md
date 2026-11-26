@@ -1487,7 +1487,8 @@ phil's look, its theme.
   date); the menu's Playlist opens it. A video clicked plays there, at the top, the
   window's width (YouTube's embed): played to its end, or Page Down, the next plays
   (Page Up: the one before; Space: play or pause; ←, →: 5 s; Esc: no player; fullscreen:
-  its keys the player's, Esc out of it); paused, it stays so as tabs change; one YouTube
+  its keys the player's, Esc out of it); left as it was as tabs change (not loaded
+  again: paused, it stays paused; playing, it plays on); one YouTube
   plays on its own site only says so, with YouTube's page and the next. Watched or not:
   each card's checkbox, and nothing else. Any other link middle-clicked opens in a tab behind.
 - **Ads and trackers**, as Brave and uBlock Origin block them (apps/browser/adblock.js):

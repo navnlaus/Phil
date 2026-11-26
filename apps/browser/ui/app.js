@@ -106,7 +106,10 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 
 // ---------------------------------------------------------------- tabs
 
-const tabsEl = $("#tabs"), views = $("#views"), page = $("#page");
+const tabsEl = $("#tabs"), views = $("#views"), mainPage = $("#page");
+// The internal page shown: #page, or a playlist tab's own (kept while other tabs are shown, its
+// player as it was left: not loaded again).
+let page = mainPage;
 
 /** A new tab: at `url` (none: a new tab's page), or a page a web view opened (`adopt`: its "popup" id). */
 function newTab(url = "", { background = false, adopt = null, after = null } = {}) {
@@ -165,9 +168,14 @@ function show(tab) {
   if (tab !== state.here) return;
   const internal = !tab.view;
   if (tab.box) tab.box.hidden = internal;
-  page.hidden = !internal;
-  leavePage?.(); // (what the page shown was doing, stopped: its player, its connections)
+  leavePage?.(); // (what the page shown was doing, stopped: its connections)
   leavePage = null;
+  // (A playlist tab's own page; one gone, or its tab gone elsewhere, dropped.)
+  for (const t of state.tabs) if (t.page && internalOf(t.url) !== "playlist") t.page.remove(), (t.page = null);
+  const kept = new Set(state.tabs.map((t) => t.page).filter(Boolean));
+  for (const el of $$(".page-own")) if (!kept.has(el)) el.remove();
+  page = internal && internalOf(tab.url) === "playlist" ? playlistSection(tab) : mainPage;
+  for (const el of [mainPage, ...kept]) el.hidden = !internal || el !== page;
   if (internal) renderPage(tab);
   if (barMode() === "newtab") renderBar();
   document.title = tab.title || (internal ? pageTitle(tab) : shown(tab.url)) || "New tab";
@@ -1264,15 +1272,18 @@ function youtubeVideo(url) {
   return id(/^\/(shorts|live|embed|v)\/([^/?#]+)/.exec(u.pathname)?.[2]);
 }
 
-// A YouTube video added to today's playlist; the playlist's tab opened behind this one if it isn't open.
+// A YouTube video added to today's playlist; the playlist's tab opened behind this one if it isn't
+// open, and lit up (the accent's, fading to what it was): it's there.
 async function addToPlaylist(url) {
   try {
     await post("/api/playlist", { url });
   } catch (err) {
     return notice(`It couldn't be added to the playlist: ${err.message}`);
   }
-  if (!state.tabs.some((t) => t.url === INTERNAL.playlist && !t.view)) newTab(INTERNAL.playlist, { background: true });
-  notice("Added to the playlist", [["Show it", () => openInternal("playlist")]]);
+  const tab = state.tabs.find((t) => t.url === INTERNAL.playlist && !t.view) ?? newTab(INTERNAL.playlist, { background: true });
+  const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
+  tab.el.getAnimations().forEach((a) => a.cancel());
+  tab.el.animate([{ backgroundColor: accent, color: "#fff" }, {}], { duration: 1600, easing: "ease-out" });
 }
 
 const dayLabel = (day) => {
@@ -1299,7 +1310,18 @@ const agoText = (ymd) => {
 // played to its end, or Page Down, the next plays (Page Up: the one before; Space: play or pause;
 // ←, →: 5 s; Esc: no player; in fullscreen, its keys the player's, Esc out of it). Watched or not:
 // each card's checkbox, nothing else.
+function playlistSection(tab) {
+  if (!tab.page) {
+    tab.page = document.createElement("section");
+    tab.page.className = "page-own";
+    tab.page.hidden = true;
+    mainPage.after(tab.page);
+    new ResizeObserver(() => fitPlayer(tab)).observe(tab.page);
+  }
+  return tab.page;
+}
 async function playlistPage(tab) {
+  const page = playlistSection(tab);
   if (!$(".playlist-page", page)) {
     page.innerHTML = `<div class="playlist-page"><div class="player" hidden></div><div class="bp playlist"><h1>Playlist <span class="grow"></span>
         <button class="newer" title="The day after">${icon("arrow-left")} Newer</button><select class="days"></select>
@@ -1311,10 +1333,9 @@ async function playlistPage(tab) {
     $(".older", page).addEventListener("click", () => go(tab.playlistOlder));
     $(".days", page).addEventListener("change", (e) => go(e.target.value));
   }
-  leavePage = () => stopPlayer();
   if (tab.playing && !$(".player iframe", page)) startPlayer(tab, tab.playing, { at: tab.playAt, paused: tab.playerPaused });
   const { days, day, videos } = await api(`/api/playlist${tab.playlistDay ? `?day=${encodeURIComponent(tab.playlistDay)}` : ""}`).catch(() => ({ days: [], day: "", videos: [] }));
-  if (state.here !== tab || internalOf(tab.url) !== "playlist" || !$(".playlist-page", page)) return;
+  if (tab.page !== page || internalOf(tab.url) !== "playlist") return;
   Object.assign(tab, { playlistVideos: videos, playlistDays: days, playlistShown: day });
   const at = days.findIndex((d) => d.day === day);
   tab.playlistNewer = at > 0 ? days[at - 1].day : null;
@@ -1344,7 +1365,7 @@ async function playlistPage(tab) {
 // The player: YouTube's embed (its iframe API, by messages), at the playlist's top.
 // (`paused`: as it was left: it's not played till asked.)
 function startPlayer(tab, video, { at = 0, paused = false } = {}) {
-  const box = $(".player", page);
+  const page = playlistSection(tab), box = $(".player", page);
   if (!box) return;
   Object.assign(tab, { playing: video, playAt: at, playerState: paused ? 2 : -1, playerPaused: paused, ended: null });
   box.hidden = false;
@@ -1352,30 +1373,26 @@ function startPlayer(tab, video, { at = 0, paused = false } = {}) {
     src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(video)}?autoplay=${paused ? 0 : 1}&enablejsapi=1&rel=0&playsinline=1${at ? `&start=${Math.floor(at)}` : ""}&origin=${encodeURIComponent(location.origin)}"></iframe>`;
   const f = $("iframe", box);
   f.addEventListener("load", () => f.contentWindow?.postMessage(JSON.stringify({ event: "listening", id: 1, channel: "widget" }), "*"));
-  fitPlayer();
+  fitPlayer(tab);
   page.scrollTo({ top: 0 });
   markPlaying(tab);
 }
 // (The page's width, 16:9, but no taller than the page.)
-function fitPlayer() {
-  const box = $(".player", page);
-  if (box && !box.hidden) box.style.height = `${Math.round(Math.min((page.clientWidth * 9) / 16, page.clientHeight))}px`;
+function fitPlayer(tab) {
+  const page = tab.page, box = page && $(".player", page);
+  if (box && !box.hidden && page.clientWidth) box.style.height = `${Math.round(Math.min((page.clientWidth * 9) / 16, page.clientHeight))}px`;
 }
-new ResizeObserver(fitPlayer).observe(page);
-// Stopped (the page left: where it was kept, to go on from), or closed (Esc: none playing).
-function stopPlayer() {
-  const box = $(".player", page);
-  if (box) (box.innerHTML = ""), (box.hidden = true);
-}
+// Closed (Esc: none playing).
 function closePlayer(tab) {
   tab.playing = null;
-  stopPlayer();
+  const box = tab.page && $(".player", tab.page);
+  if (box) (box.innerHTML = ""), (box.hidden = true);
   markPlaying(tab);
 }
 // The video can't be played here (YouTube's error `code`): said so, over the player, with YouTube's
 // page for it and the next.
 function playerError(tab, code) {
-  const box = $(".player", page);
+  const box = tab.page && $(".player", tab.page);
   if (!box || $(".player-error", box)) return;
   const v = (tab.playlistVideos ?? []).find((v) => v.video === tab.playing);
   const why = [101, 150, 152, 153].includes(Number(code)) ? "Its owner lets it be played on YouTube only, not elsewhere." : Number(code) === 100 ? "It's gone, or private." : "YouTube couldn't play it here.";
@@ -1386,7 +1403,7 @@ function playerError(tab, code) {
 }
 const playerCommand = (func, args = []) => $(".player iframe", page)?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args, id: 1, channel: "widget" }), "*"); // (as YouTube's own API sends it)
 function markPlaying(tab) {
-  for (const c of $$(".playlist .video", page)) c.classList.toggle("playing", c.dataset.video === tab.playing);
+  for (const c of tab.page ? $$(".playlist .video", tab.page) : []) c.classList.toggle("playing", c.dataset.video === tab.playing);
 }
 // The next (`step` 1: played to its end, or Page Down; the day's last: the day before's first) or
 // the one before. (Watched only by its checkbox: one skipped stays as it was.)
@@ -1405,8 +1422,8 @@ async function playNext(tab, step = 1) {
 }
 // What the player says (its state, where it is): played to its end, the next.
 addEventListener("message", (e) => {
-  const f = $(".player iframe", page), tab = state.here;
-  if (!f || e.source !== f.contentWindow || !tab?.playing) return;
+  const tab = state.tabs.find((t) => t.page && $(".player iframe", t.page)?.contentWindow === e.source);
+  if (!tab?.playing) return;
   let d;
   try {
     d = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
@@ -1515,7 +1532,7 @@ function renderPage(tab) {
 async function newTabPage(tab, { focus = true } = {}) {
   if (!$(".newtab-blank", page)) {
     page.innerHTML = `<div class="newtab-blank">
-      <section class="unwatched" hidden><div class="heading">Not watched yet · the playlist</div><div class="grid"></div></section>
+      <section class="unwatched" hidden><div class="grid"></div></section>
       <section class="music-card" hidden><div class="heading">Music · phil</div><div class="card"><img class="cover" alt=""><div class="info"><div class="t"></div><div class="sub"></div>
         <div class="bar"><span></span></div></div><div class="controls"><button class="icon prev" title="Previous">${icon("skip-back")}</button><button class="icon toggle" title="Play or pause">${icon("play")}</button><button class="icon next" title="Next">${icon("skip-forward")}</button></div></div></section>
       <section class="transfers" hidden><div class="heading">Downloads and torrents · phil <a class="all" href="#">All downloads →</a></div><div class="list"></div></section></div>`;
@@ -1878,7 +1895,7 @@ async function start() {
     for (const u of m.open ?? []) newTab(addressFor(u) ?? "");
     if (m.job) onDownload({ ...m.job, id: `job:${m.job.id}`, jobId: m.job.id, job: true });
     // The playlist changed (a video added, what's known of it found, one removed): shown again.
-    if (m.playlist && state.here && !state.here.view && internalOf(state.here.url) === "playlist") playlistPage(state.here);
+    if (m.playlist) for (const t of state.tabs) if (t.page && internalOf(t.url) === "playlist") playlistPage(t);
     if (m.playlist && state.here && !state.here.view && internalOf(state.here.url) === "newtab") newTabPage(state.here, { focus: false });
   };
   const focused = () => post("/api/focused", { id: WINDOW_ID }).catch(() => {});

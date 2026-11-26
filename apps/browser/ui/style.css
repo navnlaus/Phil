@@ -94,7 +94,8 @@ body.private #toolbar { background: color-mix(in srgb, #a970ff 9%, var(--bg)); }
 #views, .view { position: absolute; inset: 0; }
 .view { display: block; }
 .view[hidden] { display: none; }
-#page { position: absolute; inset: 0; overflow-y: auto; background: var(--bg); user-select: text; }
+#page, .page-own { position: absolute; inset: 0; overflow-y: auto; background: var(--bg); user-select: text; }
+.page-own[hidden] { display: none; }
 
 #status {
   position: absolute; left: 0; bottom: 0; z-index: 3; max-width: min(60%, 700px); padding: 3px 9px;
