@@ -103,7 +103,10 @@ async function launch(argv) {
     await parsed.run();
     Deno.exit(0);
   }
-  if (parsed.send && (await ask(parsed.send.socket, parsed.send.message).catch(() => null))?.ok) Deno.exit(0);
+  // (Handed to the running engine's app first, if it takes it: but not with --standalone or
+  // --browser, which use no background engine.)
+  const ownEngine = flags.has("--standalone") || flags.has("--browser");
+  if (parsed.send && !ownEngine && (await ask(parsed.send.socket, parsed.send.message).catch(() => null))?.ok) Deno.exit(0);
   const profile = JSON.parse(JSON.stringify(parsed.profile ?? {})); // without the undefined values
   const request = {
     open: { app: parsed.app ?? name, ...parsed.open },
