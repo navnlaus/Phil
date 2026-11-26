@@ -46,11 +46,6 @@
   <!-- The tabs; under them the toolbar, the bookmarks bar, the find bar; then the pages
        (web views: salir's, under this page, where it's see-through) or the browser's own. -->
   <header id="chrome">
-    <div id="tabstrip">
-      <div id="tabs" role="tablist"></div>
-      <button id="btn-newtab" class="icon" title="New tab (Ctrl+T)"><svg><use href="#i-plus"/></svg></button>
-      <span id="private-badge" title="A private window: nothing it does is kept, its cookies gone with it" hidden><svg><use href="#i-venetian-mask"/></svg>Private</span>
-    </div>
     <div id="toolbar">
       <button id="btn-back" class="icon" title="Back (Alt+←)"><svg><use href="#i-arrow-left"/></svg></button>
       <button id="btn-forward" class="icon" title="Forward (Alt+→)"><svg><use href="#i-arrow-right"/></svg></button>
@@ -63,6 +58,9 @@
         <button id="btn-star" class="icon" title="Bookmark this page (Ctrl+D)"><svg><use href="#i-star"/></svg></button>
         <div id="progress"></div>
       </div>
+      <div id="tabs" role="tablist"></div>
+      <button id="btn-newtab" class="icon" title="New tab (Ctrl+T)"><svg><use href="#i-plus"/></svg></button>
+      <span id="private-badge" title="A private window: nothing it does is kept, its cookies gone with it" hidden><svg><use href="#i-venetian-mask"/></svg>Private</span>
       <span id="blocked" class="hint" title="Requests to ads and trackers refused (the menu's Settings)" hidden><svg><use href="#i-shield-check"/></svg></span>
       <button id="btn-downloads" class="icon" title="Downloads (Ctrl+J)"><svg><use href="#i-download"/></svg><span class="ring"></span></button>
       <button id="btn-menu" class="icon" title="Menu"><svg><use href="#i-ellipsis-vertical"/></svg></button>

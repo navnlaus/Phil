@@ -33,7 +33,7 @@ const ZOOMS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2
 const level = (factor) => Math.log(factor) / Math.log(1.2); // (Chromium's zoom level: each step ×1.2)
 
 const state = {
-  tabs: [], here: null, closed: [], settings: {}, engines: {}, bookmarks: [], zoom: {}, blocklist: null, incognito: false,
+  tabs: [], here: null, closed: [], settings: {}, engines: {}, bookmarks: [], zoom: {}, adblock: null, incognito: false,
   downloads: new Map(), // id -> its last message
   overlays: 0,
   nextTab: 1,
@@ -118,7 +118,8 @@ function makeView(tab, how) {
   views.append(tab.box);
   tab.view = salir.embed(tab.box, "web", {
     ...how, keys: KEYS, profile: PRIVATE || state.incognito ? `private-${WINDOW_ID}` : "default",
-    ...(state.settings.blockAds && state.blocklist ? { blocklist: state.blocklist } : {}),
+    // (Ads blocked as Brave and uBlock do: the lists' network rules, scriptlets, elements hidden: adblock.js.)
+    ...(state.settings.blockAds && state.adblock ? { filters: state.adblock.filters, cosmetic: state.adblock.cosmetic } : {}),
   });
   tab.view.on((m) => onView(tab, m));
   if (tab === state.here) show(tab);
@@ -346,7 +347,7 @@ function updateToolbar() {
   $("#zoom-badge").textContent = `${z}%`;
   progress(tab.loading ? 0.1 : 1, tab.loading);
   $("#btn-home").hidden = !state.settings.home;
-  $("#blocked").hidden = !(state.settings.blockAds && state.blocklist);
+  $("#blocked").hidden = !(state.settings.blockAds && state.adblock);
 }
 
 function go(text, { tab = state.here, typed = false } = {}) {
@@ -799,7 +800,8 @@ function renderBar() {
   const bar = $("#bookmarks-bar");
   document.body.classList.toggle("no-bar", !state.settings.bookmarksBar);
   const items = childrenOf(1);
-  bar.replaceChildren(...(items.length ? items.map((b) => bookmarkButton(b)) : [Object.assign(document.createElement("span"), { className: "empty", textContent: "Bookmarks put on the bar show here (Ctrl+D, then Bookmarks bar)" })]));
+  bar.replaceChildren(...items.map((b) => bookmarkButton(b)));
+  bar.hidden = !items.length; // (nothing on it: no bar)
   fitBar();
 }
 
@@ -1133,7 +1135,7 @@ function settingsPage() {
     <label class="name">Search with</label><select class="search">${Object.entries(state.engines).map(([k, e]) => `<option value="${k}" ${k === s.search ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select>
     <label class="name">Suggestions</label><label class="check"><input type="checkbox" class="suggest" ${s.suggest ? "checked" : ""}> Ask ${esc(state.engines.duckduckgo?.name ?? "")} for search suggestions as you type</label>
     <label class="name">Home page</label><input type="text" class="home" value="${esc(s.home)}" placeholder="None (no home button)">
-    <label class="name">Ads and trackers</label><label class="check"><input type="checkbox" class="ads" ${s.blockAds ? "checked" : ""}> Refuse requests to them (a hosts list, fetched weekly; for new tabs)</label>
+    <label class="name">Ads and trackers</label><label class="check"><input type="checkbox" class="ads" ${s.blockAds ? "checked" : ""}> Blocked as Brave and uBlock Origin block them: EasyList, EasyPrivacy and uBlock's lists, its scriptlets (YouTube's ads), fetched weekly; for new tabs</label>
     <label class="name">Bookmarks bar</label><label class="check"><input type="checkbox" class="bar" ${s.bookmarksBar ? "checked" : ""}> Shown (Ctrl+Shift+B)</label>
     <label class="name">From Brave</label><div><button class="import">Import bookmarks and history</button> <span class="hint">${s.imported ? "Done before: again adds what's new" : ""}</span></div>
     <label class="name">History</label><div><button class="history">History…</button></div>
@@ -1215,7 +1217,7 @@ addEventListener("keydown", (e) => {
 
 async function start() {
   const s = await api("/api/state");
-  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, blocklist: s.blocklist, incognito: s.incognito, kept: s.kept });
+  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, adblock: s.adblock, incognito: s.incognito, kept: s.kept });
   document.body.classList.toggle("private", PRIVATE || s.incognito);
   $("#private-badge").hidden = !(PRIVATE || s.incognito);
   renderBar();

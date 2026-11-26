@@ -1,9 +1,9 @@
-// browser's server: its history, bookmarks, settings (store.js: DuckDB), the hosts it
-// blocks, and what the page can't do itself (a file opened, a window, a file chosen).
+// browser's server: its history, bookmarks, settings (store.js: DuckDB), ad blocking's lists
+// (adblock.js), and what the page can't do itself (a file opened, a window, a file chosen).
 // Runs in the engine's server worker (engine/server.js). A private window's page says
 // so (?private=1 on what it asks): nothing it does is kept.
 //
-//   GET    /api/state               {settings, engines, bookmarks, zoom, blocklist, incognito}
+//   GET    /api/state               {settings, engines, bookmarks, zoom, adblock: {filters, cosmetic}, incognito}
 //   PUT    /api/settings            {key: value}: changed; the settings
 //   POST   /api/visit               {url, title, typed}: a page visited
 //   POST   /api/title               {url, title}: its title, as it came
@@ -25,13 +25,12 @@
 import { dirname, join } from "@std/path";
 import { httpError, json } from "../../engine/http.js";
 import { engineCommand } from "../../engine/instance.js";
+import { adblockPaths, refreshAdblock } from "./adblock.js";
 import { readBrave } from "./brave.js";
 import { BrowserStore, SEARCH_ENGINES } from "./store.js";
 
 export const UI_DIR = new URL("./ui/", import.meta.url);
 
-const BLOCKLIST_URL = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts";
-const BLOCKLIST_DAYS = 7;
 const AGENT = "phil-browser";
 
 const home = () => Deno.env.get("HOME") ?? "/";
@@ -49,8 +48,9 @@ export function createServer({ profile = {} }) {
     store = new BrowserStore(undefined, { memory: true });
     kept = false;
   }
-  const blocklist = join(cacheDir(), "hosts.txt");
-  refreshBlocklist(blocklist);
+  // Ad blocking's lists and scriptlets (adblock.js), fetched again weekly, in the background.
+  const adblock = adblockPaths(cacheDir());
+  refreshAdblock(cacheDir()).catch((err) => console.error(`browser: ad blocking's lists weren't fetched (${err.message})`));
 
   // Windows listening for addresses to open (server-sent events), and the one last used.
   const windows = new Map(); // id -> {send, focused}
@@ -65,7 +65,7 @@ export function createServer({ profile = {} }) {
         case "GET /api/state":
           return json({
             settings: store.settings(), engines: SEARCH_ENGINES, bookmarks: store.bookmarks(), zoom: store.zoomLevels(),
-            blocklist: await exists(blocklist) ? blocklist : null, incognito, kept,
+            adblock: await exists(adblock.filters) && await exists(adblock.cosmetic) ? adblock : null, incognito, kept,
           });
         case "PUT /api/settings":
           return json(store.setSettings(await body()));
@@ -191,24 +191,6 @@ export function createServer({ profile = {} }) {
       return { ok: true };
     },
   };
-}
-
-// The hosts list ads and trackers are refused from (salir's web views: blocklist): fetched
-// when it's older than BLOCKLIST_DAYS (in the background; the old one's used till then).
-async function refreshBlocklist(path) {
-  try {
-    const st = await Deno.stat(path).catch(() => null);
-    if (st?.mtime && Date.now() - st.mtime.getTime() < BLOCKLIST_DAYS * 86_400_000) return;
-    const res = await fetch(BLOCKLIST_URL, { signal: AbortSignal.timeout(60_000), headers: { "user-agent": AGENT } });
-    if (!res.ok) throw new Error(`${res.status}`);
-    const text = await res.text();
-    if (!/^0\.0\.0\.0 /m.test(text)) throw new Error("not a hosts list");
-    await Deno.mkdir(dirname(path), { recursive: true });
-    await Deno.writeTextFile(`${path}.part`, text);
-    await Deno.rename(`${path}.part`, path);
-  } catch (err) {
-    console.error(`browser: the blocklist wasn't fetched (${err.message})`);
-  }
 }
 
 // DuckDuckGo's suggestions for what's typed (["q", [...]]); none if it doesn't answer soon.

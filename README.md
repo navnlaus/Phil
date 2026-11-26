@@ -783,7 +783,7 @@ apps/mediaview/     launch.js, server.js, ui/; media.js (names to titles), imdb.
 apps/musicview/     launch.js, server.js, ui/; library.js (the songs, by their tags, and the stations:
                     SQLite), radio.js (streams, playlists, what's playing), somafm.json (SomaFM's stations)
 apps/browser/       launch.js, server.js, ui/ (tabs: salir's web views); store.js (history, bookmarks:
-                    DuckDB), brave.js (Brave's bookmarks and history read)
+                    DuckDB), brave.js (Brave's bookmarks and history read), adblock.js (the lists, uBlock's scriptlets)
 engine/media.js     media kinds by name, a folder's images or videos, vips previews of images a browser can't show
 engine/files.js     reading and saving files for the editors
 engine/duckdb.js    DuckDB (libduckdb's C API through Deno's FFI): the browser's history and bookmarks
@@ -1446,7 +1446,7 @@ phil's look, its theme.
   page (window.open, target=_blank), opens in a new one beside it (keeping its
   `window.opener`: "Sign in with…" popups work). `browser URL` with a window open:
   a new tab in the one last used.
-- **The address bar** (Ctrl+L): an address, or a search (DuckDuckGo; Brave Search,
+- **The address bar** (Ctrl+L), the tabs beside it: an address, or a search (DuckDuckGo; Brave Search,
   Google, Startpage or Kagi in Settings); as you type, your bookmarks and history
   (the most visited first) and the search engine's suggestions.
 - **History** (Ctrl+H) and **bookmarks** (Ctrl+D the page; Ctrl+Shift+O all of them;
@@ -1461,8 +1461,14 @@ phil's look, its theme.
   (F12), **fullscreen** (F11; a video's own), a page's **context menu** (links,
   pictures, a selection, a field's edit commands), its **alert/confirm/prompt** as
   the browser's.
-- **Ads and trackers**: requests to the hosts in a list (StevenBlack's hosts, fetched
-  weekly to ~/.cache/phil/browser/hosts.txt) are refused; a page's own address never is.
+- **Ads and trackers**, as Brave and uBlock Origin block them (apps/browser/adblock.js):
+  EasyList, EasyPrivacy, uBlock's filters (badware, privacy, quick fixes, unbreak) and
+  Peter Lowe's list, fetched weekly to ~/.cache/phil/browser. Their network rules decide
+  which requests are refused (salir: adblock-rust, Brave's engine); uBlock's scriptlets
+  run in a site's pages before their own scripts (YouTube's player responses with the
+  ads taken out: json-prune, trusted-replace-xhr-response...; their code from uBlock's
+  latest release, taken from its source as text); a site's own element-hiding rules hide
+  what's left. A page's own address is never refused.
 - **Private windows** (Ctrl+Shift+N, `--private`): no history, their cookies and
   storage in memory only, gone with the window; `browser --incognito`: an engine of
   its own, every window private.
