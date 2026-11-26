@@ -2,7 +2,8 @@
 import { resolve, toFileUrl } from "@std/path";
 import { socketPath } from "../../engine/instance.js";
 
-export const appId = "browser";
+// (Not "browser": tools matching windows by a word would take Brave's "brave-browser" for it.)
+export const appId = "phil-browser";
 // Its windows hold web views (salir's "web" embeds: the pages, under the browser's own): composited ones.
 export const embeds = true;
 

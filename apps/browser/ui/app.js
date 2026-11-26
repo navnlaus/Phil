@@ -159,6 +159,7 @@ function show(tab) {
   if (tab.box) tab.box.hidden = internal;
   page.hidden = !internal;
   if (internal) renderPage(tab);
+  if (barMode() === "newtab") renderBar();
   document.title = tab.title || (internal ? pageTitle(tab) : shown(tab.url)) || "New tab";
 }
 
@@ -259,7 +260,7 @@ function renderTabs() {
 
 function updateTabElement(tab, el = tab.el) {
   const ic = $(".ic", el);
-  const own = { newtab: "plus", history: "clock", bookmarks: "bookmark", downloads: "download", settings: "ellipsis-vertical" }[internalOf(tab.url)] ?? "globe";
+  const own = { newtab: "plus", history: "clock", bookmarks: "bookmark", downloads: "download", settings: "settings" }[internalOf(tab.url)] ?? "globe";
   ic.replaceChildren(tab.loading ? Object.assign(document.createElement("span"), { className: "spinner" }) : tab.view ? favicon(tab.url, tab.icon) : document.createRange().createContextualFragment(icon(own)));
   const title = tab.title || (tab.view ? shown(tab.url) : pageTitle(tab)) || "New tab";
   $(".title", el).textContent = title;
@@ -603,8 +604,8 @@ function mainMenu(x, y) {
     { label: "Fullscreen", key: "F11", icon: "maximize", run: () => fullscreen(!document.body.classList.contains("fullscreen")) },
     { label: "Developer tools", key: "F12", icon: "square-terminal", run: () => tab.view.send({ devtools: true }), disabled: !tab?.view },
     null,
-    { label: state.settings.bookmarksBar ? "Hide the bookmarks bar" : "Show the bookmarks bar", key: "Ctrl+Shift+B", icon: "bookmark", run: toggleBar },
-    { label: "Settings", icon: "ellipsis-vertical", run: () => openInternal("settings") },
+    { label: barMode() === "always" ? "Hide the bookmarks bar" : "Always show the bookmarks bar", key: "Ctrl+Shift+B", icon: "bookmark", run: toggleBar },
+    { label: "Settings", icon: "settings", run: () => openInternal("settings") },
   ], { right: true });
 }
 
@@ -971,7 +972,7 @@ const childrenOf = (id) => state.bookmarks.filter((b) => b.parent === id).sort((
 
 function renderBar() {
   const bar = $("#bookmarks-bar");
-  document.body.classList.toggle("no-bar", !state.settings.bookmarksBar);
+  document.body.classList.toggle("no-bar", !barShown());
   const items = childrenOf(1);
   bar.replaceChildren(...items.map((b) => bookmarkButton(b)));
   bar.hidden = !items.length; // (nothing on it: no bar)
@@ -1082,8 +1083,14 @@ async function deleteBookmark(id) {
   if (internalOf(state.here?.url) === "bookmarks") renderPage(state.here);
 }
 
+// The bookmarks bar: always, on a new tab only, or never (settings: bookmarksBar; true and
+// false, as it was once kept: always, never).
+const barMode = () => ({ true: "always", false: "never" })[state.settings.bookmarksBar] ?? state.settings.bookmarksBar ?? "always";
+const barShown = () => barMode() === "always" || (barMode() === "newtab" && internalOf(state.here?.url ?? "") === "newtab");
+
+// Ctrl+Shift+B: shown always, or never.
 function toggleBar() {
-  state.settings.bookmarksBar = !state.settings.bookmarksBar;
+  state.settings.bookmarksBar = barMode() === "always" ? "never" : "always";
   put("/api/settings", { bookmarksBar: state.settings.bookmarksBar });
   renderBar();
 }
@@ -1263,14 +1270,17 @@ async function importBrave({ quiet = false } = {}) {
 
 function settingsPage() {
   const s = state.settings;
+  const mode = barMode();
+  // (Each: its name; what it does, right-aligned against its control.)
+  const row = (name, description, control) => `<span class="name">${name}</span><span class="desc">${description}</span><span class="ctl">${control}</span>`;
   page.innerHTML = `<div class="bp"><h1>Settings</h1><div class="settings">
-    <label class="name">Search with</label><select class="search">${Object.entries(state.engines).map(([k, e]) => `<option value="${k}" ${k === s.search ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select>
-    <label class="name">Suggestions</label><label class="check"><input type="checkbox" class="suggest" ${s.suggest ? "checked" : ""}> Ask ${esc(state.engines.duckduckgo?.name ?? "")} for search suggestions as you type</label>
-    <label class="name">Home page</label><input type="text" class="home" value="${esc(s.home)}" placeholder="None (no home button)">
-    <label class="name">Ads and trackers</label><label class="check"><input type="checkbox" class="ads" ${s.blockAds ? "checked" : ""}> Blocked as Brave and uBlock Origin block them: EasyList, EasyPrivacy and uBlock's lists, its scriptlets (YouTube's ads), fetched weekly; for new tabs</label>
-    <label class="name">Bookmarks bar</label><label class="check"><input type="checkbox" class="bar" ${s.bookmarksBar ? "checked" : ""}> Shown (Ctrl+Shift+B)</label>
-    <label class="name">From Brave</label><div><button class="import">Import bookmarks and history</button> <span class="hint">${s.imported ? "Done before: again adds what's new" : ""}</span></div>
-    <label class="name">History</label><div><button class="history">History…</button></div>
+    ${row("Search with", "What the address bar searches", `<select class="search">${Object.entries(state.engines).map(([k, e]) => `<option value="${k}" ${k === s.search ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select>`)}
+    ${row("Suggestions", `Ask ${esc(state.engines.duckduckgo?.name ?? "")} for search suggestions as you type`, `<input type="checkbox" class="suggest" ${s.suggest ? "checked" : ""}>`)}
+    ${row("Home page", "The home button's page (none: no home button)", `<input type="text" class="home" value="${esc(s.home)}" placeholder="None">`)}
+    ${row("Ads and trackers", "Blocked as Brave and uBlock Origin block them: EasyList, EasyPrivacy and uBlock's lists, its scriptlets (YouTube's ads), fetched weekly; for new tabs", `<input type="checkbox" class="ads" ${s.blockAds ? "checked" : ""}>`)}
+    ${row("Bookmarks bar", "Shown always, on new tabs only, or never (Ctrl+Shift+B: always or never)", `<select class="bar">${[["always", "Always"], ["newtab", "On new tabs"], ["never", "Never"]].map(([v, l]) => `<option value="${v}" ${v === mode ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
+    ${row("From Brave", s.imported ? "Its bookmarks and history taken in; again adds what's new" : "Its bookmarks and history taken in", `<button class="import">Import</button>`)}
+    ${row("History", "Where you've been, to search or clear", `<button class="history">History…</button>`)}
     <p class="hint wide">${state.kept === false ? "This engine can't keep anything (another has the database open): history and bookmarks are only in memory here." : "History and bookmarks are kept in ~/.local/share/phil/browser.duckdb."}</p>
   </div></div>`;
   const save = (changes) => {
@@ -1283,7 +1293,7 @@ function settingsPage() {
   $(".suggest", page).addEventListener("change", (e) => save({ suggest: e.target.checked }));
   $(".home", page).addEventListener("change", (e) => save({ home: e.target.value.trim() ? addressFor(e.target.value) : "" }));
   $(".ads", page).addEventListener("change", (e) => save({ blockAds: e.target.checked }));
-  $(".bar", page).addEventListener("change", (e) => save({ bookmarksBar: e.target.checked }));
+  $(".bar", page).addEventListener("change", (e) => save({ bookmarksBar: e.target.value }));
   $(".import", page).addEventListener("click", importBrave);
   $(".history", page).addEventListener("click", () => openInternal("history"));
 }

@@ -1435,7 +1435,8 @@ but never saves them.
 
 ## browser
 
-A web browser: `browser [--private] [address...]` (the Applications menu: browser).
+A web browser: `browser [--private] [address...]` (the Applications menu: browser; its
+windows' class: phil-browser, phil-browser-incognito).
 Its pages are salir's web views (salir's `web` embeds: Chromium pages of their own,
 drawn under the browser's page, in their own profile: `~/.local/state/phil/salir/web-default`;
 none of phil's `window.salir` in them); the tabs, the address bar and the rest are
@@ -1450,7 +1451,7 @@ phil's look, its theme.
   Google, Startpage or Kagi in Settings); as you type, your bookmarks and history
   (the most visited first) and the search engine's suggestions.
 - **History** (Ctrl+H) and **bookmarks** (Ctrl+D the page; Ctrl+Shift+O all of them;
-  the bookmarks bar, Ctrl+Shift+B) are kept in DuckDB: `~/.local/share/phil/browser.duckdb`
+  the bookmarks bar: always, on new tabs only, or never, Settings; Ctrl+Shift+B) are kept in DuckDB: `~/.local/share/phil/browser.duckdb`
   (engine/duckdb.js: libduckdb through Deno's FFI; `pacman -S duckdb`). A site's zoom
   (Ctrl +/−/0) is kept too. The first time, Brave's bookmarks and its last year's
   history are taken in (Settings: again).

@@ -15,7 +15,7 @@ export const SEARCH_ENGINES = {
   kagi: { name: "Kagi", url: "https://kagi.com/search?q=%s" },
 };
 
-const DEFAULTS = { search: "duckduckgo", home: "", blockAds: true, bookmarksBar: true, suggest: true, imported: false };
+const DEFAULTS = { search: "duckduckgo", home: "", blockAds: true, bookmarksBar: "always", suggest: true, imported: false }; // (bookmarksBar: always, newtab, never)
 
 /** Where it is: $XDG_DATA_HOME/phil/browser.duckdb. */
 export function storePath() {

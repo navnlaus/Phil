@@ -14,7 +14,8 @@ button.icon:hover:not(:disabled) { background: var(--bg-hover); }
 body.fullscreen #chrome { display: none; }
 
 /* The tabs: beside the address bar, as phil's chips (the one shown raised). */
-#tabs { display: flex; gap: 3px; flex: 1 1 0; min-width: 0; height: 30px; margin-left: 4px; overflow: hidden; }
+#tabs { display: flex; gap: 3px; flex: 0 1 auto; min-width: 0; height: 30px; margin-left: 4px; overflow: hidden; }
+#toolbar .spacer { flex: 1 0 0; }
 .tab {
   display: flex; align-items: center; gap: 7px; flex: 0 1 200px; min-width: 40px; height: 30px;
   padding: 0 4px 0 9px; border: 1px solid transparent; border-radius: 6px;
@@ -155,9 +156,15 @@ body.private #toolbar { background: color-mix(in srgb, #a970ff 9%, var(--bg)); }
 .dl.failed .t { text-decoration: line-through; color: var(--text-dim); }
 
 /* Settings */
-.settings { display: grid; grid-template-columns: 200px 1fr; gap: 14px 18px; align-items: center; max-width: 720px; }
-.settings label.name { color: var(--text-dim); }
-.settings .wide { grid-column: 1 / -1; }
+/* Settings: its name; what it does, right-aligned against its control. */
+.settings { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 0; align-items: center; max-width: 860px; }
+.settings > span { padding: 11px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); align-self: stretch; display: flex; align-items: center; }
+.settings .name { font-weight: 600; }
+.settings .desc { padding: 11px 16px; justify-content: flex-end; text-align: right; color: var(--text-dim); font-size: 12.5px; }
+.settings .ctl { justify-content: flex-end; }
+.settings .ctl input[type=text] { width: 240px; }
+.settings .ctl input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); }
+.settings .wide { grid-column: 1 / -1; border: 0; }
 
 /* ---------------------------------------------------------------- over it all */
 
