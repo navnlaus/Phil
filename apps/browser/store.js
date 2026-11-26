@@ -39,6 +39,7 @@ export class BrowserStore {
       CREATE TABLE IF NOT EXISTS playlist (day VARCHAR NOT NULL, video VARCHAR NOT NULL, url VARCHAR NOT NULL, added BIGINT NOT NULL, title VARCHAR, channel VARCHAR, channel_url VARCHAR, duration INTEGER, views BIGINT, published VARCHAR, PRIMARY KEY (day, video));
       ALTER TABLE playlist ADD COLUMN IF NOT EXISTS watched BIGINT;
       ALTER TABLE playlist ADD COLUMN IF NOT EXISTS position DOUBLE;
+      CREATE TABLE IF NOT EXISTS permissions (origin VARCHAR PRIMARY KEY, notifications BOOLEAN);
       CREATE TABLE IF NOT EXISTS sessions (win VARCHAR PRIMARY KEY, tabs VARCHAR NOT NULL, here INTEGER NOT NULL DEFAULT 0, updated BIGINT NOT NULL);
     `);
     if (!this.db.get("SELECT 1 AS x FROM bookmarks WHERE id = 1")) {
@@ -234,6 +235,17 @@ export class BrowserStore {
   /** `video` marked watched (`on`) or not, wherever it's in the playlist. */
   setWatched(video, on) {
     this.db.run("UPDATE playlist SET watched = ? WHERE video = ?", on ? Date.now() : null, video);
+  }
+
+  /** The sites' notifications allowed (true) or blocked (false): {origin: bool}. */
+  notificationDecisions() {
+    return Object.fromEntries(this.db.all("SELECT origin, notifications FROM permissions WHERE notifications IS NOT NULL ORDER BY origin").map((r) => [r.origin, !!r.notifications]));
+  }
+
+  /** `origin`'s notifications allowed, blocked, or (null) asked about again. */
+  setNotifications(origin, allowed) {
+    if (allowed === null) this.db.run("DELETE FROM permissions WHERE origin = ?", origin);
+    else this.db.run("INSERT INTO permissions VALUES (?, ?) ON CONFLICT (origin) DO UPDATE SET notifications = excluded.notifications", origin, allowed);
   }
 
   /** Where `video` was left (s; 0 or null: from its start), wherever it's in the playlist. */

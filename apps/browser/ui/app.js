@@ -135,6 +135,7 @@ function makeView(tab, how) {
     // (Video Chromium can't play here, H.264 and HLS's: mpv's, in the page's own <video>.)
     video: "mpv",
     handOff: true, // (its downloads, and magnet: links, phil's: handOff() below)
+    notifications: state.notifications, // (the sites' notifications allowed or blocked: askNotifications() below)
     // (What it says it is: the most common browser, Chrome's latest on Windows; server.js.)
     ...(state.identity ? { identity: state.identity } : {}),
   });
@@ -352,6 +353,9 @@ function onView(tab, m) {
     else newTab(url, { background: disposition === "background", after: tab });
   }
   if (m.handOff) handOff(tab, m.handOff);
+  if (m.notificationAsk) askNotifications(tab, m.notificationAsk.origin);
+  if (m.notification) post("/api/notify", { window: WINDOW_ID, tab: tab.id, notification: m.notification }).catch(() => {});
+  if (m.notificationClose) post("/api/notify-close", { id: m.notificationClose.id }).catch(() => {});
   if (m.closed) close(tab);
   if (m.focused !== undefined) tab.focusedWeb = m.focused;
   if (m.focused && here && editing()) doneEditing(), updateToolbar(); // (the page has the keyboard: what's typed is left)
@@ -1050,20 +1054,64 @@ let noticeTimer = 0;
 
 const popupsTold = new Map(); // a site -> when a popup of its was last said to be blocked
 
-function notice(text, actions = []) {
+// (`onDismiss`: gone with none of its actions chosen: closed, timed out, or another notice in its place.)
+let noticeDismissed = null;
+function notice(text, actions = [], { onDismiss = null } = {}) {
   const n = $("#notice");
+  const was = noticeDismissed;
+  noticeDismissed = onDismiss;
+  was?.();
   $(".msg", n).textContent = text;
   $(".actions", n).replaceChildren(...actions.map(([label, run]) => {
     const b = document.createElement("button");
     b.textContent = label;
-    b.addEventListener("click", () => (run(), (n.hidden = true)));
+    b.addEventListener("click", () => ((noticeDismissed = null), run(), (n.hidden = true)));
     return b;
   }));
   n.hidden = false;
   clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => (n.hidden = true), actions.length ? 12_000 : 5000);
+  noticeTimer = setTimeout(hideNotice, actions.length ? (onDismiss ? 30_000 : 12_000) : 5000);
 }
-$("#notice .close").addEventListener("click", () => ($("#notice").hidden = true));
+function hideNotice() {
+  $("#notice").hidden = true;
+  const was = noticeDismissed;
+  noticeDismissed = null;
+  was?.();
+}
+$("#notice .close").addEventListener("click", hideNotice);
+
+// ---------------------------------------------------------------- web notifications
+
+// A site asking to show notifications (Notification.requestPermission: salir's notify.rs): Allow
+// or Block, kept (DuckDB's permissions) and every window's views told; neither (the notice
+// closed): asked again next time. A private window's: blocked, unasked, as Chrome's incognito.
+function askNotifications(tab, origin) {
+  const answer = (allowed) => tab.view?.send({ notifications: { [origin]: allowed } });
+  if (PRIVATE || state.incognito) return answer(false);
+  let host = origin;
+  try {
+    host = new URL(origin).host;
+  } catch { /* as it is */ }
+  const decide = (allowed) => post("/api/notifications", { origin, allowed }).catch(() => answer(allowed));
+  notice(`${host} wants to show notifications`, [["Allow", () => decide(true)], ["Block", () => decide(false)]], { onDismiss: () => answer(null) });
+}
+// A decision (this window's, or another's): kept, every view told.
+function notificationsDecided(d) {
+  for (const [origin, allowed] of Object.entries(d)) {
+    if (allowed === null) delete state.notifications[origin];
+    else state.notifications[origin] = allowed;
+  }
+  for (const t of state.tabs) t.view?.send({ notifications: d });
+  if (state.here && !state.here.view && internalOf(state.here.url) === "settings") settingsPage();
+}
+// One clicked on the desktop: its tab shown, its window brought forward, the page told.
+function notificationClicked({ id, tab: tabId }) {
+  const tab = state.tabs.find((t) => t.id === tabId);
+  if (!tab) return;
+  select(tab);
+  post("/api/raise", { title: document.title }).catch(() => {});
+  tab.view?.send({ notificationEvent: { id, type: "click" } });
+}
 
 // ---------------------------------------------------------------- bookmarks
 
@@ -1815,6 +1863,7 @@ function settingsPage() {
     ${row("Bookmarks bar", "Shown always, on new tabs only, or never (Ctrl+Shift+B: always or never)", `<select class="bar">${[["always", "Always"], ["newtab", "On new tabs"], ["never", "Never"]].map(([v, l]) => `<option value="${v}" ${v === mode ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
     ${row("From Brave", s.imported ? "Its bookmarks and history taken in; again adds what's new" : "Its bookmarks and history taken in", `<button class="import">Import</button>`)}
     ${row("History", "Where you've been, to search or clear", `<button class="history">History…</button>`)}
+    ${row("Notifications", Object.keys(state.notifications).length ? "Sites allowed (on the desktop's notifications) or blocked; ×: asked again" : "Sites that ask are asked about once: allowed, they show on the desktop's notifications", `<div class="sites"></div>`)}
     <p class="hint wide">${state.kept === false ? "This engine can't keep anything (another has the database open): history and bookmarks are only in memory here." : "History and bookmarks are kept in ~/.local/share/phil/browser.duckdb."}</p>
   </div></div>`;
   const save = (changes) => {
@@ -1830,6 +1879,15 @@ function settingsPage() {
   $(".bar", page).addEventListener("change", (e) => save({ bookmarksBar: e.target.value }));
   $(".import", page).addEventListener("click", importBrave);
   $(".history", page).addEventListener("click", () => openInternal("history"));
+  for (const [origin, allowed] of Object.entries(state.notifications)) {
+    const site = document.createElement("div");
+    site.className = "site";
+    site.innerHTML = `<span class="o"></span><span class="a"></span><button class="icon x" title="Forget: asked again">${icon("x")}</button>`;
+    $(".o", site).textContent = origin.replace(/^https?:\/\//, "");
+    $(".a", site).textContent = allowed ? "Allowed" : "Blocked";
+    $(".x", site).addEventListener("click", () => post("/api/notifications", { origin, allowed: null }).catch(() => {}));
+    $(".sites", page).append(site);
+  }
 }
 
 // ---------------------------------------------------------------- keys
@@ -1902,7 +1960,7 @@ globalThis.salir?.on((m) => m?.openUrl && newTab(m.openUrl.url, { background: m.
 
 async function start() {
   const s = await api("/api/state");
-  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, adblock: s.adblock, identity: s.identity, incognito: s.incognito, kept: s.kept, tools: s.tools ?? {}, downloadsDir: s.downloadsDir });
+  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, adblock: s.adblock, identity: s.identity, incognito: s.incognito, kept: s.kept, tools: s.tools ?? {}, downloadsDir: s.downloadsDir, notifications: s.notifications ?? {} });
   document.body.classList.toggle("private", PRIVATE || s.incognito);
   $("#private-badge").hidden = !(PRIVATE || s.incognito);
   renderBar();
@@ -1927,6 +1985,9 @@ async function start() {
   events.onmessage = (e) => {
     const m = JSON.parse(e.data);
     for (const u of m.open ?? []) newTab(addressFor(u) ?? "");
+    if (m.notifications) notificationsDecided(m.notifications);
+    if (m.notificationClick) notificationClicked(m.notificationClick);
+    if (m.notificationClosed) state.tabs.find((t) => t.id === m.notificationClosed.tab)?.view?.send({ notificationEvent: { id: m.notificationClosed.id, type: "close" } });
     if (m.job) onDownload({ ...m.job, id: `job:${m.job.id}`, jobId: m.job.id, job: true });
     // The playlist changed (a video added, what's known of it found, one removed): shown again.
     if (m.playlist) for (const t of state.tabs) if (t.page && internalOf(t.url) === "playlist") playlistPage(t);

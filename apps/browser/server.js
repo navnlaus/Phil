@@ -41,6 +41,7 @@ import { readBrave } from "./brave.js";
 import { have, saveStream, saveWithYtdlp, stop } from "./videosave.js";
 import { fullInfo, quickInfo, today, youtubeVideo } from "./playlist.js";
 import { BrowserStore, SEARCH_ENGINES } from "./store.js";
+import { createNotifier, raiseWindow } from "./notifications.js";
 
 export const UI_DIR = new URL("./ui/", import.meta.url);
 
@@ -72,6 +73,7 @@ export function createServer({ profile = {} }) {
   // Windows listening for addresses to open (server-sent events), and the one last used.
   const windows = new Map(); // id -> {send, focused}
   // A change to the playlist, to every window.
+  const notifier = createNotifier({ cacheDir: cacheDir() });
   const toldPlaylist = (m) => {
     for (const w of windows.values()) w.send({ playlist: m });
   };
@@ -105,7 +107,7 @@ export function createServer({ profile = {} }) {
       switch (route) {
         case "GET /api/state":
           return json({
-            settings: store.settings(), engines: SEARCH_ENGINES, bookmarks: store.bookmarks(), zoom: store.zoomLevels(),
+            settings: store.settings(), engines: SEARCH_ENGINES, notifications: priv ? {} : store.notificationDecisions(), bookmarks: store.bookmarks(), zoom: store.zoomLevels(),
             adblock: await exists(adblock.filters) && await exists(adblock.cosmetic) ? adblock : null, identity, incognito, kept, tools: await tools,
             downloadsDir: await Deno.mkdir(join(home(), "Downloads"), { recursive: true }).then(() => join(home(), "Downloads"), () => join(home(), "Downloads")), // (phil's download manager's, too)
           });
@@ -306,6 +308,32 @@ export function createServer({ profile = {} }) {
           });
           return new Response(stream, { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
         }
+        case "POST /api/notifications": {
+          // {origin, allowed: true | false | null}: a site's notifications allowed, blocked, or asked
+          // about again; every window told (not a private one's: those ask each time).
+          const { origin, allowed } = await body();
+          if (priv || !/^https?:\/\//.test(origin ?? "")) return json({ ok: false });
+          store.setNotifications(String(origin), typeof allowed === "boolean" ? allowed : null);
+          for (const w of windows.values()) if (!w.private) w.send({ notifications: { [origin]: typeof allowed === "boolean" ? allowed : null } });
+          return json({ ok: true });
+        }
+        case "POST /api/notify": {
+          // {window, tab, notification}: on the desktop; clicked, its window told ({notificationClick}),
+          // and gone ({notificationClosed}).
+          const { window, tab, notification: n } = await body();
+          const tell = (m) => windows.get(window)?.send(m);
+          notifier.show(n, {
+            onClick: () => tell({ notificationClick: { id: n.id, tab } }),
+            onClose: () => tell({ notificationClosed: { id: n.id, tab } }),
+          });
+          return json({ ok: true });
+        }
+        case "POST /api/notify-close":
+          notifier.close(String((await body()).id));
+          return json({ ok: true });
+        case "POST /api/raise": // {title}: its window brought forward (Hyprland's)
+          await raiseWindow(String((await body()).title ?? ""));
+          return json({ ok: true });
         case "POST /api/focused": {
           const w = windows.get((await body()).id);
           if (w) w.focused = Date.now();

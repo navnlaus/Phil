@@ -1478,6 +1478,13 @@ phil's look, its theme.
   pause, next) and phil's five latest downloads and torrents (panda-dl's, live: clicked,
   shown in phil; one under way, its Cancel; all of them in Downloads, the browser's own
   too), the address bar ready to type in.
+- **Notifications**: a site asking to show them (salir's notify.rs: Chromium shows none
+  here) gets Allow or Block under the toolbar, kept (DuckDB's permissions; Settings lists
+  them, × asks again; a private window's blocked, unasked). Allowed, they're the desktop's:
+  Omarchy's notifications (notify-send, with the site's icon; a tag's replaces the one
+  before); clicked, its tab shown and its window brought forward, the page told.
+- **The address bar's right-click menu**: Paste and go, with a field's own (kit.js: every
+  phil app's fields have undo, redo, cut, copy, paste, delete, select all).
 - **Downloads through phil**: a download, or a magnet: link, goes to phil's download
   manager (panda-dl: HTTP and BitTorrent, in phil's Transfers), into ~/Downloads; one it
   can't take (a page's own blob:, panda-dl not there) is downloaded by the browser as before.
