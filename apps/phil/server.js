@@ -639,6 +639,13 @@ export function createServer({ profile, controlSocket, restart }) {
         }
         return json(await tagging.list(kind));
       }
+      case "POST /api/open-link": { // {url}: in phil's browser (a new tab, or a window of its own)
+        const { url } = await req.json();
+        if (!/^https:\/\//.test(url ?? "")) throw httpError(400, "Not an address");
+        const [cmd, ...args] = [...engineCommand(), "browser", url];
+        new Deno.Command(cmd, { args, stdin: "null", stdout: "null", stderr: "null" }).spawn().unref();
+        return json({ ok: true });
+      }
       case "POST /api/terms-rename": { // {id, name}: a terminal in the background named ("": as what runs there)
         const { id, name } = await req.json();
         await terms.rename(String(id), name);

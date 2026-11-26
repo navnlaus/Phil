@@ -12,6 +12,35 @@ import { DATA, frame, frames, JSON_FRAME } from "../../engine/termhost.js";
 
 const POLL_MS = 3000; // how often the ones in the background are looked at (what they run, still there)
 
+// Claude Code sessions running here, each its claude.ai link (Remote Control's: its process's file,
+// $CLAUDE_CONFIG_DIR/sessions/<pid>.json, "bridgeSessionId"), by the terminal they're in: each
+// one's processes up to the terminal's (ps), as `pids` (a terminal's shell -> its id). Map of
+// terminal id -> link.
+export async function claudeLinks(pids) {
+  const home = Deno.env.get("CLAUDE_CONFIG_DIR") || join(Deno.env.get("HOME") ?? "", ".claude");
+  const sessions = [];
+  try {
+    for await (const e of Deno.readDir(join(home, "sessions"))) {
+      if (!/^\d+\.json$/.test(e.name)) continue;
+      const s = await Deno.readTextFile(join(home, "sessions", e.name)).then(JSON.parse, () => null);
+      if (s?.pid && /^session_\w+$/.test(s.bridgeSessionId ?? "")) sessions.push(s);
+    }
+  } catch { /* no Claude Code here */ }
+  const links = new Map();
+  if (!sessions.length || !pids.size) return links;
+  const out = await new Deno.Command("ps", { args: ["-eo", "pid=,ppid="], stdin: "null", stdout: "piped", stderr: "null" }).output().catch(() => null);
+  const parent = new Map((out ? new TextDecoder().decode(out.stdout) : "").trim().split("\n").map((l) => l.trim().split(/\s+/).map(Number)));
+  for (const s of sessions) {
+    for (let p = s.pid, n = 0; p > 1 && n < 64; p = parent.get(p), n++) {
+      if (pids.has(p)) {
+        links.set(pids.get(p), `https://claude.ai/code/${s.bridgeSessionId}`);
+        break;
+      }
+    }
+  }
+  return links;
+}
+
 /**
  * `controlSocket`: the engine's (null: no instance, a --standalone or --browser run);
  * `onChange(list)`: the background ones changed (see list()).
@@ -65,7 +94,9 @@ export function createTerms({ controlSocket, incognito, onChange = () => {} }) {
     const order = await Deno.readTextFile(join(dir, "order.json")).then(JSON.parse, () => []);
     const names = await readNames();
     const rank = (i) => (order.includes(i.id) ? order.indexOf(i.id) : order.length);
-    const now = infos.filter((i) => i?.keep).sort((a, b) => rank(a) - rank(b) || a.keptAt - b.keptAt).map(({ id, command, cwd, started, attached, title, titleAt, typed, typedAt, name, argv }) => ({ id, command, cwd, started, attached, title, titleAt, typed, typedAt, name: names[id] ?? name ?? "", argv }));
+    const kept = infos.filter((i) => i?.keep);
+    const links = await claudeLinks(new Map(kept.filter((i) => i.pid).map((i) => [i.pid, i.id])));
+    const now = kept.sort((a, b) => rank(a) - rank(b) || a.keptAt - b.keptAt).map(({ id, command, cwd, started, attached, title, titleAt, typed, typedAt, name, argv }) => ({ id, command, cwd, started, attached, title, titleAt, typed, typedAt, name: names[id] ?? name ?? "", argv, link: links.get(id) ?? null }));
     if (JSON.stringify(now) !== JSON.stringify(background)) {
       background = now;
       onChange(background);
@@ -85,7 +116,7 @@ export function createTerms({ controlSocket, incognito, onChange = () => {} }) {
     /**
      * The ones in the background, in the order they went there: [{id, command (what runs
      * there now), cwd, started, attached (shown in a panel now), title (the terminal's, as
-     * its programs set it)}].
+     * its programs set it), link (Claude Code's there: its session's on claude.ai, or null)}].
      */
     list: () => background,
 

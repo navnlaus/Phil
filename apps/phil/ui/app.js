@@ -4536,6 +4536,8 @@ function makeProcessRow() {
     else load(p.path);
   });
   row.addEventListener("mouseenter", () => row.item && showProcessRow(row, row.item)); // (its tip's time, as it is now)
+  // Middle click: Claude Code's session on claude.ai, in phil's browser.
+  row.addEventListener("auxclick", (e) => e.button === 1 && row.item?.link && (e.preventDefault(), openLink(row.item.link)));
   row.addEventListener("pointerdown", (e) => dragProcess(row, e));
   row.addEventListener("contextmenu", (e) => {
     const p = row.item;
@@ -4543,6 +4545,7 @@ function makeProcessRow() {
     e.preventDefault();
     e.stopPropagation(); // (the sidebar's own menu would take its place)
     showMenu(e.clientX, e.clientY, [
+      ...(p.link ? [["Open its session on claude.ai", () => openLink(p.link)], ["Copy its session's link", () => copyText(p.link)]] : []),
       ["Rename…", () => renameProcess(p, row.querySelector(".process-name").textContent)],
       ["End", () => row.querySelector(".cancel").click()],
     ]);
@@ -4599,7 +4602,7 @@ function showProcessRow(row, p) {
     put(icon, "hidden", !claude);
     showGlyph(ssh && !claude ? "l:server" : null); // (ssh'd in: another machine's)
     // Its tip: what it is, where, how long it's been going.
-    put(row, "title", [label, ssh && p.command, p.cwd || "", elapsed(p.started)].filter(Boolean).join("\n"));
+    put(row, "title", [label, ssh && p.command, p.cwd || "", elapsed(p.started), p.link && `${p.link}\nMiddle click: its session on claude.ai`].filter(Boolean).join("\n"));
     put(cancel, "title", "End it (what runs there is hung up)");
     return;
   }
@@ -4609,6 +4612,9 @@ function showProcessRow(row, p) {
   put(row, "title", `${p.mode === "check" ? "Looking at the times of the folders in" : "Adding up the size of everything in"} ${p.path}, at the lowest priority`);
   put(cancel, "title", "Stop it (worked out again when it's asked for)");
 }
+
+// An address in phil's browser.
+const openLink = (url) => api("/api/open-link", { method: "POST", body: JSON.stringify({ url }) }).catch((err) => flashStatus(`Couldn't open it: ${err.message}`));
 
 // A background terminal dropped on a folder: a script there, named and with the icon it has in
 // the list, that starts it again (phil --background: back in the list, last).

@@ -865,7 +865,10 @@ closes; its next main shell is a new one. Not in incognito windows.
   the title its programs set there (Claude Code's: its icon) or the command
   typed there, whichever's newer (the line Enter's pressed on goes to the
   terminal's host; Ctrl+C clears it). The tip: that, the ssh command, the
-  folder, how long it's been going.
+  folder, how long it's been going. Claude Code with Remote Control on: its
+  session's link on claude.ai (its `~/.claude/sessions/<pid>.json`), opened in
+  phil's browser by a **middle click** (or its right-click menu: Open, Copy
+  its link).
 - **A click** shows one in the panel, in the main shell's place, as it was (its
   screen and scrollback: the last megabyte it wrote). The main shell stays as it
   is meanwhile (none: a new one) and comes back when that one ends (`exit`), on
