@@ -172,9 +172,9 @@ function show(tab) {
   leavePage = null;
   // (A playlist tab's own page; one gone, or its tab gone elsewhere, dropped.)
   for (const t of state.tabs) if (t.page && internalOf(t.url) !== "playlist") t.page.remove(), (t.page = null);
+  page = internal && internalOf(tab.url) === "playlist" ? playlistSection(tab) : mainPage;
   const kept = new Set(state.tabs.map((t) => t.page).filter(Boolean));
   for (const el of $$(".page-own")) if (!kept.has(el)) el.remove();
-  page = internal && internalOf(tab.url) === "playlist" ? playlistSection(tab) : mainPage;
   for (const el of [mainPage, ...kept]) el.hidden = !internal || el !== page;
   if (internal) renderPage(tab);
   if (barMode() === "newtab") renderBar();
@@ -1865,6 +1865,10 @@ addEventListener("keydown", (e) => {
 });
 
 // ---------------------------------------------------------------- start
+
+// A link the browser's own page opens elsewhere (from a frame in it: the playlist's player's title,
+// middle-clicked): a tab after the one shown, behind or in front (salir's {openUrl}).
+globalThis.salir?.on((m) => m?.openUrl && newTab(m.openUrl.url, { background: m.openUrl.disposition === "background", after: state.here }));
 
 async function start() {
   const s = await api("/api/state");
