@@ -1,0 +1,195 @@
+/* browser's own; the colors and shared controls are in themes/base.css (as phil's and
+   recipes'), its top bar as phil's (a 30px address field, icon buttons). The page is
+   see-through where the web pages are: they're salir's web views, under it. */
+
+html, body { background: transparent !important; }
+body { display: flex; flex-direction: column; user-select: none; }
+svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+button.icon { border-color: transparent; background: transparent; height: 30px; }
+button.icon:hover:not(:disabled) { background: var(--bg-hover); }
+
+/* ---------------------------------------------------------------- tabs */
+
+#chrome { flex: none; background: var(--bg); border-bottom: 1px solid var(--border); }
+body.fullscreen #chrome { display: none; }
+
+#tabstrip { display: flex; align-items: center; gap: 4px; height: 38px; padding: 4px 6px 0; background: var(--bg-side); }
+#tabs { display: flex; gap: 2px; min-width: 0; flex: 0 1 auto; height: 100%; overflow: hidden; }
+.tab {
+  display: flex; align-items: center; gap: 7px; flex: 0 1 220px; min-width: 44px; height: 100%;
+  padding: 0 6px 0 10px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0;
+  color: var(--text-dim); cursor: default; position: relative;
+}
+.tab:hover { background: var(--bg-hover); color: var(--text); }
+.tab.here { background: var(--bg); border-color: var(--border); color: var(--text); }
+.tab.here::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--bg); } /* (over the bar's line) */
+.tab.dragging { opacity: 0.6; }
+.tab .favicon { width: 16px; height: 16px; flex: none; border-radius: 3px; }
+.tab .title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; }
+.tab .close { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; display: grid; place-items: center; opacity: 0; color: var(--text-dim); }
+.tab .close svg { width: 13px; height: 13px; }
+.tab:hover .close, .tab.here .close { opacity: 1; }
+.tab .close:hover { background: var(--bg-hover); color: var(--text); }
+.tab.narrow { padding: 0; justify-content: center; }
+.tab.narrow .title, .tab.narrow:not(.here) .close { display: none; }
+.tab .audio { width: 13px; height: 13px; color: var(--accent); }
+.spinner { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.letter { display: grid; place-items: center; width: 16px; height: 16px; flex: none; border-radius: 4px; background: var(--accent-bg); color: var(--accent); font-size: 10px; font-weight: 700; text-transform: uppercase; }
+#btn-newtab { flex: none; width: 28px; height: 28px; }
+#private-badge { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding: 0 10px; height: 26px; border-radius: 13px; background: color-mix(in srgb, #a970ff 22%, transparent); color: #c9a6ff; font-size: 12px; font-weight: 600; }
+body.private #tabstrip { background: color-mix(in srgb, #a970ff 9%, var(--bg-side)); }
+
+/* ---------------------------------------------------------------- toolbar */
+
+#toolbar { display: flex; align-items: center; gap: 2px; height: 40px; padding: 4px 6px; }
+#address-wrap {
+  flex: 1; min-width: 0; position: relative; display: flex; align-items: center; gap: 6px; height: 30px; margin: 0 4px;
+  padding: 0 2px 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-raised);
+}
+#address-wrap:focus-within { border-color: var(--accent); }
+#address-icon { color: var(--text-dim); width: 14px; height: 14px; }
+#address-icon.secure { color: var(--good); }
+#address { flex: 1; min-width: 0; height: 28px; padding: 0; border: 0; background: transparent; outline: none !important; font-size: 13.5px; user-select: text; }
+#address-wrap .host-dim { color: var(--text-dim); }
+#btn-star { width: 26px; height: 26px; }
+#btn-star.on svg { fill: var(--accent); color: var(--accent); }
+#zoom-badge { padding: 1px 7px; border-radius: 9px; background: var(--accent-bg); color: var(--accent); font-size: 11px; font-weight: 600; cursor: pointer; }
+#progress { position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px; border-radius: 1px; background: var(--accent); transform-origin: left; transform: scaleX(0); opacity: 0; transition: transform 0.2s ease, opacity 0.3s ease; pointer-events: none; }
+#progress.on { opacity: 1; }
+#blocked { display: inline-flex; align-items: center; gap: 3px; padding: 0 4px; font-size: 11px; color: var(--good); }
+#blocked svg { width: 14px; height: 14px; }
+#btn-downloads { position: relative; }
+#btn-downloads .ring { position: absolute; inset: 3px; border-radius: 50%; pointer-events: none; }
+#btn-downloads.active { color: var(--accent); }
+#btn-downloads.active .ring { background: conic-gradient(var(--accent) calc(var(--p, 0) * 1turn), transparent 0); -webkit-mask: radial-gradient(circle, transparent 10px, #000 10.5px); mask: radial-gradient(circle, transparent 10px, #000 10.5px); }
+
+/* ---------------------------------------------------------------- bookmarks bar, find bar */
+
+#bookmarks-bar { display: flex; align-items: center; gap: 1px; height: 30px; padding: 0 6px 3px; overflow: hidden; }
+#bookmarks-bar[hidden], body.no-bar #bookmarks-bar { display: none; }
+#bookmarks-bar button, .bm-item {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; min-width: 0; max-width: 180px; height: 26px; padding: 0 8px;
+  border: 0; border-radius: 5px; background: transparent; color: var(--text); font-size: 12.5px;
+}
+#bookmarks-bar button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#bookmarks-bar button:hover { background: var(--bg-hover); }
+#bookmarks-bar .favicon, .menu .favicon { width: 16px; height: 16px; border-radius: 3px; flex: none; }
+#bookmarks-bar .folder svg, .menu .folder svg { color: var(--text-dim); }
+#bookmarks-bar .overflow { margin-left: auto; padding: 0 6px; }
+#bookmarks-bar .gone { display: none; }
+#bookmarks-bar .empty { padding: 0 8px; color: var(--text-dim); font-size: 12px; }
+
+#findbar { display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 8px; border-top: 1px solid var(--border); }
+#findbar > svg { color: var(--text-dim); margin: 0 2px 0 4px; }
+#find { width: 260px; height: 28px; background: var(--bg-raised); user-select: text; }
+#find.none { border-color: var(--error); background: var(--error-bg); }
+#find-count { min-width: 70px; margin: 0 4px; font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------- the pages */
+
+#content { position: relative; flex: 1; min-height: 0; }
+#views, .view { position: absolute; inset: 0; }
+.view { display: block; }
+.view[hidden] { display: none; }
+#page { position: absolute; inset: 0; overflow-y: auto; background: var(--bg); user-select: text; }
+
+#status {
+  position: absolute; left: 0; bottom: 0; z-index: 3; max-width: min(60%, 700px); padding: 3px 9px;
+  border: 1px solid var(--border); border-left: 0; border-bottom: 0; border-radius: 0 6px 0 0;
+  background: var(--bg-raised); color: var(--text-dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
+}
+
+/* The browser's own pages: one column, phil's sizes. */
+.bp { max-width: 980px; margin: 0 auto; padding: 28px 28px 60px; }
+.bp h1 { margin: 0 0 18px; font-size: 22px; font-weight: 600; display: flex; align-items: center; gap: 12px; }
+.bp h1 .grow { flex: 1; }
+.bp h1 :is(input, button, select) { font-size: 13px; font-weight: 400; }
+.bp .heading { margin: 22px 0 8px; }
+.bp input[type=search], .bp input[type=text] { height: 30px; background: var(--bg-raised); }
+.bp .row { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 8px; border-radius: 6px; }
+.bp .row:hover { background: var(--bg-hover); }
+.bp .row .favicon { width: 16px; height: 16px; border-radius: 3px; flex: none; }
+.bp .row .t { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bp .row .u { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-dim); font-size: 12px; }
+.bp .row .when { min-width: 64px; flex: none; white-space: nowrap; color: var(--text-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+.bp .row button { flex: none; }
+.bp .row .x { opacity: 0; }
+.bp .row:hover .x { opacity: 1; }
+.bp a { color: inherit; text-decoration: none; cursor: pointer; }
+.bp .empty { padding: 30px 8px; color: var(--text-dim); }
+.bp .more { margin: 12px 8px; }
+
+/* A new tab: the search, the most visited, the bookmarks bar's. */
+.newtab { display: flex; flex-direction: column; align-items: center; padding-top: 12vh; }
+.newtab .brand { font-size: 13px; font-weight: 700; letter-spacing: 0.24em; color: var(--text-dim); margin-bottom: 18px; }
+.newtab form { width: min(640px, 92%); position: relative; }
+.newtab form svg { position: absolute; left: 14px; top: 13px; color: var(--text-dim); }
+.newtab input { width: 100%; height: 42px !important; padding: 0 14px 0 40px !important; border-radius: 21px !important; font-size: 15px; }
+.newtab input:focus { border-color: var(--accent); outline: none; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, 112px); justify-content: center; gap: 10px; width: min(760px, 94%); margin-top: 38px; }
+.tile { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 6px 10px; border-radius: 10px; cursor: pointer; text-align: center; }
+.tile:hover { background: var(--bg-hover); }
+.tile .face { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 12px; background: var(--bg-raised); border: 1px solid var(--border); }
+.tile .face img, .tile .face .letter { width: 24px; height: 24px; font-size: 14px; }
+.tile .name { width: 100%; font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+/* Bookmarks: the folders beside what's in one. */
+.bm-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 18px; }
+.bm-folders { display: flex; flex-direction: column; gap: 1px; }
+.bm-folders button { justify-content: flex-start; display: flex; align-items: center; gap: 7px; border: 0; background: transparent; height: 30px; text-align: left; }
+.bm-folders button.here { background: var(--accent-bg); color: var(--accent); }
+.bp .row input { flex: 1; }
+
+/* Downloads */
+.dl .bar { height: 4px; border-radius: 2px; background: var(--bg-hover); overflow: hidden; margin-top: 5px; }
+.dl .bar span { display: block; height: 100%; background: var(--accent); }
+.dl .info { flex: 1; min-width: 0; }
+.dl .info .t { display: block; }
+.dl .icon-big { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: var(--bg-raised); flex: none; }
+.dl.failed .t { text-decoration: line-through; color: var(--text-dim); }
+
+/* Settings */
+.settings { display: grid; grid-template-columns: 200px 1fr; gap: 14px 18px; align-items: center; max-width: 720px; }
+.settings label.name { color: var(--text-dim); }
+.settings .wide { grid-column: 1 / -1; }
+
+/* ---------------------------------------------------------------- over it all */
+
+.popover {
+  position: fixed; z-index: 20; min-width: 200px; max-width: min(560px, calc(100vw - 16px)); max-height: calc(100vh - 60px); overflow-y: auto;
+  padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-raised); box-shadow: 0 12px 36px rgba(0, 0, 0, 0.4);
+}
+.menu > button, .menu .item {
+  display: flex; align-items: center; gap: 10px; width: 100%; height: 30px; padding: 0 10px;
+  border: 0; border-radius: 5px; background: transparent; text-align: left; font-size: 13px; color: var(--text);
+}
+.menu > button:hover, .menu > button.sel { background: var(--accent-bg); }
+.menu > button:disabled { opacity: 0.4; }
+.menu button .k { margin-left: auto; padding-left: 18px; color: var(--text-dim); font-size: 12px; }
+.menu button span.l { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--border); }
+.menu .zoomrow { display: flex; align-items: center; gap: 6px; padding: 2px 6px 2px 10px; height: 34px; }
+.menu .zoomrow .l { flex: 1; }
+.menu .zoomrow button { width: 30px; justify-content: center; padding: 0; border: 1px solid var(--border); }
+.menu .zoomrow .v { min-width: 46px; text-align: center; font-variant-numeric: tabular-nums; }
+.menu .menu-title { padding: 6px 10px 4px; }
+
+#suggest { padding: 4px; min-width: 0; }
+#suggest button { display: flex; align-items: center; gap: 10px; width: 100%; height: 34px; padding: 0 10px; border: 0; border-radius: 5px; background: transparent; text-align: left; }
+#suggest button.sel, #suggest button:hover { background: var(--accent-bg); }
+#suggest .t { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#suggest .u { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-dim); font-size: 12px; }
+#suggest svg, #suggest .favicon { width: 16px; height: 16px; color: var(--text-dim); flex: none; border-radius: 3px; }
+
+#dialog { width: min(460px, calc(100vw - 32px)); margin-top: 90px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-raised); color: var(--text); box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45); }
+#dialog::backdrop { background: rgba(0, 0, 0, 0.25); }
+#dialog form { display: grid; gap: 10px; }
+#dialog p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+#dialog input { width: 100%; }
+#dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; }
+
+#notice { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 8px 0 14px; border-top: 1px solid var(--border); background: var(--accent-bg); }
+#notice .msg { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#notice .actions { display: flex; gap: 6px; }
+#notice button:not(.icon) { height: 26px; }

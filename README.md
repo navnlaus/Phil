@@ -63,6 +63,9 @@ quickly. The engine keeps running after its last window closes.
   as they're written and read as amounts, units and what they are, shown
   from an eighth to double (or any amount: 1.5) and in metric; on a paired phone too (phil's
   sidebar: Recipes; see [recipes](#recipes)).
+- **browser**, a web browser: `browser [address]`, tabs, bookmarks, history,
+  downloads, private windows; DuckDuckGo to search, ads and trackers refused,
+  Brave's bookmarks and history taken in (see [browser](#browser)).
 - **phil-editor** (`ed` with `alias ed=phil-editor`): the right editor for a
   file, jsonedit for JSON and textedit for other text. Typed in phil's terminal
   panel, it opens the editor in that phil window (the panel's shell has
@@ -779,8 +782,11 @@ apps/mediaview/     launch.js, server.js, ui/; media.js (names to titles), imdb.
                     imdb-build.js (IMDb's datasets as an SQLite database), store.js (its own)
 apps/musicview/     launch.js, server.js, ui/; library.js (the songs, by their tags, and the stations:
                     SQLite), radio.js (streams, playlists, what's playing), somafm.json (SomaFM's stations)
+apps/browser/       launch.js, server.js, ui/ (tabs: salir's web views); store.js (history, bookmarks:
+                    DuckDB), brave.js (Brave's bookmarks and history read)
 engine/media.js     media kinds by name, a folder's images or videos, vips previews of images a browser can't show
 engine/files.js     reading and saving files for the editors
+engine/duckdb.js    DuckDB (libduckdb's C API through Deno's FFI): the browser's history and bookmarks
 data/, scripts/install.sh  desktop entries, D-Bus service file, installer
 experiments/webgpu/ WebGPU in a native window from Deno, and in a browser (deno task webgpu); the CEF one became salir
 ```
@@ -1426,6 +1432,44 @@ a paired phone.
 
 Preferences' "Recipes" hides the sidebar's row. Incognito reads the recipes
 but never saves them.
+
+## browser
+
+A web browser: `browser [--private] [address...]` (the Applications menu: browser).
+Its pages are salir's web views (salir's `web` embeds: Chromium pages of their own,
+drawn under the browser's page, in their own profile: `~/.local/state/phil/salir/web-default`;
+none of phil's `window.salir` in them); the tabs, the address bar and the rest are
+phil's look, its theme.
+
+- **Tabs**: Ctrl+T, Ctrl+W, Ctrl+Shift+T (the last closed, again), Ctrl+Tab, Alt+1…9;
+  dragged to reorder; middle-click closes; a link's middle click, or one opened by a
+  page (window.open, target=_blank), opens in a new one beside it (keeping its
+  `window.opener`: "Sign in with…" popups work). `browser URL` with a window open:
+  a new tab in the one last used.
+- **The address bar** (Ctrl+L): an address, or a search (DuckDuckGo; Brave Search,
+  Google, Startpage or Kagi in Settings); as you type, your bookmarks and history
+  (the most visited first) and the search engine's suggestions.
+- **History** (Ctrl+H) and **bookmarks** (Ctrl+D the page; Ctrl+Shift+O all of them;
+  the bookmarks bar, Ctrl+Shift+B) are kept in DuckDB: `~/.local/share/phil/browser.duckdb`
+  (engine/duckdb.js: libduckdb through Deno's FFI; `pacman -S duckdb`). A site's zoom
+  (Ctrl +/−/0) is kept too. The first time, Brave's bookmarks and its last year's
+  history are taken in (Settings: again).
+- **Downloads** go to ~/Downloads, in phil's Transfers while they're under way (and
+  Ctrl+J's list); a page's file dialog (an upload) is phil's file chooser.
+- **Find** (Ctrl+F, F3), **print** (Ctrl+P: to a PDF, opened in your PDF viewer to
+  print from there), **save** (Ctrl+S), **view source** (Ctrl+U), **developer tools**
+  (F12), **fullscreen** (F11; a video's own), a page's **context menu** (links,
+  pictures, a selection, a field's edit commands), its **alert/confirm/prompt** as
+  the browser's.
+- **Ads and trackers**: requests to the hosts in a list (StevenBlack's hosts, fetched
+  weekly to ~/.cache/phil/browser/hosts.txt) are refused; a page's own address never is.
+- **Private windows** (Ctrl+Shift+N, `--private`): no history, their cookies and
+  storage in memory only, gone with the window; `browser --incognito`: an engine of
+  its own, every window private.
+
+What it can't do yet: extensions, saved passwords, H.264/AAC video (Chromium's
+builds that CEF ships don't have those codecs: YouTube's VP9 and AV1 play), spell
+checking's suggestions, restoring the tabs of the last session.
 
 ## camview
 

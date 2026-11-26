@@ -70,6 +70,10 @@ export const APPS = {
     launch: () => import("../apps/recipes/launch.js"),
     server: () => import("../apps/recipes/server.js"),
   },
+  browser: {
+    launch: () => import("../apps/browser/launch.js"),
+    server: () => import("../apps/browser/server.js"),
+  },
   "phil-editor": {
     launch: () => import("../apps/phil-editor/launch.js"),
   },

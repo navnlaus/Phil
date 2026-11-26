@@ -1,0 +1,1242 @@
+// browser's page: its tabs, each a web view (salir's "web" embed: a web page of its own,
+// under this page, where #views is see-through) or one of the browser's own pages (a new
+// tab, history, bookmarks, downloads, settings: #page). The web views tell what happens in
+// them (salir/src/web.rs: where they are, their title, a download...) and are told what to
+// do (go, back, find...). The keys the browser keeps (KEYS) come to it from a web view
+// that has the keyboard as {key} messages, and as keydown here otherwise.
+//
+// Over a web view, the pointer is its; while something of the browser's is shown over it
+// (a menu, the suggestions, a dialog), the browser's (pointer(): its {input: false}).
+import { copyText, ready, tooltips } from "../engine/ui/kit.js";
+
+const $ = (s, el = document) => el.querySelector(s);
+const params = new URLSearchParams(location.search);
+const PRIVATE = params.get("private") === "1";
+const WINDOW_ID = Math.random().toString(36).slice(2);
+const q = PRIVATE ? "?private=1" : "";
+const api = async (path, opts = {}) => {
+  const res = await fetch(path + (path.includes("?") ? q.replace("?", "&") : q), { ...opts, headers: { "content-type": "application/json" } });
+  if (!res.ok) throw new Error((await res.text()) || res.statusText);
+  return res.json();
+};
+const post = (path, body, method = "POST") => api(path, { method, body: JSON.stringify(body) });
+
+// The keys the browser keeps while a web page has the keyboard (salir matches them: Ctrl, Alt, Shift, Super; a letter in capitals).
+const KEYS = [
+  "Ctrl+T", "Ctrl+W", "Ctrl+F4", "Ctrl+Shift+T", "Ctrl+Tab", "Ctrl+Shift+Tab", "Ctrl+PageDown", "Ctrl+PageUp",
+  ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `Alt+${n}`),
+  "Ctrl+L", "Alt+D", "F6", "Ctrl+K", "Alt+ArrowLeft", "Alt+ArrowRight", "Alt+Home", "F5", "Ctrl+R", "Ctrl+F5", "Ctrl+Shift+R",
+  "Ctrl+F", "F3", "Shift+F3", "Ctrl+G", "Ctrl+Shift+G", "Ctrl+D", "Ctrl+Shift+B", "Ctrl+Shift+O", "Ctrl+H", "Ctrl+J",
+  "Ctrl+=", "Ctrl++", "Ctrl+Shift++", "Ctrl+-", "Ctrl+0", "Ctrl+P", "Ctrl+S", "Ctrl+N", "Ctrl+Shift+N", "F11", "F12", "Ctrl+Shift+I", "Ctrl+U",
+];
+const ZOOMS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
+const level = (factor) => Math.log(factor) / Math.log(1.2); // (Chromium's zoom level: each step ×1.2)
+
+const state = {
+  tabs: [], here: null, closed: [], settings: {}, engines: {}, bookmarks: [], zoom: {}, blocklist: null, incognito: false,
+  downloads: new Map(), // id -> its last message
+  overlays: 0,
+  nextTab: 1,
+};
+
+// ---------------------------------------------------------------- addresses
+
+const INTERNAL = { newtab: "", history: "browser:history", bookmarks: "browser:bookmarks", downloads: "browser:downloads", settings: "browser:settings" };
+const internalOf = (url) => (url === "" ? "newtab" : Object.entries(INTERNAL).find(([, v]) => v && v === url)?.[0] ?? null);
+
+/** What's typed, as an address (a search's if it isn't one). */
+function addressFor(text) {
+  const t = text.trim();
+  if (!t) return null;
+  if (internalOf(t)) return t;
+  if (/^(https?|file|ftp|about|view-source|data|chrome):/i.test(t)) return t;
+  if (/^\//.test(t)) return `file://${t}`;
+  if (!/\s/.test(t)) {
+    if (/^(localhost|(\d{1,3}\.){3}\d{1,3}|\[[0-9a-f:]+\])(:\d+)?(\/.*)?$/i.test(t)) return `http://${t}`;
+    if (/^[\w-]+(\.[\w-]+)+(:\d+)?([/?#].*)?$/.test(t) && /\.[a-z]{2,}(:\d+)?([/?#]|$)/i.test(t)) return `https://${t}`;
+  }
+  return searchUrl(t);
+}
+
+function searchUrl(text) {
+  const engine = state.engines[state.settings.search] ?? state.engines.duckduckgo ?? { url: "https://duckduckgo.com/?q=%s" };
+  return engine.url.replace("%s", encodeURIComponent(text));
+}
+
+const hostOf = (url) => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
+};
+const shown = (url) => (url && !internalOf(url) && !/^about:blank$/.test(url) ? url : "");
+
+function favicon(url, icon, cls = "favicon") {
+  const host = hostOf(url);
+  if (icon || /^https?:/.test(url)) {
+    const img = document.createElement("img");
+    img.className = cls;
+    img.alt = "";
+    img.src = icon || `${new URL(url).origin}/favicon.ico`;
+    img.onerror = () => img.replaceWith(letter(host));
+    return img;
+  }
+  return letter(host);
+}
+
+function letter(host) {
+  const el = document.createElement("span");
+  el.className = "letter";
+  el.textContent = (host.replace(/^www\./, "")[0] || "·");
+  return el;
+}
+
+const icon = (name) => `<svg><use href="#i-${name}"/></svg>`;
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+// ---------------------------------------------------------------- tabs
+
+const tabsEl = $("#tabs"), views = $("#views"), page = $("#page");
+
+/** A new tab: at `url` (none: a new tab's page), or a page a web view opened (`adopt`: its "popup" id). */
+function newTab(url = "", { background = false, adopt = null, after = null } = {}) {
+  const tab = { id: state.nextTab++, url: url || "", title: "", icon: null, loading: false, back: false, forward: false, progress: 0, view: null, box: null, zoom: 0, opener: after?.id ?? null, found: null, focusedWeb: false };
+  const i = after ? state.tabs.indexOf(after) + 1 + state.tabs.filter((t) => t.opener === after.id).length : state.tabs.length;
+  state.tabs.splice(i, 0, tab);
+  tab.el = tabElement(tab);
+  if (adopt !== null || (url && !internalOf(url))) makeView(tab, adopt !== null ? { adopt } : { url });
+  renderTabs();
+  if (!background || !state.here) select(tab);
+  return tab;
+}
+
+function makeView(tab, how) {
+  tab.box = document.createElement("div");
+  tab.box.className = "view";
+  tab.box.hidden = true;
+  views.append(tab.box);
+  tab.view = salir.embed(tab.box, "web", {
+    ...how, keys: KEYS, profile: PRIVATE || state.incognito ? `private-${WINDOW_ID}` : "default",
+    ...(state.settings.blockAds && state.blocklist ? { blocklist: state.blocklist } : {}),
+  });
+  tab.view.on((m) => onView(tab, m));
+  if (tab === state.here) show(tab);
+}
+
+function select(tab, { focusPage = true } = {}) {
+  if (!tab) return;
+  const was = state.here;
+  if (was && was !== tab && was.box) was.box.hidden = true;
+  state.here = tab;
+  closePopovers();
+  if (document.activeElement === address || document.activeElement === find) document.activeElement.blur();
+  for (const t of state.tabs) t.el.classList.toggle("here", t === tab);
+  tab.el.scrollIntoView({ block: "nearest", inline: "nearest" });
+  show(tab);
+  updateToolbar();
+  closeFind();
+  if (focusPage) {
+    if (tab.view) tab.view.send({ focus: true });
+    else focusAddressOrSearch(tab);
+  }
+}
+
+function show(tab) {
+  if (tab !== state.here) return;
+  const internal = !tab.view;
+  if (tab.box) tab.box.hidden = internal;
+  page.hidden = !internal;
+  if (internal) renderPage(tab);
+  document.title = tab.title || (internal ? pageTitle(tab) : shown(tab.url)) || "New tab";
+}
+
+function close(tab) {
+  const i = state.tabs.indexOf(tab);
+  if (i < 0) return;
+  if (tab.url && !internalOf(tab.url)) state.closed.push({ url: tab.url, index: i });
+  state.tabs.splice(i, 1);
+  tab.el.remove();
+  tab.view?.remove();
+  tab.box?.remove();
+  if (!state.tabs.length) {
+    // The last one: the window with it (a private window's cookies with it).
+    return void (globalThis.salir ? salir.close() : globalThis.close());
+  }
+  if (state.here === tab) {
+    const opener = state.tabs.find((t) => t.id === tab.opener);
+    select(opener ?? state.tabs[Math.min(i, state.tabs.length - 1)]);
+  }
+  renderTabs();
+}
+
+function reopen() {
+  const last = state.closed.pop();
+  if (!last) return;
+  const tab = newTab(last.url);
+  state.tabs.splice(state.tabs.indexOf(tab), 1);
+  state.tabs.splice(Math.min(last.index, state.tabs.length), 0, tab);
+  renderTabs();
+}
+
+function tabElement(tab) {
+  const el = document.createElement("div");
+  el.className = "tab";
+  el.setAttribute("role", "tab");
+  el.innerHTML = `<span class="ic"></span><span class="title"></span><button class="close" title="Close tab (Ctrl+W)">${icon("x")}</button>`;
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button === 1) return e.preventDefault(); // (the middle button: closed on its release)
+    if (e.target.closest(".close") || e.button !== 0) return;
+    select(tab);
+    dragTab(tab, e);
+  });
+  el.addEventListener("auxclick", (e) => e.button === 1 && close(tab));
+  el.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    openMenu(e.clientX, e.clientY, [
+      { label: "New tab", key: "Ctrl+T", run: () => newTab("", { after: tab }) },
+      { label: "Reload", run: () => tab.view?.send({ reload: false }), disabled: !tab.view },
+      { label: "Duplicate", run: () => newTab(tab.url, { after: tab }), disabled: !tab.view },
+      { label: tab.muted ? "Unmute" : "Mute", run: () => tab.view?.send({ mute: (tab.muted = !tab.muted) }), disabled: !tab.view },
+      null,
+      { label: "Close tab", key: "Ctrl+W", run: () => close(tab) },
+      { label: "Close other tabs", run: () => state.tabs.filter((t) => t !== tab).forEach(close), disabled: state.tabs.length < 2 },
+      { label: "Close tabs to the right", run: () => state.tabs.slice(state.tabs.indexOf(tab) + 1).forEach(close) },
+      { label: "Reopen closed tab", key: "Ctrl+Shift+T", run: reopen, disabled: !state.closed.length },
+    ]);
+  });
+  $(".close", el).addEventListener("click", (e) => (e.stopPropagation(), close(tab)));
+  updateTabElement(tab, el);
+  return el;
+}
+
+// A tab dragged along the strip: put where it's let go.
+function dragTab(tab, e) {
+  const startX = e.clientX;
+  let moved = false;
+  const move = (ev) => {
+    if (!moved && Math.abs(ev.clientX - startX) < 6) return;
+    moved = true;
+    tab.el.classList.add("dragging");
+    const over = state.tabs.find((t) => t !== tab && (() => {
+      const r = t.el.getBoundingClientRect();
+      return ev.clientX >= r.left && ev.clientX < r.right;
+    })());
+    if (!over) return;
+    const from = state.tabs.indexOf(tab), to = state.tabs.indexOf(over);
+    state.tabs.splice(from, 1);
+    state.tabs.splice(to, 0, tab);
+    renderTabs();
+  };
+  const up = () => {
+    removeEventListener("pointermove", move);
+    removeEventListener("pointerup", up);
+    tab.el.classList.remove("dragging");
+  };
+  addEventListener("pointermove", move);
+  addEventListener("pointerup", up);
+}
+
+function renderTabs() {
+  // (In order; the elements kept, only moved.)
+  state.tabs.forEach((t, i) => {
+    if (tabsEl.children[i] !== t.el) tabsEl.insertBefore(t.el, tabsEl.children[i] ?? null);
+  });
+  const narrow = tabsEl.clientWidth / Math.max(1, state.tabs.length) < 90;
+  for (const t of state.tabs) t.el.classList.toggle("narrow", narrow);
+}
+
+function updateTabElement(tab, el = tab.el) {
+  const ic = $(".ic", el);
+  const own = { newtab: "plus", history: "clock", bookmarks: "bookmark", downloads: "download", settings: "ellipsis-vertical" }[internalOf(tab.url)] ?? "globe";
+  ic.replaceChildren(tab.loading ? Object.assign(document.createElement("span"), { className: "spinner" }) : tab.view ? favicon(tab.url, tab.icon) : document.createRange().createContextualFragment(icon(own)));
+  const title = tab.title || (tab.view ? shown(tab.url) : pageTitle(tab)) || "New tab";
+  $(".title", el).textContent = title;
+  el.title = title;
+}
+
+const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downloads: "Downloads", settings: "Settings" })[internalOf(tab.url)] ?? "New tab";
+
+// ---------------------------------------------------------------- what the web views tell
+
+function onView(tab, m) {
+  const here = tab === state.here;
+  if ("address" in m) {
+    tab.url = m.address;
+    tab.found = null;
+    tab.icon = null;
+    // A site's zoom, as it was left there.
+    const z = state.zoom[hostOf(tab.url)] ?? 0;
+    if (z !== tab.zoom) tab.view.send({ zoom: (tab.zoom = z) });
+    tab.visitPending = true;
+    updateTabElement(tab);
+    if (here) updateToolbar();
+  }
+  if ("title" in m) {
+    tab.title = m.title;
+    updateTabElement(tab);
+    if (here) document.title = tab.title || shown(tab.url) || "New tab";
+    if (!tab.visitPending && tab.url) post("/api/title", { url: tab.url, title: tab.title }).catch(() => {});
+  }
+  if ("icons" in m) {
+    tab.icon = m.icons[0] ?? null;
+    updateTabElement(tab);
+  }
+  if ("loading" in m) {
+    Object.assign(tab, { loading: m.loading, back: m.back, forward: m.forward });
+    if (!m.loading && tab.visitPending) {
+      tab.visitPending = false;
+      post("/api/visit", { url: tab.url, title: tab.title, typed: tab.typed }).catch(() => {});
+      tab.typed = false;
+    }
+    updateTabElement(tab);
+    if (here) updateToolbar();
+  }
+  if ("progress" in m && here) progress(m.progress, tab.loading);
+  if ("status" in m && here) {
+    $("#status").textContent = m.status;
+    $("#status").hidden = !m.status;
+  }
+  if (m.error && here) notice(`${hostOf(m.error.url) || m.error.url}: ${m.error.text || m.error.code}`);
+  if (m.popup) {
+    const bg = m.popup.disposition === "background";
+    newTab(m.popup.url, { adopt: m.popup.id, background: bg, after: tab });
+  }
+  if (m.closed) close(tab);
+  if (m.focused !== undefined) tab.focusedWeb = m.focused;
+  if (m.pointerdown !== undefined) closePopovers();
+  if (m.key) runKey(m.key);
+  if (m.menu) contextMenu(tab, m.menu);
+  if (m.dialog) jsDialog(tab, m.dialog);
+  if (m.files) chooseFiles(tab, m.files);
+  if (m.download) onDownload(m.download);
+  if (m.found && here) found(m.found);
+  if (m.pdf) printed(m.pdf);
+  if ("fullscreen" in m) fullscreen(m.fullscreen, tab);
+}
+
+function progress(p, loading) {
+  const bar = $("#progress");
+  bar.classList.toggle("on", loading && p < 1);
+  bar.style.transform = `scaleX(${loading ? Math.max(0.05, p) : 1})`;
+}
+
+// ---------------------------------------------------------------- the toolbar
+
+const address = $("#address");
+
+function updateToolbar() {
+  const tab = state.here;
+  if (!tab) return;
+  $("#btn-back").disabled = !tab.back;
+  $("#btn-forward").disabled = !tab.forward;
+  const reload = $("#btn-reload");
+  reload.innerHTML = icon(tab.loading ? "x" : "rotate-cw");
+  reload.dataset.tip = tab.loading ? "Stop (Esc)" : "Reload (F5) · without the cache: Ctrl+F5";
+  reload.disabled = !tab.view;
+  if (document.activeElement !== address) address.value = shown(tab.url) || (internalOf(tab.url) ? tab.url : "");
+  const secure = /^https:/.test(tab.url);
+  $("#address-icon").innerHTML = `<use href="#i-${secure ? "lock" : tab.view ? "globe" : "search"}"/>`;
+  $("#address-icon").classList.toggle("secure", secure);
+  const bm = tab.view && bookmarkOf(tab.url);
+  $("#btn-star").classList.toggle("on", !!bm);
+  $("#btn-star").disabled = !tab.view;
+  const z = Math.round(Math.pow(1.2, tab.zoom) * 100);
+  $("#zoom-badge").hidden = !tab.view || Math.abs(tab.zoom) < 0.01;
+  $("#zoom-badge").textContent = `${z}%`;
+  progress(tab.loading ? 0.1 : 1, tab.loading);
+  $("#btn-home").hidden = !state.settings.home;
+  $("#blocked").hidden = !(state.settings.blockAds && state.blocklist);
+}
+
+function go(text, { tab = state.here, typed = false } = {}) {
+  const url = addressFor(text);
+  if (!url) return;
+  closeSuggest();
+  if (internalOf(url) !== null && internalOf(url) !== "newtab") return openInternal(internalOf(url));
+  if (!tab.view) {
+    tab.url = url;
+    tab.typed = typed;
+    makeView(tab, { url });
+    show(tab);
+  } else {
+    tab.typed = typed;
+    tab.view.send({ go: url });
+  }
+  tab.url = url;
+  updateToolbar();
+  tab.view.send({ focus: true });
+}
+
+// The keyboard to the browser's page (from whichever web view has it: salir's to know).
+function keyboardToPage() {
+  state.tabs.find((t) => t.view)?.view.send({ focus: false });
+}
+
+function focusAddress(select = true) {
+  closePopovers();
+  keyboardToPage();
+  address.focus();
+  if (select) address.select();
+}
+
+function focusAddressOrSearch(tab) {
+  keyboardToPage();
+  if (internalOf(tab.url) === "newtab" || !tab.url) {
+    const search = $(".newtab input", page);
+    if (search) return search.focus();
+  }
+  focusAddress();
+}
+
+address.addEventListener("focus", () => setTimeout(() => address.select()));
+address.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    const sel = $("#suggest button.sel");
+    if (sel && !$("#suggest").hidden) return sel.click();
+    const where = e.altKey ? newTab("") : state.here;
+    go(address.value, { tab: where, typed: true });
+  } else if (e.key === "Escape") {
+    if (!$("#suggest").hidden) return closeSuggest();
+    address.value = shown(state.here?.url ?? "");
+    state.here?.view?.send({ focus: true });
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    moveSuggestion(e.key === "ArrowDown" ? 1 : -1);
+  }
+});
+address.addEventListener("input", () => suggest(address.value));
+address.addEventListener("blur", () => setTimeout(() => !$("#suggest").matches(":hover") && closeSuggest(), 150));
+
+$("#btn-back").addEventListener("click", () => state.here?.view?.send({ back: true }));
+$("#btn-forward").addEventListener("click", () => state.here?.view?.send({ forward: true }));
+$("#btn-reload").addEventListener("click", (e) => {
+  const t = state.here;
+  if (!t?.view) return;
+  t.view.send(t.loading ? { stop: true } : { reload: e.ctrlKey || e.shiftKey });
+});
+$("#btn-home").addEventListener("click", () => go(state.settings.home));
+$("#btn-newtab").addEventListener("click", () => newTab(""));
+$("#btn-star").addEventListener("click", () => bookmarkPage());
+$("#zoom-badge").addEventListener("click", () => zoom(0));
+$("#btn-downloads").addEventListener("click", () => openInternal("downloads"));
+$("#btn-menu").addEventListener("click", (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  mainMenu(r.right, r.bottom + 4);
+});
+
+// ---------------------------------------------------------------- suggestions
+
+let suggestSeq = 0;
+
+async function suggest(text) {
+  const seq = ++suggestSeq;
+  const t = text.trim();
+  if (!t) return closeSuggest();
+  const local = await api(`/api/suggest?q=${encodeURIComponent(t)}`).catch(() => ({ pages: [], bookmarks: [], searches: [] }));
+  if (seq !== suggestSeq || document.activeElement !== address) return;
+  const box = $("#suggest");
+  const items = [];
+  const typed = addressFor(t);
+  const isSearch = typed === searchUrl(t);
+  items.push({ kind: isSearch ? "search" : "go", text: t, url: typed });
+  const seen = new Set([typed]);
+  for (const b of local.bookmarks) if (!seen.has(b.url)) seen.add(b.url), items.push({ kind: "bookmark", text: b.title, url: b.url });
+  for (const p of local.pages) if (!seen.has(p.url)) seen.add(p.url), items.push({ kind: "page", text: p.title, url: p.url });
+  for (const s of local.searches) if (s.toLowerCase() !== t.toLowerCase()) items.push({ kind: "search", text: s, url: searchUrl(s) });
+  box.replaceChildren(...items.slice(0, 10).map((it, i) => {
+    const b = document.createElement("button");
+    if (i === 0) b.classList.add("sel");
+    if (it.kind === "search") b.innerHTML = `${icon("search")}<span class="t">${esc(it.text)}</span><span class="u">${esc(state.engines[state.settings.search]?.name ?? "Search")}</span>`;
+    else {
+      b.append(it.kind === "go" ? document.createRange().createContextualFragment(icon("globe")) : favicon(it.url, null));
+      b.insertAdjacentHTML("beforeend", `<span class="t">${esc(it.text || it.url)}</span><span class="u">${esc(it.kind === "go" ? "" : it.url)}</span>`);
+      if (it.kind === "bookmark") b.insertAdjacentHTML("beforeend", icon("star"));
+    }
+    b.addEventListener("mousedown", (e) => e.preventDefault()); // (the address keeps the keyboard)
+    b.addEventListener("click", () => go(it.url, { typed: true }));
+    return b;
+  }));
+  const r = $("#address-wrap").getBoundingClientRect();
+  Object.assign(box.style, { left: `${r.left}px`, top: `${r.bottom + 4}px`, width: `${r.width}px` });
+  if (box.hidden) overlay(true);
+  box.hidden = false;
+}
+
+function moveSuggestion(by) {
+  const all = [...$("#suggest").querySelectorAll("button")];
+  if (!all.length) return;
+  const i = all.findIndex((b) => b.classList.contains("sel"));
+  const next = all[(i + by + all.length) % all.length];
+  all.forEach((b) => b.classList.toggle("sel", b === next));
+  const u = $(".u", next)?.textContent;
+  address.value = u && /^[a-z]+:/i.test(u) ? u : $(".t", next).textContent;
+}
+
+function closeSuggest() {
+  if ($("#suggest").hidden) return;
+  $("#suggest").hidden = true;
+  overlay(false);
+}
+
+// While something of the browser's is shown over the web view, its pointer is the browser's, and
+// the keyboard; shut, the keyboard's the page's again (unless a field of the browser's has it).
+function overlay(open) {
+  state.overlays = Math.max(0, state.overlays + (open ? 1 : -1));
+  for (const t of state.tabs) t.view?.send({ input: state.overlays === 0 });
+  if (open) keyboardToPage();
+  else if (!state.overlays) {
+    setTimeout(() => {
+      if (!state.overlays && !document.activeElement?.closest?.("input, textarea, select")) state.here?.view?.send({ focus: true });
+    });
+  }
+}
+
+// ---------------------------------------------------------------- menus
+
+const menu = $("#menu");
+
+/** A menu at (x, y): [{label, key, run, disabled, icon} | null (a line) | {html}]. */
+function openMenu(x, y, items, { right = false } = {}) {
+  closePopovers();
+  menu.replaceChildren(...items.filter((it) => it !== undefined).map((it) => {
+    if (it === null) return document.createElement("hr");
+    if (it.element) return it.element;
+    const b = document.createElement("button");
+    if (it.icon instanceof Node) b.append(it.icon);
+    else if (it.icon) b.insertAdjacentHTML("beforeend", icon(it.icon));
+    b.insertAdjacentHTML("beforeend", `<span class="l">${esc(it.label)}</span>${it.key ? `<span class="k">${esc(it.key)}</span>` : ""}`);
+    b.disabled = !!it.disabled;
+    b.addEventListener("click", () => {
+      if (!it.keep) closeMenu();
+      it.run?.();
+    });
+    return b;
+  }));
+  menu.hidden = false;
+  overlay(true);
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  menu.style.left = `${Math.max(4, Math.min(right ? x - w : x, innerWidth - w - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(y, innerHeight - h - 4))}px`;
+}
+
+function closeMenu() {
+  if (menu.hidden) return;
+  menu.hidden = true;
+  overlay(false);
+}
+
+function closePopovers() {
+  closeMenu();
+  closeSuggest();
+}
+
+addEventListener("pointerdown", (e) => {
+  if (!menu.hidden && !menu.contains(e.target)) closeMenu();
+}, true);
+addEventListener("blur", closePopovers);
+
+function mainMenu(x, y) {
+  const tab = state.here;
+  const z = Math.round(Math.pow(1.2, tab?.zoom ?? 0) * 100);
+  const zoomRow = document.createElement("div");
+  zoomRow.className = "zoomrow";
+  zoomRow.innerHTML = `<span class="l">Zoom</span><button data-z="-1">${icon("minus")}</button><span class="v">${z}%</span><button data-z="1">${icon("plus")}</button>`;
+  zoomRow.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+    zoomStep(Number(b.dataset.z));
+    $(".v", zoomRow).textContent = `${Math.round(Math.pow(1.2, state.here.zoom) * 100)}%`;
+  }));
+  if (!tab?.view) zoomRow.querySelectorAll("button").forEach((b) => (b.disabled = true));
+  openMenu(x, y, [
+    { label: "New tab", key: "Ctrl+T", icon: "plus", run: () => newTab("") },
+    { label: "New window", key: "Ctrl+N", icon: "external-link", run: () => post("/api/window", {}) },
+    { label: "New private window", key: "Ctrl+Shift+N", icon: "venetian-mask", run: () => post("/api/window", { private: true }) },
+    null,
+    { label: "History", key: "Ctrl+H", icon: "clock", run: () => openInternal("history") },
+    { label: "Bookmarks", key: "Ctrl+Shift+O", icon: "bookmark", run: () => openInternal("bookmarks") },
+    { label: "Downloads", key: "Ctrl+J", icon: "download", run: () => openInternal("downloads") },
+    null,
+    { element: zoomRow },
+    { label: "Find in page", key: "Ctrl+F", icon: "search", run: openFind, disabled: !tab?.view },
+    { label: "Print (to a PDF)", key: "Ctrl+P", icon: "printer", run: print, disabled: !tab?.view },
+    { label: "Save page", key: "Ctrl+S", icon: "file-down", run: () => tab.view.send({ download: tab.url }), disabled: !tab?.view },
+    { label: "Fullscreen", key: "F11", icon: "maximize", run: () => fullscreen(!document.body.classList.contains("fullscreen")) },
+    { label: "Developer tools", key: "F12", icon: "square-terminal", run: () => tab.view.send({ devtools: true }), disabled: !tab?.view },
+    null,
+    { label: state.settings.bookmarksBar ? "Hide the bookmarks bar" : "Show the bookmarks bar", key: "Ctrl+Shift+B", icon: "bookmark", run: toggleBar },
+    { label: "Settings", icon: "ellipsis-vertical", run: () => openInternal("settings") },
+  ], { right: true });
+}
+
+// A web page's context menu (what's under the pointer: a link, a picture, a selection, a field).
+function contextMenu(tab, m) {
+  const r = tab.box.getBoundingClientRect();
+  const x = r.left + m.x * Math.pow(1.2, tab.zoom), y = r.top + m.y * Math.pow(1.2, tab.zoom);
+  const items = [];
+  if (m.link) {
+    items.push(
+      { label: "Open link in new tab", run: () => newTab(m.link, { background: true, after: tab }) },
+      { label: "Open link in new window", run: () => post("/api/window", { url: m.link, private: PRIVATE }) },
+      { label: "Open link in private window", run: () => post("/api/window", { url: m.link, private: true }) },
+      { label: "Copy link address", run: () => copyText(m.link) },
+      { label: "Save link", run: () => tab.view.send({ download: m.link }) },
+      null,
+    );
+  }
+  if (m.media === "image" && m.src) {
+    items.push(
+      { label: "Open image in new tab", run: () => newTab(m.src, { background: true, after: tab }) },
+      { label: "Save image", run: () => tab.view.send({ download: m.src }) },
+      { label: "Copy image address", run: () => copyText(m.src) },
+      null,
+    );
+  }
+  if (m.editable) {
+    for (const [label, edit, key] of [["Undo", "undo", "Ctrl+Z"], ["Redo", "redo", "Ctrl+Shift+Z"], null, ["Cut", "cut", "Ctrl+X"], ["Copy", "copy", "Ctrl+C"], ["Paste", "paste", "Ctrl+V"], ["Select all", "selectAll", "Ctrl+A"]]) {
+      items.push(label ? { label, key, run: () => tab.view.send({ edit }) } : null);
+    }
+    items.push(null);
+  } else if (m.selection) {
+    const s = m.selection.trim();
+    items.push(
+      { label: "Copy", key: "Ctrl+C", run: () => tab.view.send({ edit: "copy" }) },
+      { label: `Search ${state.engines[state.settings.search]?.name ?? ""} for “${s.length > 30 ? s.slice(0, 30) + "…" : s}”`, run: () => newTab(searchUrl(s), { after: tab }) },
+      null,
+    );
+  }
+  if (!m.link && !m.editable && !m.selection && m.media !== "image") {
+    items.push(
+      { label: "Back", key: "Alt+←", run: () => tab.view.send({ back: true }), disabled: !tab.back },
+      { label: "Forward", key: "Alt+→", run: () => tab.view.send({ forward: true }), disabled: !tab.forward },
+      { label: "Reload", key: "F5", run: () => tab.view.send({ reload: false }) },
+      null,
+      { label: "Save page", key: "Ctrl+S", run: () => tab.view.send({ download: tab.url }) },
+      { label: "Print (to a PDF)", key: "Ctrl+P", run: print },
+      { label: "View page source", key: "Ctrl+U", run: () => newTab(`view-source:${tab.url}`, { after: tab }) },
+      null,
+    );
+  }
+  items.push({ label: "Inspect", key: "F12", run: () => tab.view.send({ devtools: true }) });
+  while (items[0] === null) items.shift();
+  openMenu(x, y, items.filter((it, i) => !(it === null && items[i + 1] === null)));
+}
+
+// ---------------------------------------------------------------- dialogs, files
+
+const dialog = $("#dialog");
+const dialogQueue = [];
+
+function jsDialog(tab, d) {
+  dialogQueue.push({ tab, d });
+  if (!dialog.open) nextDialog();
+}
+
+function nextDialog() {
+  const item = dialogQueue.shift();
+  if (!item) return;
+  const { tab, d } = item;
+  if (tab !== state.here) select(tab);
+  $("#dialog-origin").textContent = hostOf(d.origin) || d.origin;
+  $("#dialog-message").textContent = d.message;
+  const input = $("#dialog-input");
+  input.hidden = d.type !== "prompt";
+  input.value = d.value ?? "";
+  $("#dialog-cancel").hidden = d.type === "alert";
+  overlay(true);
+  dialog.showModal();
+  (d.type === "prompt" ? input : $("#dialog-ok")).focus();
+  dialog.onclose = () => {
+    overlay(false);
+    tab.view?.send({ dialog: { id: d.id, ok: dialog.returnValue === "ok", text: input.value } });
+    tab.view?.send({ focus: true });
+    nextDialog();
+  };
+}
+
+async function chooseFiles(tab, f) {
+  const { paths } = await post("/api/choose", { mode: f.mode }).catch(() => ({ paths: [] }));
+  tab.view?.send({ files: { id: f.id, paths } });
+}
+
+// ---------------------------------------------------------------- find
+
+const find = $("#find");
+
+function openFind() {
+  const tab = state.here;
+  if (!tab?.view) return;
+  $("#findbar").hidden = false;
+  keyboardToPage();
+  find.focus();
+  find.select();
+  if (find.value) runFind(true, false);
+}
+
+function closeFind() {
+  if ($("#findbar").hidden) return;
+  $("#findbar").hidden = true;
+  state.here?.view?.send({ findStop: true });
+  state.here?.view?.send({ focus: true });
+}
+
+function runFind(forward = true, next = true) {
+  const tab = state.here;
+  if (!tab?.view) return;
+  if ($("#findbar").hidden) return openFind();
+  tab.view.send({ find: { text: find.value, forward, next, matchCase: false } });
+  if (!find.value) found({ count: 0, active: 0, final: true });
+}
+
+function found({ count, active, final }) {
+  $("#find-count").textContent = find.value ? (count ? (active ? `${active} of ${count}` : `${count} found`) : final ? "Not found" : "") : "";
+  find.classList.toggle("none", !!find.value && final && !count);
+}
+
+find.addEventListener("input", () => runFind(true, false));
+find.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") e.preventDefault(), runFind(!e.shiftKey, true);
+  else if (e.key === "Escape") e.preventDefault(), closeFind();
+});
+$("#btn-find-next").addEventListener("click", () => runFind(true, true));
+$("#btn-find-prev").addEventListener("click", () => runFind(false, true));
+$("#btn-find-close").addEventListener("click", closeFind);
+
+// ---------------------------------------------------------------- zoom, print, fullscreen
+
+function zoomStep(by) {
+  const tab = state.here;
+  if (!tab?.view) return;
+  const now = Math.pow(1.2, tab.zoom);
+  const i = ZOOMS.findIndex((f) => f >= now - 0.001);
+  const next = by > 0 ? ZOOMS.find((f) => f > now + 0.001) : [...ZOOMS].reverse().find((f) => f < now - 0.001);
+  zoom(level(next ?? ZOOMS[i]));
+}
+
+function zoom(lvl) {
+  const tab = state.here;
+  if (!tab?.view) return;
+  tab.zoom = Math.abs(lvl) < 0.01 ? 0 : lvl;
+  tab.view.send({ zoom: tab.zoom });
+  const host = hostOf(tab.url);
+  // (Every tab on that site with it: as browsers do.)
+  for (const t of state.tabs) if (t !== tab && t.view && hostOf(t.url) === host) t.view.send({ zoom: (t.zoom = tab.zoom) });
+  if (tab.zoom) state.zoom[host] = tab.zoom;
+  else delete state.zoom[host];
+  put("/api/zoom", { host, level: tab.zoom });
+  updateToolbar();
+}
+
+const put = (path, body) => post(path, body, "PUT").catch(() => {});
+
+async function print() {
+  const tab = state.here;
+  if (!tab?.view) return;
+  const { path } = await api(`/api/print-path?title=${encodeURIComponent(tab.title || hostOf(tab.url))}`);
+  tab.view.send({ pdf: path });
+  notice("Printing to a PDF…");
+}
+
+function printed({ path, ok }) {
+  if (!ok) return notice("The page couldn't be printed");
+  notice("Printed to a PDF: it's open in your PDF viewer, to print from there", [["Open again", () => post("/api/open", { path })]]);
+  post("/api/open", { path });
+}
+
+function fullscreen(on, tab = state.here) {
+  document.body.classList.toggle("fullscreen", on);
+  (tab ?? state.here)?.view?.send({ windowFullscreen: on });
+}
+
+// ---------------------------------------------------------------- downloads
+
+function onDownload(d) {
+  const was = state.downloads.get(d.id);
+  state.downloads.set(d.id, { ...was, ...d });
+  post("/api/download", { ...d, window: WINDOW_ID }).catch(() => {});
+  if (d.state === "started") notice(`Downloading ${d.name}`, [["Downloads", () => openInternal("downloads")]]);
+  if (d.state === "complete" && was?.state !== "complete") {
+    notice(`Downloaded ${d.name}`, [["Open", () => post("/api/open", { path: d.path })], ["Show in folder", () => post("/api/open", { path: d.path, folder: true })]]);
+  }
+  if (d.state === "interrupted") notice(`${d.name}: the download failed`);
+  downloadsButton();
+  if (internalOf(state.here?.url) === "downloads") renderPage(state.here);
+}
+
+function downloadsButton() {
+  const active = [...state.downloads.values()].filter((d) => ["started", "progress"].includes(d.state));
+  const b = $("#btn-downloads");
+  b.classList.toggle("active", active.length > 0);
+  const total = active.reduce((s, d) => s + (d.total || 0), 0), got = active.reduce((s, d) => s + (d.received || 0), 0);
+  b.style.setProperty("--p", total ? got / total : 0.15);
+}
+
+// ---------------------------------------------------------------- notices
+
+let noticeTimer = 0;
+
+function notice(text, actions = []) {
+  const n = $("#notice");
+  $(".msg", n).textContent = text;
+  $(".actions", n).replaceChildren(...actions.map(([label, run]) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.addEventListener("click", () => (run(), (n.hidden = true)));
+    return b;
+  }));
+  n.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => (n.hidden = true), actions.length ? 12_000 : 5000);
+}
+$("#notice .close").addEventListener("click", () => ($("#notice").hidden = true));
+
+// ---------------------------------------------------------------- bookmarks
+
+const bookmarkOf = (url) => state.bookmarks.find((b) => !b.folder && b.url === url);
+const childrenOf = (id) => state.bookmarks.filter((b) => b.parent === id).sort((a, b) => a.position - b.position);
+
+function renderBar() {
+  const bar = $("#bookmarks-bar");
+  document.body.classList.toggle("no-bar", !state.settings.bookmarksBar);
+  const items = childrenOf(1);
+  bar.replaceChildren(...(items.length ? items.map((b) => bookmarkButton(b)) : [Object.assign(document.createElement("span"), { className: "empty", textContent: "Bookmarks put on the bar show here (Ctrl+D, then Bookmarks bar)" })]));
+  fitBar();
+}
+
+// What doesn't fit on the bookmarks bar: in the » menu at its end.
+function fitBar() {
+  const bar = $("#bookmarks-bar");
+  $(".overflow", bar)?.remove();
+  const buttons = [...bar.querySelectorAll("button")];
+  buttons.forEach((b) => b.classList.remove("gone"));
+  if (!buttons.length || bar.scrollWidth <= bar.clientWidth) return;
+  const more = document.createElement("button");
+  more.className = "overflow";
+  more.innerHTML = "»";
+  more.title = "More bookmarks";
+  bar.append(more);
+  const limit = bar.getBoundingClientRect().right - more.offsetWidth - 8;
+  const hidden = buttons.filter((b) => b.getBoundingClientRect().right > limit);
+  hidden.forEach((b) => b.classList.add("gone"));
+  const items = childrenOf(1).slice(buttons.length - hidden.length);
+  more.addEventListener("click", (e) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    openMenu(r.right, r.bottom + 2, items.map((b) => b.folder
+      ? { label: b.title, icon: "folder", run: () => setTimeout(() => folderMenu(b.id, r.right - 220, r.bottom + 2)) }
+      : { label: b.title || b.url, icon: favicon(b.url, null), run: () => go(b.url) }), { right: true });
+  });
+}
+
+function bookmarkButton(b) {
+  const el = document.createElement("button");
+  if (b.folder) {
+    el.className = "folder";
+    el.innerHTML = `${icon("folder")}<span>${esc(b.title)}</span>`;
+    el.addEventListener("click", (e) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      folderMenu(b.id, r.left, r.bottom + 2);
+    });
+  } else {
+    el.append(favicon(b.url, null));
+    if (b.title) el.insertAdjacentHTML("beforeend", `<span>${esc(b.title)}</span>`); // (none: the icon alone, as Brave shows it)
+    el.title = `${b.title}\n${b.url}`;
+    el.addEventListener("click", (e) => (e.ctrlKey ? newTab(b.url, { background: true }) : go(b.url)));
+    el.addEventListener("auxclick", (e) => e.button === 1 && newTab(b.url, { background: true }));
+  }
+  el.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    openMenu(e.clientX, e.clientY, [
+      !b.folder && { label: "Open in new tab", run: () => newTab(b.url, { background: true }) },
+      !b.folder && { label: "Open in new window", run: () => post("/api/window", { url: b.url }) },
+      { label: "Edit…", run: () => openInternal("bookmarks", b.parent) },
+      { label: "Delete", run: () => deleteBookmark(b.id) },
+    ].filter(Boolean));
+  });
+  return el;
+}
+
+function folderMenu(id, x, y) {
+  const items = childrenOf(id).map((b) => b.folder
+    ? { label: b.title, icon: "folder", run: () => setTimeout(() => folderMenu(b.id, x + 20, y + 20)) }
+    : { label: b.title || b.url, icon: favicon(b.url, null), run: () => go(b.url) });
+  openMenu(x, y, items.length ? items : [{ label: "(empty)", disabled: true }]);
+}
+
+async function bookmarkPage() {
+  const tab = state.here;
+  if (!tab?.view) return;
+  let bm = bookmarkOf(tab.url);
+  if (!bm) {
+    const { id, bookmarks } = await post("/api/bookmarks", { parent: 1, title: tab.title || hostOf(tab.url), url: tab.url });
+    state.bookmarks = bookmarks;
+    bm = bookmarks.find((b) => b.id === id);
+    renderBar();
+    updateToolbar();
+  }
+  // Its name and folder, to change (or it removed).
+  const r = $("#btn-star").getBoundingClientRect();
+  const form = document.createElement("div");
+  form.style.cssText = "display:grid;gap:8px;padding:8px 8px 4px;width:320px";
+  const folders = state.bookmarks.filter((b) => b.folder);
+  form.innerHTML = `<div class="heading">Bookmark</div><input class="n" type="text" value="${esc(bm.title)}"><select class="f">${folders.map((f) => `<option value="${f.id}" ${f.id === bm.parent ? "selected" : ""}>${esc(f.title)}</option>`).join("")}</select><div style="display:flex;gap:6px;justify-content:flex-end"><button class="rm">Remove</button><button class="primary ok">Done</button></div>`;
+  openMenu(r.right, r.bottom + 4, [{ element: form }], { right: true });
+  const name = $(".n", form);
+  name.focus();
+  name.select();
+  const done = async () => {
+    const { bookmarks } = await post(`/api/bookmarks?id=${bm.id}`, { title: name.value, parent: Number($(".f", form).value) }, "PUT");
+    state.bookmarks = bookmarks;
+    closeMenu();
+    renderBar();
+    updateToolbar();
+    tab.view?.send({ focus: true });
+  };
+  name.addEventListener("keydown", (e) => e.key === "Enter" && done());
+  $(".ok", form).addEventListener("click", done);
+  $(".rm", form).addEventListener("click", async () => {
+    await deleteBookmark(bm.id);
+    closeMenu();
+  });
+}
+
+async function deleteBookmark(id) {
+  const { bookmarks } = await api(`/api/bookmarks?id=${id}`, { method: "DELETE" });
+  state.bookmarks = bookmarks;
+  renderBar();
+  updateToolbar();
+  if (internalOf(state.here?.url) === "bookmarks") renderPage(state.here);
+}
+
+function toggleBar() {
+  state.settings.bookmarksBar = !state.settings.bookmarksBar;
+  put("/api/settings", { bookmarksBar: state.settings.bookmarksBar });
+  renderBar();
+}
+
+// ---------------------------------------------------------------- the browser's own pages
+
+/** One of the browser's pages: in this tab if it's a new tab's, else in a tab of its own (that one again if it's open). */
+function openInternal(name, arg = null) {
+  const url = INTERNAL[name];
+  const open = state.tabs.find((t) => t.url === url && !t.view);
+  const tab = open ?? (state.here && !state.here.view && internalOf(state.here.url) === "newtab" ? state.here : newTab(url));
+  tab.url = url;
+  tab.title = "";
+  tab.arg = arg;
+  updateTabElement(tab);
+  select(tab, { focusPage: false });
+  keyboardToPage();
+  renderPage(tab);
+}
+
+function renderPage(tab) {
+  const name = internalOf(tab.url) ?? "newtab";
+  page.dataset.page = name;
+  ({ newtab: newTabPage, history: historyPage, bookmarks: bookmarksPage, downloads: downloadsPage, settings: settingsPage })[name](tab);
+}
+
+async function newTabPage(tab) {
+  page.innerHTML = `<div class="bp newtab"><div class="brand">${PRIVATE ? "PRIVATE WINDOW" : "BROWSER"}</div>
+    <form>${icon("search")}<input type="search" placeholder="Search ${esc(state.engines[state.settings.search]?.name ?? "")} or type an address" autocomplete="off" spellcheck="false"></form>
+    <div class="tiles"></div>${PRIVATE ? `<p class="hint" style="margin-top:30px;max-width:520px;text-align:center">Nothing this window does is kept: not where it's been, not its cookies (gone when it's closed). Downloads and bookmarks are kept.</p>` : ""}</div>`;
+  const input = $("input", page);
+  $("form", page).addEventListener("submit", (e) => (e.preventDefault(), go(input.value, { tab, typed: true })));
+  if (tab === state.here) input.focus();
+  if (PRIVATE) return;
+  const { sites } = await api("/api/top").catch(() => ({ sites: [] }));
+  const tiles = $(".tiles", page);
+  if (!tiles) return;
+  const bar = childrenOf(1).filter((b) => !b.folder);
+  const seen = new Set();
+  for (const s of [...sites, ...bar].filter((s) => !seen.has(s.url) && seen.add(s.url)).slice(0, 16)) {
+    const t = document.createElement("a");
+    t.className = "tile";
+    t.innerHTML = `<span class="face"></span><span class="name"></span>`;
+    $(".face", t).append(favicon(s.url, null));
+    $(".name", t).textContent = s.title || hostOf(s.url);
+    t.title = s.url;
+    t.addEventListener("click", (e) => (e.ctrlKey ? newTab(s.url, { background: true }) : go(s.url, { tab })));
+    t.addEventListener("auxclick", (e) => e.button === 1 && newTab(s.url, { background: true }));
+    tiles.append(t);
+  }
+}
+
+function historyPage(tab) {
+  if (!$(".history", page)) {
+    page.innerHTML = `<div class="bp history"><h1>History <span class="grow"></span><input type="search" placeholder="Search history" style="width:280px"><button class="clear">Clear…</button></h1><div class="list"></div></div>`;
+    $("input", page).addEventListener("input", () => fill());
+    $(".clear", page).addEventListener("click", (e) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      const since = (ms) => async () => {
+        await api(`/api/history?since=${ms}`, { method: "DELETE" });
+        fill();
+      };
+      openMenu(r.right, r.bottom + 4, [
+        { label: "The last hour", run: since(Date.now() - 3_600_000) },
+        { label: "Today", run: since(new Date().setHours(0, 0, 0, 0)) },
+        { label: "The last 7 days", run: since(Date.now() - 7 * 86_400_000) },
+        { label: "All of it", run: since(0) },
+      ], { right: true });
+    });
+  }
+  const list = $(".list", page);
+  const fill = async (before = null, append = false) => {
+    const qy = $("input", page).value;
+    const { visits } = await api(`/api/history?q=${encodeURIComponent(qy)}${before ? `&before=${before}` : ""}`);
+    if (!append) list.replaceChildren();
+    $(".more", list)?.remove();
+    let day = append ? list.dataset.day : "";
+    for (const v of visits) {
+      const d = new Date(v.at);
+      const label = d.toDateString() === new Date().toDateString() ? "Today" : d.toDateString() === new Date(Date.now() - 86_400_000).toDateString() ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+      if (label !== day) list.insertAdjacentHTML("beforeend", `<div class="heading">${esc(label)}</div>`), (day = label);
+      const row = document.createElement("a");
+      row.className = "row";
+      row.innerHTML = `<span class="when">${d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</span>`;
+      row.append(favicon(v.url, null));
+      row.insertAdjacentHTML("beforeend", `<span class="t">${esc(v.title || v.url)}</span><span class="u">${esc(hostOf(v.url))}</span><button class="icon x" title="Forget this page">${icon("x")}</button>`);
+      row.title = v.url;
+      row.addEventListener("click", (e) => (e.target.closest(".x") ? null : e.ctrlKey ? newTab(v.url, { background: true }) : go(v.url, { tab })));
+      row.addEventListener("auxclick", (e) => e.button === 1 && newTab(v.url, { background: true }));
+      $(".x", row).addEventListener("click", async () => {
+        await api(`/api/history?url=${encodeURIComponent(v.url)}`, { method: "DELETE" });
+        fill();
+      });
+      list.append(row);
+    }
+    list.dataset.day = day;
+    if (!list.children.length) list.innerHTML = `<div class="empty">${qy ? "Nothing found" : "Nothing yet"}</div>`;
+    if (visits.length === 200) {
+      const more = Object.assign(document.createElement("button"), { className: "more", textContent: "More" });
+      more.addEventListener("click", () => fill(visits.at(-1).at, true));
+      list.append(more);
+    }
+  };
+  fill();
+}
+
+function bookmarksPage(tab) {
+  const folderId = tab.arg ?? 1;
+  const folders = state.bookmarks.filter((b) => b.folder);
+  page.innerHTML = `<div class="bp"><h1>Bookmarks <span class="grow"></span><button class="newfolder">${icon("folder")} New folder</button><button class="import">Import from Brave</button></h1>
+    <div class="bm-layout"><nav class="bm-folders"></nav><div class="bm-list"></div></div></div>`;
+  const depth = (f) => (f.parent == null ? 0 : 1 + depth(folders.find((x) => x.id === f.parent) ?? { parent: null }));
+  const order = [];
+  const walk = (parent) => folders.filter((f) => f.parent === parent).sort((a, b) => a.position - b.position).forEach((f) => (order.push(f), walk(f.id)));
+  walk(null);
+  for (const f of order) {
+    const b = document.createElement("button");
+    b.innerHTML = `${icon(f.id === 1 ? "bookmark" : "folder")}<span>${esc(f.title)}</span>`;
+    b.style.paddingLeft = `${10 + depth(f) * 14}px`;
+    b.classList.toggle("here", f.id === folderId);
+    b.addEventListener("click", () => ((tab.arg = f.id), renderPage(tab)));
+    $(".bm-folders", page).append(b);
+  }
+  const list = $(".bm-list", page);
+  const items = childrenOf(folderId);
+  if (!items.length) list.innerHTML = `<div class="empty">Nothing in this folder</div>`;
+  items.forEach((b, i) => {
+    const row = document.createElement("div");
+    row.className = "row";
+    if (b.folder) row.innerHTML = `${icon("folder")}`;
+    else row.append(favicon(b.url, null));
+    row.insertAdjacentHTML("beforeend", `<a class="t">${esc(b.title || b.url)}</a><span class="u">${esc(b.folder ? "" : b.url)}</span>
+      <button class="icon x up" title="Up" ${i ? "" : "disabled"}>${icon("chevron-up")}</button><button class="icon x edit" title="Edit">${icon("ellipsis-vertical")}</button><button class="icon x del" title="Delete">${icon("trash")}</button>`);
+    $(".t", row).addEventListener("click", (e) => (b.folder ? ((tab.arg = b.id), renderPage(tab)) : e.ctrlKey ? newTab(b.url, { background: true }) : go(b.url, { tab })));
+    $(".up", row).addEventListener("click", async () => {
+      ({ bookmarks: state.bookmarks } = await post(`/api/bookmarks?id=${b.id}`, { before: items[i - 1].id }, "PUT"));
+      renderBar();
+      renderPage(tab);
+    });
+    $(".del", row).addEventListener("click", () => deleteBookmark(b.id));
+    $(".edit", row).addEventListener("click", () => {
+      row.innerHTML = `<input class="n" type="text" value="${esc(b.title)}">${b.folder ? "" : `<input class="a" type="text" value="${esc(b.url)}">`}
+        <select class="f">${folders.filter((f) => f.id !== b.id).map((f) => `<option value="${f.id}" ${f.id === b.parent ? "selected" : ""}>${esc(f.title)}</option>`).join("")}</select><button class="primary ok">Save</button>`;
+      $(".n", row).focus();
+      const save = async () => {
+        ({ bookmarks: state.bookmarks } = await post(`/api/bookmarks?id=${b.id}`, { title: $(".n", row).value, ...(b.folder ? {} : { url: $(".a", row).value }), parent: Number($(".f", row).value) }, "PUT"));
+        renderBar();
+        renderPage(tab);
+      };
+      $(".ok", row).addEventListener("click", save);
+      row.addEventListener("keydown", (e) => e.key === "Enter" && save());
+    });
+    list.append(row);
+  });
+  $(".newfolder", page).addEventListener("click", async () => {
+    ({ bookmarks: state.bookmarks } = await post("/api/bookmarks", { parent: folderId, title: "New folder", folder: true }));
+    renderBar();
+    renderPage(tab);
+  });
+  $(".import", page).addEventListener("click", importBrave);
+}
+
+async function importBrave({ quiet = false } = {}) {
+  if (!quiet) notice("Taking in Brave's bookmarks and history…");
+  try {
+    const r = await post("/api/import-brave", {});
+    state.bookmarks = r.bookmarksAll;
+    state.settings.imported = true;
+    renderBar();
+    if (state.here && !state.here.view) renderPage(state.here);
+    notice(`From Brave: ${r.bookmarks} bookmarks and ${r.pages} pages of history`);
+  } catch (err) {
+    if (quiet) return void put("/api/settings", { imported: true }); // (no Brave here: not asked again)
+    notice(`Brave's couldn't be taken in: ${err.message}`);
+  }
+}
+
+async function downloadsPage() {
+  const { downloads } = await api("/api/downloads").catch(() => ({ downloads: [] }));
+  const live = new Map([...state.downloads.values()].map((d) => [`${WINDOW_ID}:${d.id}`, d]));
+  const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : n >= 1e3 ? `${Math.round(n / 1e3)} kB` : `${n || 0} B`);
+  const rows = [...live.entries()].map(([key, d]) => ({ ...d, key, liveId: d.id, live: true }));
+  for (const d of downloads) if (!live.has(d.id)) rows.push({ ...d, key: d.id });
+  page.innerHTML = `<div class="bp"><h1>Downloads <span class="grow"></span><button class="clear">Clear the list</button></h1><div class="list"></div></div>`;
+  const list = $(".list", page);
+  if (!rows.length) list.innerHTML = `<div class="empty">Nothing downloaded${PRIVATE ? " in this window" : " yet"}</div>`;
+  for (const d of rows) {
+    const going = ["started", "progress", "paused"].includes(d.state);
+    const row = document.createElement("div");
+    row.className = `row dl${["canceled", "interrupted"].includes(d.state) ? " failed" : ""}`;
+    const pct = d.total ? Math.round((d.received / d.total) * 100) : null;
+    const what = going ? `${size(d.received)}${d.total ? ` of ${size(d.total)}` : ""}${d.speed ? ` · ${size(d.speed)}/s` : ""}${d.state === "paused" ? " · paused" : ""}`
+      : d.state === "complete" ? `${size(d.total || d.received)} · ${hostOf(d.url)}` : d.state === "canceled" ? "Canceled" : "Failed";
+    row.innerHTML = `<span class="icon-big">${icon("file-down")}</span><div class="info"><a class="t">${esc(d.name)}</a><span class="u">${esc(what)}</span>${going && pct !== null ? `<div class="bar"><span style="width:${pct}%"></span></div>` : ""}</div>`;
+    const act = (label, run) => {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.addEventListener("click", run);
+      row.append(b);
+    };
+    const control = (action) => state.tabs.find((t) => t.view)?.view.send({ downloadControl: { id: d.liveId, action } });
+    if (going && d.live) {
+      act(d.state === "paused" ? "Resume" : "Pause", () => control(d.state === "paused" ? "resume" : "pause"));
+      act("Cancel", () => control("cancel"));
+    }
+    if (d.state === "complete") {
+      $(".t", row).addEventListener("click", () => post("/api/open", { path: d.path }));
+      act("Show in folder", () => post("/api/open", { path: d.path, folder: true }));
+    }
+    list.append(row);
+  }
+  $(".clear", page).addEventListener("click", async () => {
+    await api("/api/downloads", { method: "DELETE" });
+    for (const [id, d] of state.downloads) if (!["started", "progress", "paused"].includes(d.state)) state.downloads.delete(id);
+    downloadsPage();
+  });
+}
+
+function settingsPage() {
+  const s = state.settings;
+  page.innerHTML = `<div class="bp"><h1>Settings</h1><div class="settings">
+    <label class="name">Search with</label><select class="search">${Object.entries(state.engines).map(([k, e]) => `<option value="${k}" ${k === s.search ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select>
+    <label class="name">Suggestions</label><label class="check"><input type="checkbox" class="suggest" ${s.suggest ? "checked" : ""}> Ask ${esc(state.engines.duckduckgo?.name ?? "")} for search suggestions as you type</label>
+    <label class="name">Home page</label><input type="text" class="home" value="${esc(s.home)}" placeholder="None (no home button)">
+    <label class="name">Ads and trackers</label><label class="check"><input type="checkbox" class="ads" ${s.blockAds ? "checked" : ""}> Refuse requests to them (a hosts list, fetched weekly; for new tabs)</label>
+    <label class="name">Bookmarks bar</label><label class="check"><input type="checkbox" class="bar" ${s.bookmarksBar ? "checked" : ""}> Shown (Ctrl+Shift+B)</label>
+    <label class="name">From Brave</label><div><button class="import">Import bookmarks and history</button> <span class="hint">${s.imported ? "Done before: again adds what's new" : ""}</span></div>
+    <label class="name">History</label><div><button class="history">History…</button></div>
+    <p class="hint wide">${state.kept === false ? "This engine can't keep anything (another has the database open): history and bookmarks are only in memory here." : "History and bookmarks are kept in ~/.local/share/phil/browser.duckdb."}</p>
+  </div></div>`;
+  const save = (changes) => {
+    Object.assign(state.settings, changes);
+    put("/api/settings", changes);
+    renderBar();
+    updateToolbar();
+  };
+  $(".search", page).addEventListener("change", (e) => save({ search: e.target.value }));
+  $(".suggest", page).addEventListener("change", (e) => save({ suggest: e.target.checked }));
+  $(".home", page).addEventListener("change", (e) => save({ home: e.target.value.trim() ? addressFor(e.target.value) : "" }));
+  $(".ads", page).addEventListener("change", (e) => save({ blockAds: e.target.checked }));
+  $(".bar", page).addEventListener("change", (e) => save({ bookmarksBar: e.target.checked }));
+  $(".import", page).addEventListener("click", importBrave);
+  $(".history", page).addEventListener("click", () => openInternal("history"));
+}
+
+// ---------------------------------------------------------------- keys
+
+/** A key the browser keeps ("Ctrl+L"): done. True: it was one. */
+function runKey(combo) {
+  const tab = state.here;
+  const view = tab?.view;
+  const tabAt = (by) => state.tabs[(state.tabs.indexOf(tab) + by + state.tabs.length) % state.tabs.length];
+  const alt = /^Alt\+([1-9])$/.exec(combo);
+  if (alt) return select(Number(alt[1]) === 9 ? state.tabs.at(-1) : state.tabs[Number(alt[1]) - 1]), true;
+  const actions = {
+    "Ctrl+T": () => newTab(""), "Ctrl+W": () => close(tab), "Ctrl+F4": () => close(tab), "Ctrl+Shift+T": reopen,
+    "Ctrl+Tab": () => select(tabAt(1)), "Ctrl+PageDown": () => select(tabAt(1)), "Ctrl+Shift+Tab": () => select(tabAt(-1)), "Ctrl+PageUp": () => select(tabAt(-1)),
+    "Ctrl+L": focusAddress, "Alt+D": focusAddress, "F6": focusAddress,
+    "Ctrl+K": () => {
+      focusAddress(false);
+      address.value = "";
+      closeSuggest();
+    },
+    "Alt+ArrowLeft": () => view?.send({ back: true }), "Alt+ArrowRight": () => view?.send({ forward: true }),
+    "BrowserBack": () => view?.send({ back: true }), "BrowserForward": () => view?.send({ forward: true }),
+    "Alt+Home": () => state.settings.home && go(state.settings.home),
+    "F5": () => view?.send({ reload: false }), "Ctrl+R": () => view?.send({ reload: false }), "Ctrl+F5": () => view?.send({ reload: true }), "Ctrl+Shift+R": () => view?.send({ reload: true }),
+    "Ctrl+F": openFind, "F3": () => runFind(true, true), "Ctrl+G": () => runFind(true, true), "Shift+F3": () => runFind(false, true), "Ctrl+Shift+G": () => runFind(false, true),
+    "Ctrl+D": bookmarkPage, "Ctrl+Shift+B": toggleBar, "Ctrl+Shift+O": () => openInternal("bookmarks"), "Ctrl+H": () => openInternal("history"), "Ctrl+J": () => openInternal("downloads"),
+    "Ctrl+=": () => zoomStep(1), "Ctrl++": () => zoomStep(1), "Ctrl+Shift++": () => zoomStep(1), "Ctrl+-": () => zoomStep(-1), "Ctrl+0": () => zoom(0),
+    "Ctrl+P": print, "Ctrl+S": () => view?.send({ download: tab.url }),
+    "Ctrl+N": () => post("/api/window", {}), "Ctrl+Shift+N": () => post("/api/window", { private: true }),
+    "F11": () => fullscreen(!document.body.classList.contains("fullscreen")),
+    "F12": () => view?.send({ devtools: true }), "Ctrl+Shift+I": () => view?.send({ devtools: true }),
+    "Ctrl+U": () => view && newTab(`view-source:${tab.url}`, { after: tab }),
+  };
+  const run = actions[combo];
+  if (!run) return false;
+  run();
+  return true;
+}
+
+// The same keys while the browser's page has the keyboard (but what a field needs for itself).
+function comboOf(e) {
+  const k = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+  return [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super", k].filter(Boolean).join("+");
+}
+
+addEventListener("keydown", (e) => {
+  if (dialog.open) return;
+  if (e.key === "Escape") {
+    if (!menu.hidden) return e.preventDefault(), closeMenu();
+    if (document.body.classList.contains("fullscreen")) return fullscreen(false);
+    if (state.here?.loading && document.activeElement !== address) return state.here.view?.send({ stop: true });
+  }
+  const combo = comboOf(e);
+  const field = e.target.closest?.("input, textarea, select");
+  // (In a field, plain editing keys are its own: Ctrl+Z, Ctrl+A... aren't the browser's.)
+  if (field && !KEYS.includes(combo)) return;
+  if (KEYS.includes(combo) && runKey(combo)) e.preventDefault();
+});
+
+// ---------------------------------------------------------------- start
+
+async function start() {
+  const s = await api("/api/state");
+  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, blocklist: s.blocklist, incognito: s.incognito, kept: s.kept });
+  document.body.classList.toggle("private", PRIVATE || s.incognito);
+  $("#private-badge").hidden = !(PRIVATE || s.incognito);
+  renderBar();
+  const urls = params.getAll("url");
+  if (urls.length) urls.forEach((u, i) => newTab(addressFor(u) ?? "", { background: i > 0 }));
+  else newTab("");
+  // `browser URL` with this window the one last used: new tabs here.
+  const events = new EventSource(`/api/events?id=${WINDOW_ID}${PRIVATE ? "&private=1" : ""}`);
+  events.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    for (const u of m.open ?? []) newTab(addressFor(u) ?? "");
+  };
+  const focused = () => post("/api/focused", { id: WINDOW_ID }).catch(() => {});
+  addEventListener("focus", focused);
+  focused();
+  new ResizeObserver(renderTabs).observe(tabsEl);
+  new ResizeObserver(fitBar).observe($("#bookmarks-bar"));
+  tooltips();
+  ready();
+  // The first time: Brave's bookmarks and history taken in, if it's here (once; Settings does it again).
+  if (!s.settings.imported && !PRIVATE && !s.incognito && s.kept) importBrave({ quiet: true });
+}
+
+start();
