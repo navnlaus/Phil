@@ -634,6 +634,7 @@ function contextMenu(tab, m) {
     items.push({ label: "Save video", run: () => saveVideo(tab, video) }, { label: "Copy video address", run: () => copyText(video) });
   }
   if ((video || m.media === "video") && state.tools?.ytdlp) items.push({ label: "Save the page's video (yt-dlp)", run: () => savePageVideo(tab) });
+  if (video || m.media === "video") items.push({ label: "Video stats", run: () => tab.view.send({ videoStats: true }) }); // (over it: shown or hidden again)
   if (video || m.media === "video") items.push(null);
   if (m.media === "image" && m.src) {
     items.push(

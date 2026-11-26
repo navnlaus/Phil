@@ -1494,7 +1494,8 @@ phil's look, its theme.
   captions the site's still). **Saving videos**: a video's context menu, Save video (a
   file as any download; a stream put together by ffmpeg into one MP4), or Save the page's
   video (yt-dlp, logged in as the browser is: YouTube's, and some 1800 sites'), in the
-  downloads with their progress, canceled from there or phil's Transfers.
+  downloads with their progress, canceled from there or phil's Transfers. **Video stats**
+  (a video's context menu): its fps, drops, late frames, decoder, bitrate, buffer, over it.
 
 What it can't do yet: extensions, saved passwords, video a site's script feeds in pieces
 (Media Source Extensions) in H.264 (YouTube's VP9 and AV1 play), DRM, spell checking's
