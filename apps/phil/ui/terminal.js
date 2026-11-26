@@ -83,6 +83,13 @@ class Shell {
     this.connect(cwd, session);
   }
 
+  /** Its font's size (px), the terminal fitted to it again. */
+  setFontSize(px) {
+    if (!this.term || this.term.options.fontSize === px) return;
+    this.term.options.fontSize = px;
+    this.fitNow();
+  }
+
   /** Fits the terminal to its panel now (after the panel changed size), not on the next frame. */
   fitNow() {
     if (this.fit && this.visible) this.fit.fit();
@@ -99,7 +106,7 @@ class Shell {
     const color = (name) => css.getPropertyValue(name).trim();
     this.term = new Terminal({
       fontFamily: "monospace",
-      fontSize: 13,
+      fontSize: this.panel.fontSize,
       cursorBlink: true,
       scrollback: 5000,
       allowProposedApi: true,
@@ -444,6 +451,7 @@ export class TerminalPanel {
   constructor(options) {
     const { panel, container, onCwd, onBack } = options;
     this.panel = panel;
+    panel.fontSize ??= 13; // (its shells' font, px: setFontSize)
     this.onCwd = onCwd;
     const box = () => container.appendChild(Object.assign(document.createElement("div"), { className: "term-box" }));
     // (Each followed by the view while it's the one shown.)
@@ -460,6 +468,13 @@ export class TerminalPanel {
 
   get current() {
     return this.viewing ? this.view : this.main;
+  }
+
+  /** Its shells' font size (px). */
+  setFontSize(px) {
+    this.panel.fontSize = px;
+    this.main.setFontSize(px);
+    this.view.setFontSize(px);
   }
 
   get isOpen() {

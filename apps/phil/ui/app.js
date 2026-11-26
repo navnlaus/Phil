@@ -39,7 +39,7 @@ const state = {
   browserDownloads: [], // others' (a browser's partial file growing; browserdownloads.js)
   stopped: [], // copies and moves cut off, anywhere: [{path, copying}] (the server's records of them)
   clip: null, // files copied or cut, in any phil window: {op, paths, text}
-  settings: { sort: "name", showHidden: false, zoom: 224, sidebar: false, termHeight: 260, termOpen: false, theme: "overlay", showTransfers: true, showCameras: true },
+  settings: { sort: "name", showHidden: false, zoom: 224, sidebar: false, termHeight: 260, termFont: 13, termOpen: false, theme: "overlay", showTransfers: true, showCameras: true },
 };
 const tiles = new Map(); // path -> tile element
 const scrollPositions = new Map(); // path -> scrollTop, restored on back/up
@@ -1863,6 +1863,7 @@ function applySettings() {
   if (new URL(link.href).pathname !== `/themes/${theme}.css`) link.href = `/themes/${theme}.css`;
   redrawTexts();
   termPanel.style.height = `${s.termHeight}px`;
+  terminal.setFontSize(s.termFont ?? 13);
 }
 
 // ---------------------------------------------------------------- the Media view
@@ -5570,7 +5571,20 @@ function terminalKey(e) {
   if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.key.toLowerCase() === "f") {
     return setTerminalCover(!document.body.classList.contains("term-cover")), true;
   }
+  // Ctrl+ / Ctrl- : the terminal's font larger, smaller; Ctrl+0: as it was (the folder view's are its tiles').
+  if (e.ctrlKey && !e.altKey && !e.metaKey) {
+    const font = state.settings.termFont ?? 13;
+    if (e.key === "+" || e.key === "=") return setTermFont(font + 1), true;
+    if (e.key === "-") return setTermFont(font - 1), true;
+    if (e.key === "0") return setTermFont(13), true;
+  }
   return false;
+}
+
+function setTermFont(px) {
+  state.settings.termFont = Math.max(8, Math.min(32, px));
+  terminal.setFontSize(state.settings.termFont);
+  saveSettings();
 }
 
 // Capture phase, so these work while the terminal has focus too: F4 / Ctrl+`
