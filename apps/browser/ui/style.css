@@ -109,6 +109,22 @@ body.private #toolbar { background: color-mix(in srgb, #a970ff 9%, var(--bg)); }
 .bp h1 :is(input, button, select) { font-size: 13px; font-weight: 400; }
 .bp .heading { margin: 22px 0 8px; }
 .bp input[type=search], .bp input[type=text] { height: 30px; background: var(--bg-raised); }
+/* The playlist: videos as YouTube lists them. */
+.playlist h1 select { height: 30px; max-width: 260px; }
+.playlist h1 button { display: inline-flex; align-items: center; gap: 6px; }
+.playlist h1 button svg { width: 14px; height: 14px; }
+.playlist .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 22px 16px; margin-top: 10px; }
+.playlist .video { position: relative; display: flex; flex-direction: column; gap: 9px; color: inherit; text-decoration: none; border-radius: 12px; }
+.playlist .thumb { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: var(--bg-raised); }
+.playlist .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.2s ease; }
+.playlist .video:hover .thumb img { transform: scale(1.03); }
+.playlist .len { position: absolute; right: 6px; bottom: 6px; padding: 1px 5px; border-radius: 4px; background: rgba(0, 0, 0, 0.8); color: #fff; font-size: 12px; font-weight: 600; }
+.playlist .meta { display: flex; flex-direction: column; gap: 3px; padding: 0 2px; }
+.playlist .meta .t { font-size: 14px; font-weight: 600; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--text); }
+.playlist .meta .ch, .playlist .meta .st { font-size: 12.5px; color: var(--text-dim); }
+.playlist .video .x { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 13px; background: rgba(0, 0, 0, 0.7); color: #fff; display: grid; place-items: center; opacity: 0; }
+.playlist .video:hover .x { opacity: 1; }
+.playlist .video .x svg { width: 14px; height: 14px; }
 .bp .row { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 8px; border-radius: 6px; }
 .bp .row:hover { background: var(--bg-hover); }
 .bp .row .favicon { width: 16px; height: 16px; border-radius: 3px; flex: none; }

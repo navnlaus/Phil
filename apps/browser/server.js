@@ -20,6 +20,10 @@
 //   POST   /api/window              {private, url}: a new window
 //   GET    /api/print-path?title=   where a page printed (to a PDF) goes
 //   POST   /api/import-brave        Brave's bookmarks and history taken in: {bookmarks, pages}
+//   POST   /api/playlist            {url}: a YouTube video added to today's (what's known of it found out after)
+//   GET    /api/playlist?day=       {days: [{day, count}], day, videos}: a day's (the latest's if none)
+//   DELETE /api/playlist?day=&video=
+//   (A change to the playlist to every window: {playlist: {day}} on /api/events.)
 //   GET    /api/events              (server-sent) addresses to open in a new tab (`browser URL` with a window open)
 //   POST   /api/focused             {id}: this window was the one last used
 //   POST   /api/save-video          {url, referrer, title, window}: a stream saved as one MP4 (yt-dlp: its
@@ -33,6 +37,7 @@ import { engineCommand } from "../../engine/instance.js";
 import { adblockPaths, refreshAdblock } from "./adblock.js";
 import { readBrave } from "./brave.js";
 import { have, saveStream, saveWithYtdlp, stop } from "./videosave.js";
+import { fullInfo, quickInfo, today, youtubeVideo } from "./playlist.js";
 import { BrowserStore, SEARCH_ENGINES } from "./store.js";
 
 export const UI_DIR = new URL("./ui/", import.meta.url);
@@ -162,6 +167,33 @@ export function createServer({ profile = {} }) {
         }
         case "POST /api/job-cancel":
           stop(jobs.get((await body()).id));
+          return json({ ok: true });
+        case "POST /api/playlist": {
+          const { url: at } = await body();
+          const video = youtubeVideo(String(at ?? ""));
+          if (!video) throw httpError(400, "not a YouTube video's address");
+          const day = today();
+          store.addToPlaylist({ day, video, url: `https://www.youtube.com/watch?v=${video}` });
+          const told = () => {
+            for (const w of windows.values()) w.send({ playlist: { day, video } });
+          };
+          told();
+          // (What's known of it, found out: its title at once, the rest by yt-dlp.)
+          (async () => {
+            store.setPlaylistInfo(video, await quickInfo(video).catch(() => ({})));
+            told();
+            if ((await tools).ytdlp) store.setPlaylistInfo(video, await fullInfo(video).catch(() => ({}))), told();
+          })();
+          return json({ day, video });
+        }
+        case "GET /api/playlist": {
+          const days = store.playlistDays();
+          const day = url.searchParams.get("day") || days[0]?.day || today();
+          return json({ days, day, videos: store.playlist(day) });
+        }
+        case "DELETE /api/playlist":
+          store.removeFromPlaylist(url.searchParams.get("day") ?? "", url.searchParams.get("video") ?? "");
+          for (const w of windows.values()) w.send({ playlist: { day: url.searchParams.get("day") } });
           return json({ ok: true });
         case "GET /api/downloads":
           return json({ downloads: store.downloads() });

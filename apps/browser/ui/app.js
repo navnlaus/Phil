@@ -49,7 +49,7 @@ const state = {
 
 // ---------------------------------------------------------------- addresses
 
-const INTERNAL = { newtab: "", history: "browser:history", bookmarks: "browser:bookmarks", downloads: "browser:downloads", settings: "browser:settings" };
+const INTERNAL = { newtab: "", history: "browser:history", bookmarks: "browser:bookmarks", downloads: "browser:downloads", settings: "browser:settings", playlist: "browser:playlist" };
 const internalOf = (url) => (url === "" ? "newtab" : Object.entries(INTERNAL).find(([, v]) => v && v === url)?.[0] ?? null);
 
 /** What's typed, as an address (a search's if it isn't one). */
@@ -262,14 +262,14 @@ function renderTabs() {
 
 function updateTabElement(tab, el = tab.el) {
   const ic = $(".ic", el);
-  const own = { newtab: "plus", history: "clock", bookmarks: "bookmark", downloads: "download", settings: "settings" }[internalOf(tab.url)] ?? "globe";
+  const own = { newtab: "plus", history: "clock", bookmarks: "bookmark", downloads: "download", settings: "settings", playlist: "list-video" }[internalOf(tab.url)] ?? "globe";
   ic.replaceChildren(tab.loading ? Object.assign(document.createElement("span"), { className: "spinner" }) : tab.view ? favicon(tab.url, tab.icon) : document.createRange().createContextualFragment(icon(own)));
   const title = tab.title || (tab.view ? shown(tab.url) : pageTitle(tab)) || "New tab";
   $(".title", el).textContent = title;
   el.title = title;
 }
 
-const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downloads: "Downloads", settings: "Settings" })[internalOf(tab.url)] ?? "New tab";
+const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downloads: "Downloads", settings: "Settings", playlist: "Playlist" })[internalOf(tab.url)] ?? "New tab";
 
 // ---------------------------------------------------------------- what the web views tell
 
@@ -314,7 +314,9 @@ function onView(tab, m) {
   if (m.error && here) notice(`${hostOf(m.error.url) || m.error.url}: ${m.error.text || m.error.code}`);
   if (m.popup) {
     const bg = m.popup.disposition === "background";
-    newTab(m.popup.url, { adopt: m.popup.id, background: bg, after: tab });
+    // (A YouTube video middle-clicked: to the playlist, not a tab; the page it'd be, not made.)
+    if (bg && youtubeVideo(m.popup.url)) tab.view.send({ discardPopup: m.popup.id }), addToPlaylist(m.popup.url);
+    else newTab(m.popup.url, { adopt: m.popup.id, background: bg, after: tab });
   }
   // A popup salir didn't open (an ad's: the lists' popup rules, or opened by a listener on a whole
   // page, as popunders are): said, once a while for a site, to be opened if it was wanted.
@@ -325,8 +327,16 @@ function onView(tab, m) {
       notice(`Blocked a pop-up${url && /^https?:/.test(url) ? ` to ${hostOf(url)}` : ""}`, /^https?:/.test(url) ? [["Open it", () => newTab(url, { after: tab })]] : []);
     }
   }
+  // A link it opened elsewhere (middle- or Ctrl-clicked): a tab after it, behind or in front (a
+  // window: a tab too); a YouTube video's, middle-clicked, to the playlist instead.
+  if (m.openUrl) {
+    const { url, disposition } = m.openUrl;
+    if (disposition === "background" && youtubeVideo(url)) addToPlaylist(url);
+    else newTab(url, { background: disposition === "background", after: tab });
+  }
   if (m.closed) close(tab);
   if (m.focused !== undefined) tab.focusedWeb = m.focused;
+  if (m.focused && here && editing()) doneEditing(), updateToolbar(); // (the page has the keyboard: what's typed is left)
   if (m.pointerdown !== undefined) closePopovers();
   if (m.key) CLIPBOARD_KEYS[m.key] ? webClipboard(tab, CLIPBOARD_KEYS[m.key]) : runKey(m.key);
   if (m.copied) copyText(m.copied);
@@ -358,7 +368,9 @@ function updateToolbar() {
   reload.innerHTML = icon(tab.loading ? "x" : "rotate-cw");
   reload.dataset.tip = tab.loading ? "Stop (Esc)" : "Reload (F5) · without the cache: Ctrl+F5";
   reload.disabled = !tab.view;
-  if (document.activeElement !== address) address.value = shown(tab.url) || (internalOf(tab.url) ? tab.url : "");
+  // (Not while something typed in it isn't gone to yet: focus alone stays there after Enter, the
+  // keyboard given to the page, and the address shown never followed the page again.)
+  if (!editing()) address.value = shown(tab.url) || (internalOf(tab.url) ? tab.url : "");
   const secure = /^https:/.test(tab.url);
   $("#address-icon").innerHTML = `<use href="#i-${secure ? "lock" : tab.view ? "globe" : "search"}"/>`;
   $("#address-icon").classList.toggle("secure", secure);
@@ -414,15 +426,24 @@ function focusAddressOrSearch(tab) {
 }
 
 address.addEventListener("focus", () => setTimeout(() => address.select()));
+// Typed in, not gone to yet: the address bar's own till Enter, Escape, or the keyboard elsewhere.
+function editing() {
+  return document.activeElement === address && address.dataset.editing === "1";
+}
+function doneEditing() {
+  delete address.dataset.editing;
+}
 address.addEventListener("keydown", (e) => {
   if (e.key === "Enter") {
     e.preventDefault();
     const sel = $("#suggest button.sel");
     if (sel && !$("#suggest").hidden) return sel.click();
     const where = e.altKey ? newTab("") : state.here;
+    doneEditing();
     go(address.value, { tab: where, typed: true });
   } else if (e.key === "Escape") {
     if (!$("#suggest").hidden) return closeSuggest();
+    doneEditing();
     address.value = shown(state.here?.url ?? "");
     state.here?.view?.send({ focus: true });
   } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -430,8 +451,8 @@ address.addEventListener("keydown", (e) => {
     moveSuggestion(e.key === "ArrowDown" ? 1 : -1);
   }
 });
-address.addEventListener("input", () => suggest(address.value));
-address.addEventListener("blur", () => setTimeout(() => !$("#suggest").matches(":hover") && closeSuggest(), 150));
+address.addEventListener("input", () => ((address.dataset.editing = "1"), suggest(address.value)));
+address.addEventListener("blur", () => (doneEditing(), setTimeout(() => !$("#suggest").matches(":hover") && closeSuggest(), 150)));
 
 $("#btn-back").addEventListener("click", () => state.here?.view?.send({ back: true }));
 $("#btn-forward").addEventListener("click", () => state.here?.view?.send({ forward: true }));
@@ -607,6 +628,7 @@ function mainMenu(x, y) {
     { label: "History", key: "Ctrl+H", icon: "clock", run: () => openInternal("history") },
     { label: "Bookmarks", key: "Ctrl+Shift+O", icon: "bookmark", run: () => openInternal("bookmarks") },
     { label: "Downloads", key: "Ctrl+J", icon: "download", run: () => openInternal("downloads") },
+    { label: "Playlist", icon: "list-video", run: () => openInternal("playlist") },
     null,
     { element: zoomRow },
     { label: "Find in page", key: "Ctrl+F", icon: "search", run: openFind, disabled: !tab?.view },
@@ -631,6 +653,7 @@ function contextMenu(tab, m) {
       { label: "Open link in new tab", run: () => newTab(m.link, { background: true, after: tab }) },
       { label: "Open link in new window", run: () => post("/api/window", { url: m.link, private: PRIVATE }) },
       { label: "Open link in private window", run: () => post("/api/window", { url: m.link, private: true }) },
+      ...(youtubeVideo(m.link) ? [{ label: "Add to the playlist", run: () => addToPlaylist(m.link) }] : []),
       { label: "Copy link address", run: () => copyText(m.link) },
       { label: "Save link", run: () => startDownload(tab, m.link) },
       null,
@@ -1152,10 +1175,97 @@ function openInternal(name, arg = null) {
   renderPage(tab);
 }
 
+// ---------------------------------------------------------------- the playlist
+
+// A YouTube video's id, if `url` is one's page (as playlist.js has it).
+function youtubeVideo(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  const host = u.hostname.replace(/^(www|m|music)\./, "");
+  const id = (s) => (/^[\w-]{11}$/.test(s ?? "") ? s : null);
+  if (host === "youtu.be") return id(u.pathname.slice(1));
+  if (host !== "youtube.com" && host !== "youtube-nocookie.com") return null;
+  if (u.pathname === "/watch") return id(u.searchParams.get("v"));
+  return id(/^\/(shorts|live|embed|v)\/([^/?#]+)/.exec(u.pathname)?.[2]);
+}
+
+// A YouTube video added to today's playlist; the playlist's tab opened behind this one if it isn't open.
+async function addToPlaylist(url) {
+  try {
+    await post("/api/playlist", { url });
+  } catch (err) {
+    return notice(`It couldn't be added to the playlist: ${err.message}`);
+  }
+  if (!state.tabs.some((t) => t.url === INTERNAL.playlist && !t.view)) newTab(INTERNAL.playlist, { background: true });
+  notice("Added to the playlist", [["Show it", () => openInternal("playlist")]]);
+}
+
+const dayLabel = (day) => {
+  const d = new Date(`${day}T12:00:00`), ago = Math.round((new Date().setHours(12, 0, 0, 0) - d) / 86_400_000);
+  return ago === 0 ? "Today" : ago === 1 ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+};
+const clock = (s) => {
+  if (!Number.isFinite(s) || s <= 0) return "";
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+};
+const viewsText = (n) => (Number.isFinite(Number(n)) && n !== null ? `${new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(Number(n))} views` : "");
+// "20261120": "6 days ago", as YouTube says it.
+const agoText = (ymd) => {
+  const m = /^(\d{4})(\d{2})(\d{2})$/.exec(ymd ?? "");
+  if (!m) return "";
+  const days = Math.floor((Date.now() - new Date(`${m[1]}-${m[2]}-${m[3]}T12:00:00`)) / 86_400_000);
+  const [n, unit] = days < 1 ? [0, ""] : days < 7 ? [days, "day"] : days < 31 ? [Math.floor(days / 7), "week"] : days < 365 ? [Math.floor(days / 30), "month"] : [Math.floor(days / 365), "year"];
+  return n ? `${n} ${unit}${n > 1 ? "s" : ""} ago` : "today";
+};
+
+// The playlist: a day's videos (the latest day's at first), as YouTube lists them; older days a page each.
+async function playlistPage(tab) {
+  const { days, day, videos } = await api(`/api/playlist${tab.playlistDay ? `?day=${encodeURIComponent(tab.playlistDay)}` : ""}`).catch(() => ({ days: [], day: "", videos: [] }));
+  if (state.here !== tab || internalOf(tab.url) !== "playlist") return;
+  const at = days.findIndex((d) => d.day === day);
+  const newer = at > 0 ? days[at - 1].day : null, older = at >= 0 ? days[at + 1]?.day : null;
+  const go = (d) => ((tab.playlistDay = d), playlistPage(tab));
+  page.innerHTML = `<div class="bp playlist"><h1>Playlist <span class="grow"></span>
+      <button class="newer" ${newer ? "" : "disabled"} title="The day after">${icon("arrow-left")} Newer</button>
+      <select class="days" ${days.length ? "" : "disabled"}>${days.map((d) => `<option value="${esc(d.day)}" ${d.day === day ? "selected" : ""}>${esc(dayLabel(d.day))} (${d.count})</option>`).join("")}</select>
+      <button class="older" ${older ? "" : "disabled"} title="The day before">Older ${icon("arrow-right")}</button></h1>
+    ${videos.length ? `<div class="heading">${esc(dayLabel(day))} · ${videos.length} video${videos.length > 1 ? "s" : ""}</div><div class="grid"></div>` : `<p class="hint">Nothing here yet. Middle-click a YouTube video (or right-click it: Add to the playlist) and it's added to today's.</p>`}</div>`;
+  $(".newer", page).addEventListener("click", () => newer && go(newer));
+  $(".older", page).addEventListener("click", () => older && go(older));
+  $(".days", page).addEventListener("change", (e) => go(e.target.value));
+  const grid = $(".grid", page);
+  for (const v of videos) {
+    const card = document.createElement("a");
+    card.className = "video";
+    card.href = v.url;
+    card.title = v.title || v.url;
+    card.innerHTML = `<span class="thumb"><img loading="lazy" alt="" src="https://i.ytimg.com/vi/${encodeURIComponent(v.video)}/mqdefault.jpg">${clock(Number(v.duration)) ? `<span class="len">${clock(Number(v.duration))}</span>` : ""}</span>
+      <span class="meta"><span class="t">${esc(v.title || "…")}</span><span class="ch">${esc(v.channel || "")}</span><span class="st">${esc([viewsText(v.views), agoText(v.published)].filter(Boolean).join(" · "))}</span></span>
+      <button class="icon x" title="Remove it from the playlist">${icon("x")}</button>`;
+    // (Opened in a tab of its own, after this one: the playlist stays; Ctrl or the middle button: behind it.)
+    card.addEventListener("click", (e) => {
+      e.preventDefault();
+      if (e.target.closest(".x")) return;
+      newTab(v.url, { background: e.ctrlKey || e.metaKey, after: tab });
+    });
+    card.addEventListener("auxclick", (e) => e.button === 1 && (e.preventDefault(), newTab(v.url, { background: true, after: tab })));
+    $(".x", card).addEventListener("click", async (e) => {
+      e.preventDefault();
+      await api(`/api/playlist?day=${encodeURIComponent(day)}&video=${encodeURIComponent(v.video)}`, { method: "DELETE" }).catch(() => {});
+    });
+    grid.append(card);
+  }
+}
+
 function renderPage(tab) {
   const name = internalOf(tab.url) ?? "newtab";
   page.dataset.page = name;
-  ({ newtab: newTabPage, history: historyPage, bookmarks: bookmarksPage, downloads: downloadsPage, settings: settingsPage })[name](tab);
+  ({ newtab: newTabPage, history: historyPage, bookmarks: bookmarksPage, downloads: downloadsPage, settings: settingsPage, playlist: playlistPage })[name](tab);
 }
 
 async function newTabPage(tab) {
@@ -1418,6 +1528,8 @@ async function start() {
     const m = JSON.parse(e.data);
     for (const u of m.open ?? []) newTab(addressFor(u) ?? "");
     if (m.job) onDownload({ ...m.job, id: `job:${m.job.id}`, jobId: m.job.id, job: true });
+    // The playlist changed (a video added, what's known of it found, one removed): shown again.
+    if (m.playlist && state.here && !state.here.view && internalOf(state.here.url) === "playlist") playlistPage(state.here);
   };
   const focused = () => post("/api/focused", { id: WINDOW_ID }).catch(() => {});
   addEventListener("focus", focused);

@@ -1,7 +1,7 @@
 // The browser's own data, in DuckDB ($XDG_DATA_HOME/phil/browser.duckdb: yours, not a
 // cache; engine/duckdb.js): where you've been (visits, and each page's title and how
 // often), bookmarks (in folders: the bookmarks bar's, the others'), each site's zoom,
-// the downloads, and the settings. An incognito engine's is in memory: gone with it.
+// the downloads, the settings, and the playlist (YouTube videos middle-clicked, by day). An incognito engine's is in memory: gone with it.
 import { join } from "@std/path";
 import { openDuckDB } from "../../engine/duckdb.js";
 
@@ -35,6 +35,7 @@ export class BrowserStore {
       CREATE TABLE IF NOT EXISTS zoom (host VARCHAR PRIMARY KEY, level DOUBLE NOT NULL);
       CREATE TABLE IF NOT EXISTS downloads (id VARCHAR PRIMARY KEY, url VARCHAR, name VARCHAR, path VARCHAR, total BIGINT, received BIGINT, state VARCHAR, started BIGINT, ended BIGINT);
       CREATE TABLE IF NOT EXISTS settings (key VARCHAR PRIMARY KEY, value VARCHAR);
+      CREATE TABLE IF NOT EXISTS playlist (day VARCHAR NOT NULL, video VARCHAR NOT NULL, url VARCHAR NOT NULL, added BIGINT NOT NULL, title VARCHAR, channel VARCHAR, channel_url VARCHAR, duration INTEGER, views BIGINT, published VARCHAR, PRIMARY KEY (day, video));
     `);
     if (!this.db.get("SELECT 1 AS x FROM bookmarks WHERE id = 1")) {
       this.db.run("INSERT INTO bookmarks (id, parent, folder, title, position) VALUES (1, NULL, true, 'Bookmarks bar', 0), (2, NULL, true, 'Other bookmarks', 1)");
@@ -192,6 +193,37 @@ export class BrowserStore {
 
   downloads(limit = 200) {
     return this.db.all("SELECT * FROM downloads ORDER BY started DESC LIMIT ?", limit);
+  }
+
+  // ---------------------------------------------------------------- the playlist
+
+  /** A YouTube video (its id, `video`) added to `day`'s ("2026-11-26": the day it's added, local),
+   * or moved to its top if it's there; what's known of it kept. */
+  addToPlaylist({ day, video, url, title = null, channel = null }) {
+    this.db.run(`INSERT INTO playlist (day, video, url, added, title, channel) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (day, video) DO UPDATE SET added = excluded.added, title = coalesce(excluded.title, playlist.title), channel = coalesce(excluded.channel, playlist.channel)`,
+      day, video, url, Date.now(), title, channel);
+  }
+
+  /** What's been found out about `video` (its title, channel, length in s, views, published "YYYYMMDD"), every day it's on. */
+  setPlaylistInfo(video, { title, channel, channel_url, duration, views, published }) {
+    this.db.run(`UPDATE playlist SET title = coalesce(?, title), channel = coalesce(?, channel), channel_url = coalesce(?, channel_url),
+      duration = coalesce(?, duration), views = coalesce(?, views), published = coalesce(?, published) WHERE video = ?`,
+      title ?? null, channel ?? null, channel_url ?? null, duration ?? null, views ?? null, published ?? null, video);
+  }
+
+  /** The days with videos, newest first: [{day, count}]. */
+  playlistDays() {
+    return this.db.all("SELECT day, count(*)::INTEGER AS count FROM playlist GROUP BY day ORDER BY day DESC");
+  }
+
+  /** `day`'s videos, the last added first. */
+  playlist(day) {
+    return this.db.all("SELECT * FROM playlist WHERE day = ? ORDER BY added DESC", day);
+  }
+
+  removeFromPlaylist(day, video) {
+    this.db.run("DELETE FROM playlist WHERE day = ? AND video = ?", day, video);
   }
 
   clearDownloads() {

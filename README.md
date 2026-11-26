@@ -1464,6 +1464,13 @@ phil's look, its theme.
   (F12), **fullscreen** (F11; a video's own), a page's **context menu** (links,
   pictures, a selection, a field's edit commands), its **alert/confirm/prompt** as
   the browser's.
+- **A playlist** of YouTube videos (apps/browser/playlist.js; DuckDB, by the day each was
+  added): a YouTube video middle-clicked (a link to one, anywhere: watch?v=, youtu.be,
+  Shorts) goes to today's instead of a tab (or right-click: Add to the playlist), the
+  Playlist tab opened behind if it isn't open. It's listed as YouTube lists videos
+  (thumbnail, length, title, channel, views, how long ago: oEmbed's at once, yt-dlp's
+  after), the latest day first, older days a page each (Newer, Older, any day by its
+  date); the menu's Playlist opens it. Any other link middle-clicked opens in a tab behind.
 - **Ads and trackers**, as Brave and uBlock Origin block them (apps/browser/adblock.js):
   EasyList, EasyPrivacy, uBlock's filters (badware, privacy, quick fixes, unbreak) and
   Peter Lowe's list, fetched weekly to ~/.cache/phil/browser. Their network rules decide
