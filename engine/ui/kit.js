@@ -306,6 +306,15 @@ export function tooltips() {
  * embeds (salir's web views) are over its page has them leave the pointer to
  * it meanwhile, or the menu's clicks are theirs.
  */
+const fieldItems = new WeakMap(); // a field -> its own items (fieldMenuItems)
+/**
+ * A field's own items in its right-click menu, after Paste: [{label, run(text):
+ * given what's on the clipboard, paste: true (only when there's something to
+ * paste) or not}].
+ */
+export function fieldMenuItems(field, items) {
+  fieldItems.set(field, items);
+}
 const FIELD = "input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=reset], [type=range], [type=color], [type=file], [type=image], [type=hidden]), textarea";
 function fieldMenus() {
   let menu = null;
@@ -349,6 +358,7 @@ function fieldMenus() {
       ["Cut", "Ctrl+X", !fixed && !secret && some, () => copyText(chosen()).then(() => (back(), document.execCommand("delete")))],
       ["Copy", "Ctrl+C", !secret && some, () => copyText(chosen())],
       ["Paste", "Ctrl+V", !fixed, () => pasteText().then((t) => t && (back(), document.execCommand("insertText", false, t)))],
+      ...(fieldItems.get(f) ?? []).map((it) => [it.label, it.key ?? "", !fixed, () => (it.paste ? pasteText() : Promise.resolve("")).then((t) => (!it.paste || t) && it.run(t))]),
       ["Delete", "", !fixed && some, () => document.execCommand("delete")],
       null,
       ["Select all", "Ctrl+A", !!f.value, () => f.select()],

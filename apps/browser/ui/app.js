@@ -7,7 +7,7 @@
 //
 // Over a web view, the pointer is its; while something of the browser's is shown over it
 // (a menu, the suggestions, a dialog), the browser's (pointer(): its {input: false}).
-import { clipboardKey, closeWindow, copyText, pasteText, ready, tooltips } from "../engine/ui/kit.js";
+import { clipboardKey, closeWindow, copyText, fieldMenuItems, pasteText, ready, tooltips } from "../engine/ui/kit.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -451,6 +451,12 @@ function editing() {
 function doneEditing() {
   delete address.dataset.editing;
 }
+// Its right-click menu's own: what's on the clipboard gone to (an address, or searched for).
+fieldMenuItems(address, [{ label: "Paste and go", paste: true, run: (text) => {
+  doneEditing();
+  address.value = text.trim();
+  go(address.value, { tab: state.here, typed: true });
+} }]);
 address.addEventListener("keydown", (e) => {
   if (e.key === "Enter") {
     e.preventDefault();
