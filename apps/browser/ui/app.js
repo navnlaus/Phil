@@ -184,6 +184,7 @@ function show(tab) {
 function close(tab) {
   const i = state.tabs.indexOf(tab);
   if (i < 0) return;
+  if (tab.page) keepPosition(tab);
   if (tab.url && !internalOf(tab.url)) state.closed.push({ url: tab.url, index: i });
   state.tabs.splice(i, 1);
   tab.el.remove();
@@ -1362,11 +1363,25 @@ async function playlistPage(tab) {
   markPlaying(tab);
 }
 
-// The player: YouTube's embed (its iframe API, by messages), at the playlist's top.
-// (`paused`: as it was left: it's not played till asked.)
-function startPlayer(tab, video, { at = 0, paused = false } = {}) {
+// Where the video playing was left, kept (played to its end: from its start again next time).
+function keepPosition(tab) {
+  if (!tab.playing) return;
+  const at = tab.playerState === 0 ? 0 : tab.playAt ?? 0;
+  const v = (tab.playlistVideos ?? []).find((v) => v.video === tab.playing);
+  if (v) v.position = at;
+  fetch("/api/playlist/position", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ video: tab.playing, at }), keepalive: true }).catch(() => {});
+}
+// Where `video` was left (its card's), to go on from.
+const leftAt = (tab, video) => Number((tab.playlistVideos ?? []).find((v) => v.video === video)?.position) || 0;
+addEventListener("pagehide", () => state.tabs.forEach((t) => t.page && keepPosition(t)));
+
+// The player: YouTube's embed (its iframe API, by messages), at the playlist's top: `video` from
+// where it was left (`at`), the one playing before kept where it's left. (`paused`: as it was
+// left: it's not played till asked.)
+function startPlayer(tab, video, { at = leftAt(tab, video), paused = false } = {}) {
   const page = playlistSection(tab), box = $(".player", page);
   if (!box) return;
+  if (tab.playing && tab.playing !== video && $("iframe", box)) keepPosition(tab);
   Object.assign(tab, { playing: video, playAt: at, playerState: paused ? 2 : -1, playerPaused: paused, ended: null });
   box.hidden = false;
   box.innerHTML = `<iframe allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen
@@ -1384,6 +1399,7 @@ function fitPlayer(tab) {
 }
 // Closed (Esc: none playing).
 function closePlayer(tab) {
+  keepPosition(tab);
   tab.playing = null;
   const box = tab.page && $(".player", tab.page);
   if (box) (box.innerHTML = ""), (box.hidden = true);
@@ -1465,7 +1481,7 @@ function videoCard(tab, { play }) {
   const card = document.createElement("div"); // (not a link: its checkbox's clicks its own)
   card.className = "video";
   card.tabIndex = 0;
-  card.innerHTML = `<span class="thumb"><img loading="lazy" alt=""><span class="len" hidden></span></span>
+  card.innerHTML = `<span class="thumb"><img loading="lazy" alt=""><span class="len" hidden></span><span class="seen" hidden><span></span></span></span>
     <span class="meta"><span class="t"></span><span class="ch"></span><span class="st"></span></span>
     <button class="icon check" title="Not watched (click: watched)">${icon("check")}</button>
     <button class="icon x" title="Remove it from the playlist">${icon("x")}</button>`;
@@ -1493,6 +1509,10 @@ function fillCard(card, v) {
   const len = clock(Number(v.duration));
   $(".len", card).textContent = len;
   $(".len", card).hidden = !len;
+  // (How far it was watched: a bar under its thumbnail, as YouTube's.)
+  const seen = Number(v.duration) > 0 ? Math.min(1, (Number(v.position) || 0) / Number(v.duration)) : 0;
+  $(".seen", card).hidden = !seen;
+  $(".seen span", card).style.width = `${(seen * 100).toFixed(1)}%`;
   $(".t", card).textContent = v.title || "…";
   $(".ch", card).textContent = v.channel || "";
   $(".st", card).textContent = [viewsText(v.views), agoText(v.published)].filter(Boolean).join(" · ");
@@ -1500,14 +1520,16 @@ function fillCard(card, v) {
 }
 
 // The playlist's tab (this one, a new tab, or the one open) playing `video`.
-function playInPlaylist(video, from) {
+// (From where it was left: `at`.)
+function playInPlaylist(video, from, at = 0) {
   const open = state.tabs.find((t) => t.url === INTERNAL.playlist && !t.view);
   const tab = open ?? from;
+  if (open?.playing && open.playing !== video) keepPosition(open);
   tab.playing = video;
-  tab.playAt = 0;
+  tab.playAt = at;
   if (open) {
     select(open);
-    if ($(".playlist-page", page)) startPlayer(open, video);
+    if ($(".playlist-page", page)) startPlayer(open, video, { at });
   } else {
     tab.url = INTERNAL.playlist;
     tab.title = "";
@@ -1550,7 +1572,7 @@ async function newTabPage(tab, { focus = true } = {}) {
   box.hidden = !videos.length;
   const grid = $(".grid", box), cards = new Map([...grid.children].map((c) => [c.dataset.video, c]));
   for (const v of videos) {
-    const card = cards.get(v.video) ?? videoCard(tab, { play: (v) => playInPlaylist(v.video, tab) });
+    const card = cards.get(v.video) ?? videoCard(tab, { play: (v) => playInPlaylist(v.video, tab, Number(v.position) || 0) });
     cards.delete(v.video);
     fillCard(card, v);
     grid.append(card);

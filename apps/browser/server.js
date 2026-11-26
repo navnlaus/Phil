@@ -23,6 +23,7 @@
 //   POST   /api/playlist            {url}: a YouTube video added to today's (what's known of it found out after)
 //   GET    /api/playlist?day=       {days: [{day, count}], day, videos}: a day's (the latest's if none)
 //   DELETE /api/playlist?day=&video=
+//   POST   /api/playlist/position   {video, at}: where it was left (s), played from there next time
 //   POST   /api/playlist/watched    {video, watched}; GET /api/playlist/unwatched?limit=: the latest not watched
 //   (A change to the playlist to every window: {playlist: {day}} on /api/events.)
 //   GET    /api/events              (server-sent) addresses to open in a new tab (`browser URL` with a window open)
@@ -204,6 +205,12 @@ export function createServer({ profile = {} }) {
           // {video, watched}: marked so (its check; played to its end, or skipped, in the playlist's player).
           const { video, watched } = await body();
           store.setWatched(String(video), !!watched);
+          toldPlaylist({ video });
+          return json({ ok: true });
+        }
+        case "POST /api/playlist/position": {
+          const { video, at } = await body();
+          store.setPosition(String(video), Number(at) || 0);
           toldPlaylist({ video });
           return json({ ok: true });
         }

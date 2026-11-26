@@ -90,10 +90,12 @@ busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DB
 # Omarchy: phil's widgets for its bar, shell plugins in ~/.config/omarchy/plugins:
 # phil (long copies, moves and deletes, with their progress), put before the
 # clock, and phil-music (what musicview's player is playing), put after phil,
-# unless they're on the bar already. Only when they've changed: the
-# shell reloads its plugins on a change, and a reload gives every widget the
-# settings it had when the bar was built, not what's been changed since (the
-# taskbar's pins vanish, and its next edit writes that back to shell.json).
+# unless they're on the bar already. Only when they've changed, the shell
+# restarted: its own reload on a change keeps the widget's code it compiled
+# first (Quickshell's component cache: the new code's not run till the shell
+# starts again), and gives every widget the settings it had when the bar was
+# built, not what's been changed since (the taskbar's pins vanish, and its
+# next edit writes that back to shell.json).
 omarchy_config=${XDG_CONFIG_HOME:-$HOME/.config}/omarchy
 if [[ -d $omarchy_config ]] && command -v omarchy >/dev/null; then
   plugin_changed=
@@ -104,7 +106,7 @@ if [[ -d $omarchy_config ]] && command -v omarchy >/dev/null; then
       plugin_changed=1
     done
   done
-  [[ -n $plugin_changed ]] && { omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true; }
+  [[ -n $plugin_changed ]] && { omarchy restart shell >/dev/null 2>&1 || true; }
   omarchy bar put phil --section center --before omarchy.clock >/dev/null 2>&1 || echo "Couldn't put phil's widget on the bar: omarchy bar put phil"
   omarchy bar put phil-music --section center --after phil >/dev/null 2>&1 || echo "Couldn't put phil's music widget on the bar: omarchy bar put phil-music"
 fi

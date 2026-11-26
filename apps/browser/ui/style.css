@@ -171,6 +171,9 @@ body.private #toolbar { background: color-mix(in srgb, #a970ff 9%, var(--bg)); }
 :is(.playlist, .newtab-blank) .thumb { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: var(--bg-raised); }
 :is(.playlist, .newtab-blank) .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.2s ease; }
 :is(.playlist, .newtab-blank) .video:hover .thumb img { transform: scale(1.03); }
+:is(.playlist, .newtab-blank) .seen { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255, 255, 255, 0.35); }
+:is(.playlist, .newtab-blank) .seen[hidden] { display: none; }
+:is(.playlist, .newtab-blank) .seen span { display: block; height: 100%; background: var(--accent); }
 :is(.playlist, .newtab-blank) .len { position: absolute; right: 6px; bottom: 6px; padding: 1px 5px; border-radius: 4px; background: rgba(0, 0, 0, 0.8); color: #fff; font-size: 12px; font-weight: 600; }
 :is(.playlist, .newtab-blank) .meta { display: flex; flex-direction: column; gap: 3px; padding: 0 2px; }
 :is(.playlist, .newtab-blank) .meta .t { font-size: 14px; font-weight: 600; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--text); }
