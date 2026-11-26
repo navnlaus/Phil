@@ -50,6 +50,10 @@ export function createServer({ profile = {} }) {
   }
   // Ad blocking's lists and scriptlets (adblock.js), fetched again weekly, in the background.
   const adblock = adblockPaths(cacheDir());
+  // What web pages are told the browser is: Chrome's latest on Windows (the most common), its
+  // version fetched weekly; till then the last one known.
+  let identity = chromeIdentity(KNOWN_CHROME);
+  latestChrome(cacheDir()).then((v) => (identity = chromeIdentity(v))).catch(() => {});
   refreshAdblock(cacheDir()).catch((err) => console.error(`browser: ad blocking's lists weren't fetched (${err.message})`));
 
   // Windows listening for addresses to open (server-sent events), and the one last used.
@@ -65,7 +69,7 @@ export function createServer({ profile = {} }) {
         case "GET /api/state":
           return json({
             settings: store.settings(), engines: SEARCH_ENGINES, bookmarks: store.bookmarks(), zoom: store.zoomLevels(),
-            adblock: await exists(adblock.filters) && await exists(adblock.cosmetic) ? adblock : null, incognito, kept,
+            adblock: await exists(adblock.filters) && await exists(adblock.cosmetic) ? adblock : null, identity, incognito, kept,
           });
         case "PUT /api/settings":
           return json(store.setSettings(await body()));
@@ -189,6 +193,57 @@ export function createServer({ profile = {} }) {
       if (!last) return { ok: false };
       last.send({ open: message.open });
       return { ok: true };
+    },
+  };
+}
+
+// ---------------------------------------------------------------- what web pages are told
+
+const KNOWN_CHROME = "159.0.8154.34"; // (Chrome's stable on Windows, 2026-11-26: till the newest is fetched)
+
+// Chrome's stable version on Windows now (Google's version history), kept a week in `dir`.
+async function latestChrome(dir) {
+  const file = join(dir, "chrome-version.json");
+  const st = await Deno.stat(file).catch(() => null);
+  const kept = await Deno.readTextFile(file).then((t) => JSON.parse(t).version).catch(() => null);
+  if (kept && st?.mtime && Date.now() - st.mtime.getTime() < 7 * 86_400_000) return kept;
+  try {
+    const res = await fetch("https://versionhistory.googleapis.com/v1/chrome/platforms/win/channels/stable/versions?pageSize=1", { signal: AbortSignal.timeout(20_000) });
+    const version = (await res.json()).versions?.[0]?.version;
+    if (!/^\d+\.\d+\.\d+\.\d+$/.test(version ?? "")) throw new Error("no version");
+    await Deno.mkdir(dir, { recursive: true });
+    await Deno.writeTextFile(file, JSON.stringify({ version }));
+    return version;
+  } catch {
+    return kept ?? KNOWN_CHROME;
+  }
+}
+
+/**
+ * Chrome `version` on Windows 11 (x64, English): salir's identity for web views (DevTools'
+ * Emulation.setUserAgentOverride: the User-Agent header and navigator.userAgent, the client
+ * hints' headers and navigator.userAgentData, navigator.platform, Accept-Language). Its brand
+ * list as Chrome makes it for that version (its "GREASE" brand and order: the major's).
+ */
+export function chromeIdentity(version) {
+  const major = Number(version.split(".")[0]);
+  const chars = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"];
+  const grease = { brand: `Not${chars[major % chars.length]}A${chars[(major + 1) % chars.length]}Brand`, version: ["8", "99", "24"][major % 3] };
+  const order = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]][major % 6];
+  const list = (full) => {
+    const out = [];
+    out[order[0]] = { brand: grease.brand, version: full ? `${grease.version}.0.0.0` : grease.version };
+    out[order[1]] = { brand: "Chromium", version: full ? version : String(major) };
+    out[order[2]] = { brand: "Google Chrome", version: full ? version : String(major) };
+    return out;
+  };
+  return {
+    userAgent: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`,
+    acceptLanguage: "en-US,en", // (Chrome weighs them itself: "en-US,en;q=0.9")
+    platform: "Win32",
+    userAgentMetadata: {
+      brands: list(false), fullVersionList: list(true), fullVersion: version,
+      platform: "Windows", platformVersion: "19.0.0", architecture: "x86", model: "", mobile: false, bitness: "64", wow64: false,
     },
   };
 }

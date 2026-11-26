@@ -1455,7 +1455,9 @@ phil's look, its theme.
   (Ctrl +/−/0) is kept too. The first time, Brave's bookmarks and its last year's
   history are taken in (Settings: again).
 - **Downloads** go to ~/Downloads, in phil's Transfers while they're under way (and
-  Ctrl+J's list); a page's file dialog (an upload) is phil's file chooser.
+  Ctrl+J's list: pause, resume, cancel, shown as asked at once, "Canceling…", till it's
+  done; one asked for shows "Starting…" till the server answers); a page's file dialog
+  (an upload) is phil's file chooser.
 - **Find** (Ctrl+F, F3), **print** (Ctrl+P: to a PDF, opened in your PDF viewer to
   print from there), **save** (Ctrl+S), **view source** (Ctrl+U), **developer tools**
   (F12), **fullscreen** (F11; a video's own), a page's **context menu** (links,
@@ -1469,6 +1471,19 @@ phil's look, its theme.
   ads taken out: json-prune, trusted-replace-xhr-response...; their code from uBlock's
   latest release, taken from its source as text); a site's own element-hiding rules hide
   what's left. A page's own address is never refused.
+- **Logins kept**: cookies (session ones too) and sites' storage stay in the profile
+  across restarts, written to disk as each page has loaded (and every 30 s); their key is
+  Chromium's own, not the desktop keyring's (one not open yet after a reboot would log
+  every site out).
+- **What servers are told**: the most common browser, Chrome's latest stable on Windows 11
+  (its version fetched weekly from Google's version history): its User-Agent, client hints
+  (Sec-CH-UA…, navigator.userAgentData) and navigator.platform alike, "en-US,en" asked
+  for; `DNT: 1` and `Sec-GPC: 1` with every request (navigator.doNotTrack,
+  globalPrivacyControl too); third parties' cookies refused; WebRTC shows the public
+  address only, not the machine's local ones.
+- **Copy and paste** go through the desktop's clipboard everywhere (Chromium's own
+  doesn't reach it here): Ctrl+C / X / V, Ctrl+Insert / Shift+Insert, Super+C / V, the
+  context menu's, in web pages and the browser's own fields.
 - **Private windows** (Ctrl+Shift+N, `--private`): no history, their cookies and
   storage in memory only, gone with the window; `browser --incognito`: an engine of
   its own, every window private.

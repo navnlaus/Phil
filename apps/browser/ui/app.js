@@ -7,7 +7,7 @@
 //
 // Over a web view, the pointer is its; while something of the browser's is shown over it
 // (a menu, the suggestions, a dialog), the browser's (pointer(): its {input: false}).
-import { copyText, ready, tooltips } from "../engine/ui/kit.js";
+import { clipboardKey, copyText, pasteText, ready, tooltips } from "../engine/ui/kit.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -29,12 +29,20 @@ const KEYS = [
   "Ctrl+F", "F3", "Shift+F3", "Ctrl+G", "Ctrl+Shift+G", "Ctrl+D", "Ctrl+Shift+B", "Ctrl+Shift+O", "Ctrl+H", "Ctrl+J",
   "Ctrl+=", "Ctrl++", "Ctrl+Shift++", "Ctrl+-", "Ctrl+0", "Ctrl+P", "Ctrl+S", "Ctrl+N", "Ctrl+Shift+N", "F11", "F12", "Ctrl+Shift+I", "Ctrl+U",
 ];
+// The clipboard's keys, from a web page: done through the desktop's clipboard (kit.js), Chromium's own
+// doesn't reach it here. (In the browser's own fields: as kit.js's clipboardKey has them.)
+const CLIPBOARD_KEYS = {
+  "Ctrl+C": "copy", "Ctrl+Insert": "copy", "Super+C": "copy",
+  "Ctrl+X": "cut", "Shift+Delete": "cut", "Super+X": "cut",
+  "Ctrl+V": "paste", "Ctrl+Shift+V": "paste", "Shift+Insert": "paste", "Super+V": "paste",
+};
 const ZOOMS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 const level = (factor) => Math.log(factor) / Math.log(1.2); // (Chromium's zoom level: each step ×1.2)
 
 const state = {
-  tabs: [], here: null, closed: [], settings: {}, engines: {}, bookmarks: [], zoom: {}, adblock: null, incognito: false,
-  downloads: new Map(), // id -> its last message
+  tabs: [], here: null, closed: [], settings: {}, engines: {}, bookmarks: [], zoom: {}, adblock: null, identity: null, incognito: false,
+  downloads: new Map(), // id -> its last message, and `ui`: what's been asked and not yet done ("canceling"...)
+  starting: new Map(), // address -> {key, url, name, at}: a download asked for, not yet begun
   overlays: 0,
   nextTab: 1,
 };
@@ -117,9 +125,11 @@ function makeView(tab, how) {
   tab.box.hidden = true;
   views.append(tab.box);
   tab.view = salir.embed(tab.box, "web", {
-    ...how, keys: KEYS, profile: PRIVATE || state.incognito ? `private-${WINDOW_ID}` : "default",
+    ...how, keys: [...KEYS, ...Object.keys(CLIPBOARD_KEYS)], profile: PRIVATE || state.incognito ? `private-${WINDOW_ID}` : "default",
     // (Ads blocked as Brave and uBlock do: the lists' network rules, scriptlets, elements hidden: adblock.js.)
     ...(state.settings.blockAds && state.adblock ? { filters: state.adblock.filters, cosmetic: state.adblock.cosmetic } : {}),
+    // (What it says it is: the most common browser, Chrome's latest on Windows; server.js.)
+    ...(state.identity ? { identity: state.identity } : {}),
   });
   tab.view.on((m) => onView(tab, m));
   if (tab === state.here) show(tab);
@@ -306,7 +316,8 @@ function onView(tab, m) {
   if (m.closed) close(tab);
   if (m.focused !== undefined) tab.focusedWeb = m.focused;
   if (m.pointerdown !== undefined) closePopovers();
-  if (m.key) runKey(m.key);
+  if (m.key) CLIPBOARD_KEYS[m.key] ? webClipboard(tab, CLIPBOARD_KEYS[m.key]) : runKey(m.key);
+  if (m.copied) copyText(m.copied);
   if (m.menu) contextMenu(tab, m.menu);
   if (m.dialog) jsDialog(tab, m.dialog);
   if (m.files) chooseFiles(tab, m.files);
@@ -494,6 +505,33 @@ function overlay(open) {
   }
 }
 
+// A web page's copy, cut, paste: its selection read in it (salir: {copied}), the clipboard's text typed in.
+async function webClipboard(tab, what) {
+  if (!tab?.view) return;
+  if (what === "paste") {
+    const text = await pasteText();
+    if (text) tab.view.send({ paste: text });
+  } else tab.view.send({ copy: true, cut: what === "cut" });
+}
+
+// The browser's own fields' (and pages') copy, cut, paste: through the desktop's clipboard too.
+async function fieldClipboard(what) {
+  const el = document.activeElement;
+  const field = el?.matches?.("input, textarea") ? el : null;
+  if (what === "paste") {
+    if (!field) return;
+    const text = await pasteText();
+    if (!text) return;
+    field.focus();
+    document.execCommand("insertText", false, field.tagName === "INPUT" ? text.replace(/\r?\n/g, " ").trim() : text);
+    return;
+  }
+  const text = field ? field.value.slice(field.selectionStart, field.selectionEnd) : String(getSelection());
+  if (!text) return;
+  await copyText(text);
+  if (what === "cut" && field) document.execCommand("delete");
+}
+
 // ---------------------------------------------------------------- menus
 
 const menu = $("#menu");
@@ -561,7 +599,7 @@ function mainMenu(x, y) {
     { element: zoomRow },
     { label: "Find in page", key: "Ctrl+F", icon: "search", run: openFind, disabled: !tab?.view },
     { label: "Print (to a PDF)", key: "Ctrl+P", icon: "printer", run: print, disabled: !tab?.view },
-    { label: "Save page", key: "Ctrl+S", icon: "file-down", run: () => tab.view.send({ download: tab.url }), disabled: !tab?.view },
+    { label: "Save page", key: "Ctrl+S", icon: "file-down", run: () => startDownload(tab, tab.url), disabled: !tab?.view },
     { label: "Fullscreen", key: "F11", icon: "maximize", run: () => fullscreen(!document.body.classList.contains("fullscreen")) },
     { label: "Developer tools", key: "F12", icon: "square-terminal", run: () => tab.view.send({ devtools: true }), disabled: !tab?.view },
     null,
@@ -581,27 +619,27 @@ function contextMenu(tab, m) {
       { label: "Open link in new window", run: () => post("/api/window", { url: m.link, private: PRIVATE }) },
       { label: "Open link in private window", run: () => post("/api/window", { url: m.link, private: true }) },
       { label: "Copy link address", run: () => copyText(m.link) },
-      { label: "Save link", run: () => tab.view.send({ download: m.link }) },
+      { label: "Save link", run: () => startDownload(tab, m.link) },
       null,
     );
   }
   if (m.media === "image" && m.src) {
     items.push(
       { label: "Open image in new tab", run: () => newTab(m.src, { background: true, after: tab }) },
-      { label: "Save image", run: () => tab.view.send({ download: m.src }) },
+      { label: "Save image", run: () => startDownload(tab, m.src) },
       { label: "Copy image address", run: () => copyText(m.src) },
       null,
     );
   }
   if (m.editable) {
     for (const [label, edit, key] of [["Undo", "undo", "Ctrl+Z"], ["Redo", "redo", "Ctrl+Shift+Z"], null, ["Cut", "cut", "Ctrl+X"], ["Copy", "copy", "Ctrl+C"], ["Paste", "paste", "Ctrl+V"], ["Select all", "selectAll", "Ctrl+A"]]) {
-      items.push(label ? { label, key, run: () => tab.view.send({ edit }) } : null);
+      items.push(label ? { label, key, run: () => (["cut", "copy", "paste"].includes(edit) ? webClipboard(tab, edit) : tab.view.send({ edit })) } : null);
     }
     items.push(null);
   } else if (m.selection) {
     const s = m.selection.trim();
     items.push(
-      { label: "Copy", key: "Ctrl+C", run: () => tab.view.send({ edit: "copy" }) },
+      { label: "Copy", key: "Ctrl+C", run: () => webClipboard(tab, "copy") },
       { label: `Search ${state.engines[state.settings.search]?.name ?? ""} for “${s.length > 30 ? s.slice(0, 30) + "…" : s}”`, run: () => newTab(searchUrl(s), { after: tab }) },
       null,
     );
@@ -612,7 +650,7 @@ function contextMenu(tab, m) {
       { label: "Forward", key: "Alt+→", run: () => tab.view.send({ forward: true }), disabled: !tab.forward },
       { label: "Reload", key: "F5", run: () => tab.view.send({ reload: false }) },
       null,
-      { label: "Save page", key: "Ctrl+S", run: () => tab.view.send({ download: tab.url }) },
+      { label: "Save page", key: "Ctrl+S", run: () => startDownload(tab, tab.url) },
       { label: "Print (to a PDF)", key: "Ctrl+P", run: print },
       { label: "View page source", key: "Ctrl+U", run: () => newTab(`view-source:${tab.url}`, { after: tab }) },
       null,
@@ -751,25 +789,160 @@ function fullscreen(on, tab = state.here) {
 
 // ---------------------------------------------------------------- downloads
 
+// A download asked for (Save link, Ctrl+S): "Starting…" at once, till its first message comes
+// (the server's answer can take a while); "Didn't start" if none does soon.
+function startDownload(tab, url) {
+  if (!tab?.view || !url) return;
+  const key = `starting:${url}`;
+  const name = decodeURIComponent(url.split(/[?#]/)[0].split("/").filter(Boolean).pop() || hostOf(url) || "download");
+  state.starting.set(url, { key, url, name, at: Date.now(), state: "starting" });
+  tab.view.send({ download: url });
+  downloadChanged(state.starting.get(url));
+  setTimeout(() => {
+    const s = state.starting.get(url);
+    if (!s) return;
+    s.state = "nostart";
+    downloadChanged(s);
+    setTimeout(() => state.starting.get(url) === s && (state.starting.delete(url), dropDownloadRow(s.key), downloadsButton()), 8000);
+  }, 30_000);
+}
+
 function onDownload(d) {
   const was = state.downloads.get(d.id);
-  state.downloads.set(d.id, { ...was, ...d });
-  post("/api/download", { ...d, window: WINDOW_ID }).catch(() => {});
+  // (What was asked of it is done once its state says so.)
+  const ui = was?.ui && !uiDone(was.ui, d.state) ? was.ui : null;
+  // (Chromium's later messages can leave out what it said before: a canceled one's name, its path.)
+  const given = Object.fromEntries(Object.entries(d).filter(([, v]) => v !== "" && v !== null && v !== undefined));
+  const now = { ...was, ...given, ui, key: `${WINDOW_ID}:${d.id}` };
+  state.downloads.set(d.id, now);
+  const starting = state.starting.get(d.url);
+  if (starting) state.starting.delete(d.url), dropDownloadRow(starting.key);
+  post("/api/download", { ...now, ui: undefined, key: undefined, window: WINDOW_ID }).catch(() => {});
   if (d.state === "started") notice(`Downloading ${d.name}`, [["Downloads", () => openInternal("downloads")]]);
   if (d.state === "complete" && was?.state !== "complete") {
     notice(`Downloaded ${d.name}`, [["Open", () => post("/api/open", { path: d.path })], ["Show in folder", () => post("/api/open", { path: d.path, folder: true })]]);
   }
-  if (d.state === "interrupted") notice(`${d.name}: the download failed`);
+  if (d.state === "interrupted" && was?.state !== "interrupted") notice(`${now.name}: the download failed`);
+  if (d.state === "canceled" && was?.state !== "canceled") notice(`${now.name}: canceled`);
+  downloadChanged(now);
+}
+
+const uiDone = (ui, st) => (ui === "canceling" && ["canceled", "complete", "interrupted"].includes(st)) || (ui === "pausing" && st === "paused") || (ui === "resuming" && st === "progress");
+
+// Pause, resume, cancel: shown as asked ("Canceling…") till the download says it's done, at once.
+function controlDownload(d, action) {
+  const ui = { cancel: "canceling", pause: "pausing", resume: "resuming" }[action];
+  d.ui = ui;
+  downloadChanged(d);
+  state.tabs.find((t) => t.view)?.view.send({ downloadControl: { id: d.id, action } });
+  setTimeout(() => {
+    if (d.ui !== ui) return;
+    d.ui = null; // (no answer: shown as it is)
+    downloadChanged(d);
+  }, 6000);
+}
+
+function downloadChanged(d) {
   downloadsButton();
-  if (internalOf(state.here?.url) === "downloads") renderPage(state.here);
+  if (internalOf(state.here?.url) === "downloads" && !page.hidden) updateDownloadRow(d);
 }
 
 function downloadsButton() {
-  const active = [...state.downloads.values()].filter((d) => ["started", "progress"].includes(d.state));
+  const all = [...state.downloads.values()];
+  const active = all.filter((d) => ["started", "progress"].includes(d.state));
+  const starting = [...state.starting.values()].filter((s) => s.state === "starting").length;
   const b = $("#btn-downloads");
-  b.classList.toggle("active", active.length > 0);
+  b.classList.toggle("active", active.length + starting > 0);
+  b.classList.toggle("waiting", starting > 0 || active.some((d) => !d.total || d.ui));
   const total = active.reduce((s, d) => s + (d.total || 0), 0), got = active.reduce((s, d) => s + (d.received || 0), 0);
-  b.style.setProperty("--p", total ? got / total : 0.15);
+  b.style.setProperty("--p", total ? got / total : 0);
+  b.dataset.count = active.length + starting > 1 ? String(active.length + starting) : "";
+  b.dataset.tip = active.length || starting ? `Downloads: ${active.length + starting} under way${total ? `, ${Math.round((got / total) * 100)}%` : ""} (Ctrl+J)` : "Downloads (Ctrl+J)";
+}
+
+const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : n >= 1e3 ? `${Math.round(n / 1e3)} kB` : `${n || 0} B`);
+
+// The downloads page: its rows keyed by download, each changed in place as its download changes.
+const downloadRows = new Map(); // key -> row
+
+async function downloadsPage() {
+  page.innerHTML = `<div class="bp"><h1>Downloads <span class="grow"></span><button class="clear">Clear the list</button></h1><div class="list dl-list"></div></div>`;
+  downloadRows.clear();
+  const { downloads } = await api("/api/downloads").catch(() => ({ downloads: [] }));
+  if (internalOf(state.here?.url) !== "downloads") return;
+  const live = new Set([...state.downloads.values()].map((d) => d.key));
+  for (const d of downloads) if (!live.has(d.id)) updateDownloadRow({ ...d, key: d.id, past: true }, { append: true });
+  for (const d of [...state.downloads.values()].sort((a, b) => (a.started ?? 0) - (b.started ?? 0))) updateDownloadRow(d);
+  for (const s of state.starting.values()) updateDownloadRow(s);
+  emptyDownloads();
+  $(".clear", page).addEventListener("click", async () => {
+    await api("/api/downloads", { method: "DELETE" });
+    for (const [id, d] of state.downloads) if (!["started", "progress", "paused"].includes(d.state)) state.downloads.delete(id);
+    downloadsPage();
+  });
+}
+
+function emptyDownloads() {
+  const list = $(".dl-list", page);
+  if (!list) return;
+  const none = !list.querySelector(".row");
+  if (none && !$(".empty", list)) list.innerHTML = `<div class="empty">Nothing downloaded${PRIVATE ? " in this window" : " yet"}</div>`;
+  if (!none) $(".empty", list)?.remove();
+}
+
+function dropDownloadRow(key) {
+  downloadRows.get(key)?.remove();
+  downloadRows.delete(key);
+  emptyDownloads();
+}
+
+function updateDownloadRow(d, { append = false } = {}) {
+  const list = $(".dl-list", page);
+  if (!list) return;
+  let row = downloadRows.get(d.key);
+  if (!row) {
+    row = document.createElement("div");
+    row.className = "row dl";
+    row.innerHTML = `<span class="icon-big">${icon("file-down")}</span><div class="info"><a class="t"></a><span class="u"></span><div class="bar"><span></span></div></div><span class="acts"></span>`;
+    $(".t", row).addEventListener("click", () => row.dl?.state === "complete" && post("/api/open", { path: row.dl.path }));
+    downloadRows.set(d.key, row);
+    if (append) list.append(row);
+    else list.prepend(row);
+    emptyDownloads();
+  }
+  row.dl = d;
+  const going = ["started", "progress", "paused"].includes(d.state);
+  const pct = d.total ? Math.min(100, Math.round((d.received / d.total) * 100)) : null;
+  const ui = { canceling: "Canceling…", pausing: "Pausing…", resuming: "Resuming…" }[d.ui];
+  const what = d.state === "starting" ? `Starting… · ${hostOf(d.url)}`
+    : d.state === "nostart" ? "Didn't start (the server didn't answer, or it isn't a download)"
+    : ui ?? (going ? `${size(d.received)}${d.total ? ` of ${size(d.total)} · ${pct}%` : ""}${d.speed && d.state !== "paused" ? ` · ${size(d.speed)}/s` : ""}${d.state === "paused" ? " · Paused" : d.state === "started" ? " · Starting…" : ""}`
+      : d.state === "complete" ? `${size(d.total || d.received)} · ${hostOf(d.url)}` : d.state === "canceled" ? "Canceled" : "Failed");
+  $(".t", row).textContent = d.name || d.url;
+  $(".u", row).textContent = what;
+  row.classList.toggle("failed", ["canceled", "interrupted", "nostart"].includes(d.state));
+  row.classList.toggle("busy", d.state === "starting" || !!d.ui || (going && pct === null && d.state !== "paused"));
+  const bar = $(".bar", row);
+  bar.hidden = !(going || d.state === "starting");
+  bar.classList.toggle("indeterminate", d.state === "starting" || (going && pct === null) || !!d.ui);
+  $(".bar span", row).style.width = `${pct ?? 0}%`;
+  // Its buttons: only those that change, so a click isn't lost to a redraw.
+  const want = going && !d.past ? [d.state === "paused" ? "Resume" : "Pause", "Cancel"] : d.state === "complete" ? ["Show in folder"] : [];
+  const acts = $(".acts", row);
+  if (acts.dataset.want !== want.join("|")) {
+    acts.dataset.want = want.join("|");
+    acts.replaceChildren(...want.map((label) => {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.addEventListener("click", () => {
+        const dl = row.dl;
+        if (label === "Show in folder") return post("/api/open", { path: dl.path, folder: true });
+        controlDownload(dl, { Pause: "pause", Resume: "resume", Cancel: "cancel" }[label]);
+      });
+      return b;
+    }));
+  }
+  for (const b of acts.querySelectorAll("button")) b.disabled = !!d.ui;
 }
 
 // ---------------------------------------------------------------- notices
@@ -1088,47 +1261,6 @@ async function importBrave({ quiet = false } = {}) {
   }
 }
 
-async function downloadsPage() {
-  const { downloads } = await api("/api/downloads").catch(() => ({ downloads: [] }));
-  const live = new Map([...state.downloads.values()].map((d) => [`${WINDOW_ID}:${d.id}`, d]));
-  const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : n >= 1e3 ? `${Math.round(n / 1e3)} kB` : `${n || 0} B`);
-  const rows = [...live.entries()].map(([key, d]) => ({ ...d, key, liveId: d.id, live: true }));
-  for (const d of downloads) if (!live.has(d.id)) rows.push({ ...d, key: d.id });
-  page.innerHTML = `<div class="bp"><h1>Downloads <span class="grow"></span><button class="clear">Clear the list</button></h1><div class="list"></div></div>`;
-  const list = $(".list", page);
-  if (!rows.length) list.innerHTML = `<div class="empty">Nothing downloaded${PRIVATE ? " in this window" : " yet"}</div>`;
-  for (const d of rows) {
-    const going = ["started", "progress", "paused"].includes(d.state);
-    const row = document.createElement("div");
-    row.className = `row dl${["canceled", "interrupted"].includes(d.state) ? " failed" : ""}`;
-    const pct = d.total ? Math.round((d.received / d.total) * 100) : null;
-    const what = going ? `${size(d.received)}${d.total ? ` of ${size(d.total)}` : ""}${d.speed ? ` · ${size(d.speed)}/s` : ""}${d.state === "paused" ? " · paused" : ""}`
-      : d.state === "complete" ? `${size(d.total || d.received)} · ${hostOf(d.url)}` : d.state === "canceled" ? "Canceled" : "Failed";
-    row.innerHTML = `<span class="icon-big">${icon("file-down")}</span><div class="info"><a class="t">${esc(d.name)}</a><span class="u">${esc(what)}</span>${going && pct !== null ? `<div class="bar"><span style="width:${pct}%"></span></div>` : ""}</div>`;
-    const act = (label, run) => {
-      const b = document.createElement("button");
-      b.textContent = label;
-      b.addEventListener("click", run);
-      row.append(b);
-    };
-    const control = (action) => state.tabs.find((t) => t.view)?.view.send({ downloadControl: { id: d.liveId, action } });
-    if (going && d.live) {
-      act(d.state === "paused" ? "Resume" : "Pause", () => control(d.state === "paused" ? "resume" : "pause"));
-      act("Cancel", () => control("cancel"));
-    }
-    if (d.state === "complete") {
-      $(".t", row).addEventListener("click", () => post("/api/open", { path: d.path }));
-      act("Show in folder", () => post("/api/open", { path: d.path, folder: true }));
-    }
-    list.append(row);
-  }
-  $(".clear", page).addEventListener("click", async () => {
-    await api("/api/downloads", { method: "DELETE" });
-    for (const [id, d] of state.downloads) if (!["started", "progress", "paused"].includes(d.state)) state.downloads.delete(id);
-    downloadsPage();
-  });
-}
-
 function settingsPage() {
   const s = state.settings;
   page.innerHTML = `<div class="bp"><h1>Settings</h1><div class="settings">
@@ -1181,7 +1313,7 @@ function runKey(combo) {
     "Ctrl+F": openFind, "F3": () => runFind(true, true), "Ctrl+G": () => runFind(true, true), "Shift+F3": () => runFind(false, true), "Ctrl+Shift+G": () => runFind(false, true),
     "Ctrl+D": bookmarkPage, "Ctrl+Shift+B": toggleBar, "Ctrl+Shift+O": () => openInternal("bookmarks"), "Ctrl+H": () => openInternal("history"), "Ctrl+J": () => openInternal("downloads"),
     "Ctrl+=": () => zoomStep(1), "Ctrl++": () => zoomStep(1), "Ctrl+Shift++": () => zoomStep(1), "Ctrl+-": () => zoomStep(-1), "Ctrl+0": () => zoom(0),
-    "Ctrl+P": print, "Ctrl+S": () => view?.send({ download: tab.url }),
+    "Ctrl+P": print, "Ctrl+S": () => view && startDownload(tab, tab.url),
     "Ctrl+N": () => post("/api/window", {}), "Ctrl+Shift+N": () => post("/api/window", { private: true }),
     "F11": () => fullscreen(!document.body.classList.contains("fullscreen")),
     "F12": () => view?.send({ devtools: true }), "Ctrl+Shift+I": () => view?.send({ devtools: true }),
@@ -1206,6 +1338,11 @@ addEventListener("keydown", (e) => {
     if (document.body.classList.contains("fullscreen")) return fullscreen(false);
     if (state.here?.loading && document.activeElement !== address) return state.here.view?.send({ stop: true });
   }
+  const clip = clipboardKey(e);
+  if (clip) {
+    e.preventDefault();
+    return void fieldClipboard(clip);
+  }
   const combo = comboOf(e);
   const field = e.target.closest?.("input, textarea, select");
   // (In a field, plain editing keys are its own: Ctrl+Z, Ctrl+A... aren't the browser's.)
@@ -1217,7 +1354,7 @@ addEventListener("keydown", (e) => {
 
 async function start() {
   const s = await api("/api/state");
-  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, adblock: s.adblock, incognito: s.incognito, kept: s.kept });
+  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, adblock: s.adblock, identity: s.identity, incognito: s.incognito, kept: s.kept });
   document.body.classList.toggle("private", PRIVATE || s.incognito);
   $("#private-badge").hidden = !(PRIVATE || s.incognito);
   renderBar();
