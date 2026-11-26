@@ -128,6 +128,8 @@ function makeView(tab, how) {
     ...how, keys: [...KEYS, ...Object.keys(CLIPBOARD_KEYS)], profile: PRIVATE || state.incognito ? `private-${WINDOW_ID}` : "default",
     // (Ads blocked as Brave and uBlock do: the lists' network rules, scriptlets, elements hidden: adblock.js.)
     ...(state.settings.blockAds && state.adblock ? { filters: state.adblock.filters, cosmetic: state.adblock.cosmetic } : {}),
+    // (Video Chromium can't play here, H.264 and HLS's: mpv's, in the page's own <video>.)
+    video: "mpv",
     // (What it says it is: the most common browser, Chrome's latest on Windows; server.js.)
     ...(state.identity ? { identity: state.identity } : {}),
   });
@@ -601,6 +603,7 @@ function mainMenu(x, y) {
     { label: "Find in page", key: "Ctrl+F", icon: "search", run: openFind, disabled: !tab?.view },
     { label: "Print (to a PDF)", key: "Ctrl+P", icon: "printer", run: print, disabled: !tab?.view },
     { label: "Save page", key: "Ctrl+S", icon: "file-down", run: () => startDownload(tab, tab.url), disabled: !tab?.view },
+    state.tools?.ytdlp ? { label: "Save the page's video (yt-dlp)", icon: "download", run: () => savePageVideo(tab), disabled: !tab?.view } : undefined,
     { label: "Fullscreen", key: "F11", icon: "maximize", run: () => fullscreen(!document.body.classList.contains("fullscreen")) },
     { label: "Developer tools", key: "F12", icon: "square-terminal", run: () => tab.view.send({ devtools: true }), disabled: !tab?.view },
     null,
@@ -624,6 +627,14 @@ function contextMenu(tab, m) {
       null,
     );
   }
+  // A video: saved (a file as any download; a stream put together by ffmpeg), or what plays on the
+  // page saved by yt-dlp (YouTube's, a site's player's that's no address of its own).
+  const video = m.video || (m.media === "video" && /^https?:/i.test(m.src) ? m.src : null);
+  if (video) {
+    items.push({ label: "Save video", run: () => saveVideo(tab, video) }, { label: "Copy video address", run: () => copyText(video) });
+  }
+  if ((video || m.media === "video") && state.tools?.ytdlp) items.push({ label: "Save the page's video (yt-dlp)", run: () => savePageVideo(tab) });
+  if (video || m.media === "video") items.push(null);
   if (m.media === "image" && m.src) {
     items.push(
       { label: "Open image in new tab", run: () => newTab(m.src, { background: true, after: tab }) },
@@ -790,6 +801,20 @@ function fullscreen(on, tab = state.here) {
 
 // ---------------------------------------------------------------- downloads
 
+// A video's address saved: a stream (HLS) by ffmpeg, as one MP4; a file as any download.
+function saveVideo(tab, url) {
+  if (!/\.m3u8(\?|#|$)|mpegurl/i.test(url)) return startDownload(tab, url);
+  notice("Saving the video…");
+  post("/api/save-video", { url, referrer: tab.url, title: tab.title, window: WINDOW_ID }).catch((err) => notice(`The video couldn't be saved: ${err.message}`));
+}
+
+// What plays on the page, saved by yt-dlp (its best video and sound in one file; logged in as the browser is).
+function savePageVideo(tab) {
+  if (!tab?.view) return;
+  notice("Saving the page's video with yt-dlp…");
+  post("/api/save-page-video", { page: tab.url, window: WINDOW_ID }).catch((err) => notice(`The video couldn't be saved: ${err.message}`));
+}
+
 // A download asked for (Save link, Ctrl+S): "Starting…" at once, till its first message comes
 // (the server's answer can take a while); "Didn't start" if none does soon.
 function startDownload(tab, url) {
@@ -814,16 +839,16 @@ function onDownload(d) {
   const ui = was?.ui && !uiDone(was.ui, d.state) ? was.ui : null;
   // (Chromium's later messages can leave out what it said before: a canceled one's name, its path.)
   const given = Object.fromEntries(Object.entries(d).filter(([, v]) => v !== "" && v !== null && v !== undefined));
-  const now = { ...was, ...given, ui, key: `${WINDOW_ID}:${d.id}` };
+  const now = { ...was, ...given, ui, key: d.job ? d.id : `${WINDOW_ID}:${d.id}` }; // (a video saved: the server's id, as its list has it)
   state.downloads.set(d.id, now);
   const starting = state.starting.get(d.url);
   if (starting) state.starting.delete(d.url), dropDownloadRow(starting.key);
-  post("/api/download", { ...now, ui: undefined, key: undefined, window: WINDOW_ID }).catch(() => {});
+  if (!d.job) post("/api/download", { ...now, ui: undefined, key: undefined, window: WINDOW_ID }).catch(() => {}); // (a video saved: the server's own)
   if (d.state === "started") notice(`Downloading ${d.name}`, [["Downloads", () => openInternal("downloads")]]);
   if (d.state === "complete" && was?.state !== "complete") {
     notice(`Downloaded ${d.name}`, [["Open", () => post("/api/open", { path: d.path })], ["Show in folder", () => post("/api/open", { path: d.path, folder: true })]]);
   }
-  if (d.state === "interrupted" && was?.state !== "interrupted") notice(`${now.name}: the download failed`);
+  if (d.state === "interrupted" && was?.state !== "interrupted") notice(`${now.name}: the download failed${now.error ? ` (${now.error})` : ""}`);
   if (d.state === "canceled" && was?.state !== "canceled") notice(`${now.name}: canceled`);
   downloadChanged(now);
 }
@@ -835,7 +860,8 @@ function controlDownload(d, action) {
   const ui = { cancel: "canceling", pause: "pausing", resume: "resuming" }[action];
   d.ui = ui;
   downloadChanged(d);
-  state.tabs.find((t) => t.view)?.view.send({ downloadControl: { id: d.id, action } });
+  if (d.job) post("/api/job-cancel", { id: d.jobId }).catch(() => {});
+  else state.tabs.find((t) => t.view)?.view.send({ downloadControl: { id: d.id, action } });
   setTimeout(() => {
     if (d.ui !== ui) return;
     d.ui = null; // (no answer: shown as it is)
@@ -918,7 +944,7 @@ function updateDownloadRow(d, { append = false } = {}) {
   const what = d.state === "starting" ? `Starting… · ${hostOf(d.url)}`
     : d.state === "nostart" ? "Didn't start (the server didn't answer, or it isn't a download)"
     : ui ?? (going ? `${size(d.received)}${d.total ? ` of ${size(d.total)} · ${pct}%` : ""}${d.speed && d.state !== "paused" ? ` · ${size(d.speed)}/s` : ""}${d.state === "paused" ? " · Paused" : d.state === "started" ? " · Starting…" : ""}`
-      : d.state === "complete" ? `${size(d.total || d.received)} · ${hostOf(d.url)}` : d.state === "canceled" ? "Canceled" : "Failed");
+      : d.state === "complete" ? `${size(d.total || d.received)} · ${hostOf(d.url)}` : d.state === "canceled" ? "Canceled" : `Failed${d.error ? `: ${d.error}` : ""}`);
   $(".t", row).textContent = d.name || d.url;
   $(".u", row).textContent = what;
   row.classList.toggle("failed", ["canceled", "interrupted", "nostart"].includes(d.state));
@@ -928,7 +954,7 @@ function updateDownloadRow(d, { append = false } = {}) {
   bar.classList.toggle("indeterminate", d.state === "starting" || (going && pct === null) || !!d.ui);
   $(".bar span", row).style.width = `${pct ?? 0}%`;
   // Its buttons: only those that change, so a click isn't lost to a redraw.
-  const want = going && !d.past ? [d.state === "paused" ? "Resume" : "Pause", "Cancel"] : d.state === "complete" ? ["Show in folder"] : [];
+  const want = going && !d.past ? (d.job ? ["Cancel"] : [d.state === "paused" ? "Resume" : "Pause", "Cancel"]) : d.state === "complete" ? ["Show in folder"] : [];
   const acts = $(".acts", row);
   if (acts.dataset.want !== want.join("|")) {
     acts.dataset.want = want.join("|");
@@ -1364,7 +1390,7 @@ addEventListener("keydown", (e) => {
 
 async function start() {
   const s = await api("/api/state");
-  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, adblock: s.adblock, identity: s.identity, incognito: s.incognito, kept: s.kept });
+  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, adblock: s.adblock, identity: s.identity, incognito: s.incognito, kept: s.kept, tools: s.tools ?? {} });
   document.body.classList.toggle("private", PRIVATE || s.incognito);
   $("#private-badge").hidden = !(PRIVATE || s.incognito);
   renderBar();
@@ -1376,6 +1402,7 @@ async function start() {
   events.onmessage = (e) => {
     const m = JSON.parse(e.data);
     for (const u of m.open ?? []) newTab(addressFor(u) ?? "");
+    if (m.job) onDownload({ ...m.job, id: `job:${m.job.id}`, jobId: m.job.id, job: true });
   };
   const focused = () => post("/api/focused", { id: WINDOW_ID }).catch(() => {});
   addEventListener("focus", focused);

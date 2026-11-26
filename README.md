@@ -1489,9 +1489,16 @@ phil's look, its theme.
   storage in memory only, gone with the window; `browser --incognito`: an engine of
   its own, every window private.
 
-What it can't do yet: extensions, saved passwords, H.264/AAC video (Chromium's
-builds that CEF ships don't have those codecs: YouTube's VP9 and AV1 play), spell
-checking's suggestions, restoring the tabs of the last session.
+- **Video** Chromium can't play here (H.264, HLS's: CEF's builds have no such codecs) is
+  played by mpv, in the page's own `<video>` (salir's `video: "mpv"`: its controls, CSS,
+  captions the site's still). **Saving videos**: a video's context menu, Save video (a
+  file as any download; a stream put together by ffmpeg into one MP4), or Save the page's
+  video (yt-dlp, logged in as the browser is: YouTube's, and some 1800 sites'), in the
+  downloads with their progress, canceled from there or phil's Transfers.
+
+What it can't do yet: extensions, saved passwords, video a site's script feeds in pieces
+(Media Source Extensions) in H.264 (YouTube's VP9 and AV1 play), DRM, spell checking's
+suggestions, restoring the tabs of the last session.
 
 ## camview
 

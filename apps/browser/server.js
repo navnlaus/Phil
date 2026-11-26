@@ -22,11 +22,16 @@
 //   POST   /api/import-brave        Brave's bookmarks and history taken in: {bookmarks, pages}
 //   GET    /api/events              (server-sent) addresses to open in a new tab (`browser URL` with a window open)
 //   POST   /api/focused             {id}: this window was the one last used
+//   POST   /api/save-video          {url, referrer, title, window}: a stream saved as one MP4 (ffmpeg)
+//   POST   /api/save-page-video     {page, window}: what plays on a page saved (yt-dlp)
+//   POST   /api/job-cancel          {id}: one of those stopped
+//   (Their progress to the window that asked: {job} on /api/events.)
 import { dirname, join } from "@std/path";
 import { httpError, json } from "../../engine/http.js";
 import { engineCommand } from "../../engine/instance.js";
 import { adblockPaths, refreshAdblock } from "./adblock.js";
 import { readBrave } from "./brave.js";
+import { have, saveStream, saveWithYtdlp, stop } from "./videosave.js";
 import { BrowserStore, SEARCH_ENGINES } from "./store.js";
 
 export const UI_DIR = new URL("./ui/", import.meta.url);
@@ -59,6 +64,18 @@ export function createServer({ profile = {} }) {
   // Windows listening for addresses to open (server-sent events), and the one last used.
   const windows = new Map(); // id -> {send, focused}
   const started = new Map(); // a download's id -> when it began
+  // Videos being saved (videosave.js), by id; and whether their programs are here.
+  const jobs = new Map();
+  const tools = Promise.all([have("ffmpeg"), have("yt-dlp")]).then(([ffmpeg, ytdlp]) => ({ ffmpeg, ytdlp }));
+  // (The browser's cookies, for yt-dlp: a logged-in page's video. Not a private window's.)
+  const cookiesDir = join(Deno.env.get("XDG_STATE_HOME") || join(home(), ".local/state"), "phil", "salir", "web-default");
+  const jobChanged = (window, priv) => (j) => {
+    const d = { id: j.id, url: j.url, name: j.name, path: j.path, received: j.received, total: j.total, speed: j.speed, state: j.state, error: j.error, started: j.started };
+    windows.get(window)?.send({ job: d });
+    if (!priv) store.download({ ...d, id: `job:${j.id}` });
+    report({ ...d, id: `job:${j.id}`, pid: j.child?.pid, stoppable: true }, priv);
+    if (["complete", "interrupted", "canceled"].includes(j.state)) setTimeout(() => jobs.delete(j.id), 60_000);
+  };
 
   return {
     async handle(req, url) {
@@ -69,7 +86,7 @@ export function createServer({ profile = {} }) {
         case "GET /api/state":
           return json({
             settings: store.settings(), engines: SEARCH_ENGINES, bookmarks: store.bookmarks(), zoom: store.zoomLevels(),
-            adblock: await exists(adblock.filters) && await exists(adblock.cosmetic) ? adblock : null, identity, incognito, kept,
+            adblock: await exists(adblock.filters) && await exists(adblock.cosmetic) ? adblock : null, identity, incognito, kept, tools: await tools,
           });
         case "PUT /api/settings":
           return json(store.setSettings(await body()));
@@ -121,6 +138,23 @@ export function createServer({ profile = {} }) {
           await report({ ...d, id: key, started: started.get(key) }, priv);
           return json({ ok: true });
         }
+        case "POST /api/save-video": {
+          const { url: video, referrer, title, window } = await body();
+          if (!(await tools).ffmpeg) throw httpError(501, "ffmpeg isn't installed");
+          const j = await saveStream(String(video), { title, referrer, userAgent: identity.userAgent, onChange: jobChanged(window, priv) });
+          jobs.set(j.id, j);
+          return json({ id: j.id });
+        }
+        case "POST /api/save-page-video": {
+          const { page: at, window } = await body();
+          if (!(await tools).ytdlp) throw httpError(501, "yt-dlp isn't installed (pacman -S yt-dlp)");
+          const j = await saveWithYtdlp(String(at), { cookies: priv || !(await exists(join(cookiesDir, "Cookies"))) ? null : cookiesDir, onChange: jobChanged(window, priv) });
+          jobs.set(j.id, j);
+          return json({ id: j.id });
+        }
+        case "POST /api/job-cancel":
+          stop(jobs.get((await body()).id));
+          return json({ ok: true });
         case "GET /api/downloads":
           return json({ downloads: store.downloads() });
         case "DELETE /api/downloads":
@@ -278,7 +312,7 @@ async function writeReport(d, priv) {
     id: `browser-${d.id}`, app: "Browser", name: d.name, target: d.path, path: d.path, bytes: Number(d.received) || 0, total,
     percent: total ? Math.round((Number(d.received) || 0) / total * 100) : null, speed: Number(d.speed) || 0,
     eta: total && d.speed > 0 ? Math.round((total - d.received) / d.speed) : null,
-    state: d.state === "paused" ? "paused" : "downloading", started: d.started, pid: Deno.pid, incognito: priv, stoppable: false,
+    state: d.state === "paused" ? "paused" : "downloading", started: d.started, pid: d.pid ?? Deno.pid, incognito: priv, stoppable: !!d.stoppable,
   };
   await Deno.mkdir(dir, { recursive: true });
   await Deno.writeTextFile(`${file}.tmp`, JSON.stringify(r));

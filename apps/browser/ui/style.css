@@ -152,6 +152,7 @@ body.private #toolbar { background: color-mix(in srgb, #a970ff 9%, var(--bg)); }
 .dl.busy .icon-big { color: var(--accent); }
 .dl .info { flex: 1; min-width: 0; }
 .dl .info .t { display: block; }
+.dl .info .u { display: block; }
 .dl .icon-big { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: var(--bg-raised); flex: none; }
 .dl.failed .t { text-decoration: line-through; color: var(--text-dim); }
 
