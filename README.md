@@ -1018,7 +1018,7 @@ It is a real terminal (xterm.js on a pseudo-terminal), started with your
 | Super+` (Super+°) | the terminal's shell, and what runs in it, into the background: the sidebar's Processes (a click: back in the panel) |
 | Alt+1, Alt+2…, Ctrl+Tab / Ctrl+Shift+Tab | the terminal the panel shows: its main shell, one in the background (the sidebar's order), the next / the one before |
 | Alt+↓ / Alt+↑ | focus the terminal (opening it) / the folder view |
-| Ctrl + / − / wheel | thumbnail size |
+| Ctrl + / − / wheel | thumbnail size; in the terminal, its font's size (Ctrl+0: as it was), for every window |
 | F5 | reload folder; its folders' totals: every folder's time in them looked at, those changed read again |
 
 **On-change hooks.** A file's Properties can name a command for phil to run
@@ -1369,7 +1369,11 @@ closed (the engine keeps running), till it's stopped.
   current servers are used). What's playing on such a station comes from the
   stream's own titles (ICY). Right-click a station to edit or remove it. The
   stream comes through musicview's server, so plain-HTTP stations play in its
-  HTTPS page. Logos are kept once fetched.
+  HTTPS page. Logos are kept once fetched. A station paused lets go of its
+  stream (what's playing on it stops being asked), and played again is live,
+  not where it was paused. It starts with 3 s of it buffered, and a station
+  that drops is connected again by itself (sooner the first times, then every
+  30 s).
 
 Preferences' "Music & radio" hides the sidebar's row and the music folders'
 icon. Incognito reads the library but never writes it.

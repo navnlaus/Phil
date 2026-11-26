@@ -13,6 +13,7 @@ import { nowPlaying } from "./radio.js";
 
 const RADIO_NOW_MS = 20_000; // what's playing on a station, asked again after
 const TELL_MS = 1000; // the position told at most this often
+const RECONNECT_MS = [1000, 2000, 4000, 8000, 15_000, 30_000]; // a station dropped: played again after (then every 30 s)
 
 export class Player {
   queue = []; // [{song}|{station}]: song {path, title, artist, album, cover, duration}
@@ -32,6 +33,8 @@ export class Player {
   #told = 0;
   #tellTimer = null;
   #radioTimer = null;
+  #reconnectTimer = null;
+  #reconnects = 0; // in a row, since a station last played a while
 
   constructor({ onChange, runtimeDir, volume = 80, shuffle = false, repeat = "off" }) {
     this.#onChange = onChange;
@@ -86,6 +89,7 @@ export class Player {
     this.paused = false;
     this.radioNow = null;
     clearInterval(this.#radioTimer);
+    clearTimeout(this.#reconnectTimer);
     this.#changed();
     await this.#command(["loadfile", item.song ? item.song.path : item.station.url, "replace"]);
     await this.#command(["set_property", "pause", false]);
@@ -144,10 +148,38 @@ export class Player {
   }
 
   async #setPause(pause) {
+    if (this.queue[this.at]?.station) return this.#pauseStation(pause);
     await this.#command(["set_property", "pause", pause]);
     this.paused = pause;
     this.#changed();
     return true;
+  }
+
+  // A station paused lets go of its stream, and what's playing on it is no
+  // longer asked (mpv paused would go on buffering it, and play from there,
+  // later than the station; and the station in time drops it). Played again,
+  // it's live.
+  async #pauseStation(pause) {
+    if (!pause) {
+      if (this.paused) await this.playAt(this.at);
+      return true;
+    }
+    this.paused = true;
+    clearInterval(this.#radioTimer);
+    clearTimeout(this.#reconnectTimer);
+    this.#changed();
+    await this.#command(["set_property", "pause", true]);
+    await this.#command(["stop"]);
+    return true;
+  }
+
+  // A station that stopped by itself (its stream ended, or couldn't be read):
+  // played again, sooner the first times.
+  #reconnect() {
+    const item = this.queue[this.at];
+    clearTimeout(this.#reconnectTimer);
+    const ms = RECONNECT_MS[Math.min(this.#reconnects++, RECONNECT_MS.length - 1)];
+    this.#reconnectTimer = setTimeout(() => this.queue[this.at] === item && !this.paused && this.playAt(this.at), ms);
   }
 
   /** The next one (a song's end: `ended`, as repeat says). */
@@ -202,6 +234,7 @@ export class Player {
 
   async stop() {
     clearInterval(this.#radioTimer);
+    clearTimeout(this.#reconnectTimer);
     this.queue = [];
     this.at = -1;
     this.position = 0;
@@ -227,7 +260,10 @@ export class Player {
     this.socketPath ??= await this.#socketPath();
     await Deno.remove(this.socketPath).catch(() => {});
     const args = ["--idle=yes", "--no-video", "--no-terminal", "--audio-display=no", "--force-window=no", `--volume=${this.volume}`,
-      `--input-ipc-server=${this.socketPath}`, "--title=phil music", "--msg-level=all=error"];
+      `--input-ipc-server=${this.socketPath}`, "--title=phil music", "--msg-level=all=error",
+      // A station: 3 s of it buffered before it plays (and again if it runs out), its connection made again when it drops.
+      "--cache-pause-initial=yes", "--cache-pause-wait=3",
+      "--stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=10"];
     // (the shell: mpv killed when the engine's end of stdin closes, however the engine went)
     const child = new Deno.Command("sh", { args: ["-c", 'mpv "$@" </dev/null & m=$!; cat >/dev/null; kill $m 2>/dev/null', "sh", ...args], stdin: "piped", stdout: "null", stderr: "null" }).spawn();
     let conn = null;
@@ -284,16 +320,22 @@ export class Player {
       return;
     }
     if (m.event === "property-change") {
-      if (m.name === "time-pos" && typeof m.data === "number") (this.position = m.data), this.#changed(false);
-      else if (m.name === "duration" && typeof m.data === "number" && this.queue[this.at]?.song) (this.duration = m.data), this.#changed(false);
-      else if (m.name === "pause" && typeof m.data === "boolean" && m.data !== this.paused) (this.paused = m.data), this.#changed();
-    } else if (m.event === "end-file") { // ("stop": the one another replaced)
-      if (m.reason === "eof") this.next({ ended: true });
-      else if (m.reason === "error") {
-        // A song that can't be played: the next; a station that doesn't answer: stopped there.
-        if (this.queue[this.at]?.song) this.next({ ended: true });
-        else (this.paused = true), this.#changed();
+      if (m.name === "time-pos" && typeof m.data === "number") {
+        this.position = m.data;
+        if (m.data > 30) this.#reconnects = 0;
+        this.#changed(false);
       }
+      else if (m.name === "duration" && typeof m.data === "number" && this.queue[this.at]?.song) (this.duration = m.data), this.#changed(false);
+      else if (m.name === "pause" && typeof m.data === "boolean" && m.data !== this.paused) {
+        // (paused or played by mpv itself: the media keys, through its MPRIS script)
+        if (this.queue[this.at]?.station) this.#pauseStation(m.data);
+        else (this.paused = m.data), this.#changed();
+      }
+    } else if (m.event === "end-file") { // ("stop": the one another replaced, or a station paused)
+      if (m.reason !== "eof" && m.reason !== "error") return;
+      // A song ended, or can't be played: the next; a station: played again.
+      if (this.queue[this.at]?.station) !this.paused && this.#reconnect();
+      else this.next({ ended: true });
     }
   }
 }
