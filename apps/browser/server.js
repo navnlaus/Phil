@@ -417,6 +417,25 @@ export function createServer({ profile = {}, open = null, float = null, restart 
         }
         // The AI page (ui/app.js aiPage): Ollama's (http://127.0.0.1:11434, or $OLLAMA_HOST) models,
         // and a context continued (its text, raw: the model goes on from it, a stream of its words).
+        case "GET /api/fonts": { // the desktop's font families (fontconfig's)
+          const out = await new Deno.Command("fc-list", { args: [":", "family"], stdout: "piped", stderr: "null" }).output().catch(() => null);
+          const fonts = new Set();
+          for (const l of new TextDecoder().decode(out?.stdout ?? new Uint8Array()).split("\n")) if (l.trim()) fonts.add(l.split(",")[0].trim());
+          return json({ fonts: [...fonts].sort((a, b) => a.localeCompare(b)) });
+        }
+        // (Models Ollama has loaded, their memory (GPU's: size_vram); one unloaded: its memory freed.)
+        case "GET /api/ai/loaded": {
+          const r = await fetch(`${ollama()}/api/ps`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
+          if (!r?.ok) return json({ loaded: [] });
+          return json({ loaded: ((await r.json()).models ?? []).map((m) => ({ name: m.name, vram: m.size_vram ?? 0, size: m.size ?? 0 })) });
+        }
+        case "POST /api/ai/unload": { // {model}
+          const { model } = await body();
+          const r = await fetch(`${ollama()}/api/generate`, { method: "POST", body: JSON.stringify({ model: String(model ?? ""), keep_alive: 0 }) }).catch((err) => ({ ok: false, statusText: err.message }));
+          if (!r.ok) throw httpError(502, `Ollama: ${(await r.text?.().catch(() => "")) || r.statusText}`);
+          await r.body?.cancel();
+          return json({ ok: true });
+        }
         case "GET /api/ai/models": {
           const r = await fetch(`${ollama()}/api/tags`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
           if (!r?.ok) return json({ models: [], error: "Ollama isn't running (ollama serve)" });

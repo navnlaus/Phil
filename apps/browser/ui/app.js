@@ -2214,7 +2214,7 @@ async function aiPage(tab) {
   const page = playlistSection(tab);
   if ($(".ai-page", page)) return;
   page.innerHTML = `<div class="bp ai-page"><h1>AI <span class="grow"></span><select class="model" title="The model (Ollama's)"></select>
-      <button class="stop" hidden>Stop</button></h1>
+      <button class="stop" hidden>Stop</button><button class="unload" hidden title="Ollama's loaded models unloaded: their GPU memory freed">Unload</button></h1>
     <div class="ai-opts">
       <label title="Chat: lines beginning “> ” yours, the text between them its answers, sent as a conversation (the model's own format). Raw: the text as it is, the model going on from it">Mode
         <select class="o-mode"><option value="chat">Chat</option><option value="raw">Raw</option></select></label>
@@ -2222,10 +2222,13 @@ async function aiPage(tab) {
       <label title="Chat, nothing said: this said to it, unseen (empty: nothing: the model's chat may answer again)">Continue with <input class="o-cont" spellcheck="false"></label>
       <label title="How random (empty: the model's own)">Temperature <input class="o-temp" type="number" step="0.1" min="0" max="2"></label>
       <label title="How much of the context it reads, in tokens (empty: the model's own)">Context <input class="o-ctx" type="number" step="1024" min="512"></label>
+      <label title="The text's font (the context's, what you say); empty: monospace">Font <input class="o-font" list="ai-fonts" spellcheck="false" placeholder="monospace"><datalist id="ai-fonts"></datalist></label>
+      <label title="The text's size, px">Size <input class="o-size" type="number" step="1" min="8" max="40" placeholder="14"></label>
     </div>
     <textarea class="ctx" spellcheck="false" placeholder="The context: what the model goes on from. Edit it as you like."></textarea>
     <details class="ai-think" hidden><summary>Its thinking</summary><pre></pre></details>
-    <div class="ai-say"><input class="say" placeholder="Say something (Enter); nothing: the model goes on" spellcheck="true"><span class="ai-said"></span></div></div>`;
+    <div class="ai-say"><textarea class="say" rows="2" placeholder="Say something (Enter; Shift+Enter: a new line); nothing: the model goes on" spellcheck="true"></textarea><button class="send primary">Send</button></div>
+    <div class="ai-said"></div></div>`;
   const ctx = $(".ctx", page), say = $(".say", page), sel = $(".model", page), stop = $(".stop", page), said = $(".ai-said", page);
   // (Its options: the window's, kept with it.)
   const o = (state.ai.options ??= {});
@@ -2242,6 +2245,18 @@ async function aiPage(tab) {
   opt(".o-cont", "cont", (el) => el.value, (el, v) => (el.value = v ?? ""));
   opt(".o-temp", "temperature", (el) => (el.value === "" ? null : Number(el.value)), (el, v) => (el.value = v ?? ""));
   opt(".o-ctx", "numCtx", (el) => (el.value === "" ? null : Number(el.value)), (el, v) => (el.value = v ?? ""));
+  // (Its text's font and size: the context's and what you say's, as they're changed.)
+  const font = () => {
+    for (const el of [ctx, say]) {
+      el.style.fontFamily = o.font ? `"${o.font.replace(/"/g, "")}", monospace` : "";
+      el.style.fontSize = o.fontSize ? `${o.fontSize}px` : "";
+    }
+  };
+  opt(".o-font", "font", (el) => el.value.trim(), (el, v) => (el.value = v ?? ""));
+  opt(".o-size", "fontSize", (el) => (el.value === "" ? null : Number(el.value)), (el, v) => (el.value = v ?? ""));
+  for (const c of [".o-font", ".o-size"]) $(c, page).addEventListener("input", () => ($(c, page).dispatchEvent(new Event("change")), font()));
+  font();
+  api("/api/fonts").then(({ fonts = [] }) => ($("#ai-fonts", page).innerHTML = fonts.map((f) => `<option value="${esc(f)}">`).join(""))).catch(() => {});
   const think = $(".ai-think", page), thought = $(".ai-think pre", page);
   // (The window's: kept with its tabs (keepSession), a private window's or incognito's nowhere.)
   state.ai.open = true;
@@ -2261,13 +2276,34 @@ async function aiPage(tab) {
   if (error) said.textContent = error;
   let running = null;
   stop.addEventListener("click", () => running?.abort());
-  say.addEventListener("keydown", async (e) => {
-    if (e.key !== "Enter" || e.shiftKey || running) return;
+  // (What's loaded, and how much GPU memory it takes: Unload, all of them freed.)
+  const unload = $(".unload", page);
+  let loaded = [];
+  const loadedNow = async () => {
+    ({ loaded = [] } = await api("/api/ai/loaded").catch(() => ({})));
+    const vram = loaded.reduce((n, m) => n + m.vram, 0);
+    unload.hidden = !loaded.length;
+    unload.textContent = `Unload (${vram ? `${(vram / 2 ** 30).toFixed(1)} GB GPU` : loaded.map((m) => m.name).join(", ")})`;
+  };
+  unload.addEventListener("click", async () => {
+    running?.abort();
+    for (const m of loaded) await post("/api/ai/unload", { model: m.name }).catch((err) => (said.textContent = err.message));
+    loadedNow();
+  });
+  loadedNow();
+  // (Enter: sent; Shift+Enter: a new line in it.)
+  say.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
     e.preventDefault();
+    send();
+  });
+  $(".send", page).addEventListener("click", () => send());
+  const send = async () => {
+    if (running) return;
     if (!sel.value) return void (said.textContent = "No model: Ollama's (ollama pull <model>).");
     const text = say.value.trim();
     // (Something said: on a line of its own, "> " before it; nothing: on from the context as it is.)
-    if (text) ctx.value += `${ctx.value && !ctx.value.endsWith("\n") ? "\n" : ""}> ${text}\n`;
+    if (text) ctx.value += `${ctx.value && !ctx.value.endsWith("\n") ? "\n" : ""}${text.split("\n").map((l) => `> ${l}`).join("\n")}\n`; // (each line of it)
     say.value = "";
     keep();
     // (Chat, its own last: told to go on with it (Continue with: a model's chat doesn't go on by
@@ -2318,8 +2354,9 @@ async function aiPage(tab) {
     stop.hidden = true;
     ctx.readOnly = false;
     keep();
+    loadedNow();
     if (state.here === tab) say.focus();
-  });
+  };
   ctx.scrollTop = ctx.scrollHeight;
   say.focus();
 }
