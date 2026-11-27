@@ -363,7 +363,7 @@ function reloadTab(tab) {
 // the others slide around; let go, it settles there.
 function dragTab(tab, e) {
   const startX = e.clientX, startY = e.clientY;
-  let ghost = null, grabX = 0, top = 0, away = false;
+  let ghost = null, grabX = 0, top = 0, away = false, out = false, over = false, asked = 0;
   const begin = () => {
     const r = tab.el.getBoundingClientRect();
     grabX = startX - r.left;
@@ -384,12 +384,26 @@ function dragTab(tab, e) {
     if (!ghost) begin();
     // (Away from the strip (below it, or out of the window): a window of its own, once let go,
     // as Brave's tabs; the tab floating where the pointer is, saying so. Not the last tab's.)
+    // Out of the window: another browser window's strip under the pointer (Hyprland's; asked
+    // every 100 ms, that window marking the place), else a window of its own; the tab held at
+    // this window's edge (it can't be drawn past it), saying which.
     const strip = tabsEl.getBoundingClientRect();
-    away = stripTabs().length > 1 && (ev.clientY > strip.bottom + 40 || ev.clientY < 0 || ev.clientX < 0 || ev.clientX > innerWidth || ev.clientY > innerHeight);
+    out = ev.clientY < 0 || ev.clientX < 0 || ev.clientX >= innerWidth || ev.clientY >= innerHeight;
+    if (out && performance.now() - asked > 100) {
+      asked = performance.now();
+      post("/api/tab-over", { id: WINDOW_ID }).then((r) => {
+        over = out && !!r?.target;
+        if (ghost) ghost.dataset.label = over ? "Move to that window" : "New window";
+      }).catch(() => {});
+    }
+    if (!out && over) (over = false), post("/api/tab-over", { id: WINDOW_ID, end: true }).catch(() => {});
+    away = (stripTabs().length > 1 && (ev.clientY > strip.bottom + 40 || out)) || (out && over);
     ghost.classList.toggle("away", away);
     if (away) {
-      ghost.style.left = `${ev.clientX - grabX}px`;
-      ghost.style.top = `${ev.clientY - 14}px`;
+      ghost.dataset.label ??= "New window";
+      if (!out) ghost.dataset.label = "New window";
+      ghost.style.left = `${Math.max(0, Math.min(ev.clientX - grabX, innerWidth - ghost.offsetWidth))}px`;
+      ghost.style.top = `${Math.max(0, Math.min(ev.clientY - 14, innerHeight - ghost.offsetHeight - 26))}px`;
       return;
     }
     // (Along the strip; up and down a little, as if lifted.)
@@ -417,17 +431,29 @@ function dragTab(tab, e) {
       if (dx) t.el.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: 150, easing: "ease-out" });
     }
   };
+  const toOwnWindow = () => post("/api/window", { url: tab.url, private: PRIVATE }).then(() => close(tab)).catch((err) => notice(`It couldn't be moved to a window of its own: ${err.message}`));
   const up = () => {
     removeEventListener("pointermove", move);
     removeEventListener("pointerup", up);
     if (!ghost) return;
     overlay(false);
+    if (out) {
+      // (Let go over another window: its page opened there, where it was let go; this tab gone,
+      // and this window with it if it was its last. Elsewhere: a window of its own, as below.)
+      ghost.remove();
+      tab.el.classList.remove("dragging");
+      const last = stripTabs().length === 1;
+      post("/api/tab-over", { id: WINDOW_ID, drop: { url: tab.url } }).then((r) => {
+        if (r?.moved) return last ? closeWindow() : close(tab);
+        if (!last) return toOwnWindow();
+      }).catch((err) => notice(`It couldn't be moved: ${err.message}`));
+      return;
+    }
     if (away) {
       // (Its page in a new window, this tab gone.)
       ghost.remove();
       tab.el.classList.remove("dragging");
-      post("/api/window", { url: tab.url, private: PRIVATE }).then(() => close(tab)).catch((err) => notice(`It couldn't be moved to a window of its own: ${err.message}`));
-      return;
+      return toOwnWindow();
     }
     const r = tab.el.getBoundingClientRect(), g = ghost;
     g.animate([{ left: g.style.left, top: g.style.top }, { left: `${r.left}px`, top: `${r.top}px` }], { duration: 120, easing: "ease-out" }).finished
@@ -435,6 +461,26 @@ function dragTab(tab, e) {
   };
   addEventListener("pointermove", move);
   addEventListener("pointerup", up);
+}
+
+// Where in the strip window-x `x` (CSS pixels) is: the strip tabs' index it'd go before.
+function stripAt(x) {
+  const strip = stripTabs();
+  const i = strip.findIndex((t) => {
+    const r = t.el.getBoundingClientRect();
+    return x < r.left + r.width / 2;
+  });
+  return i < 0 ? strip.length : i;
+}
+
+// A tab dragged over this window from another: a mark where it'd go (x: window-x), or none.
+function dropMark(x) {
+  let mark = $(".tab-drop-mark");
+  if (x === null) return void mark?.remove();
+  if (!mark) (mark = document.createElement("div")), (mark.className = "tab-drop-mark"), document.body.append(mark);
+  const strip = stripTabs(), at = stripAt(x), r = tabsEl.getBoundingClientRect();
+  const edge = strip[at] ? strip[at].el.getBoundingClientRect().left - 2 : strip.length ? strip.at(-1).el.getBoundingClientRect().right + 1 : r.left;
+  Object.assign(mark.style, { left: `${edge}px`, top: `${r.top + 4}px`, height: `${r.height - 8}px` });
 }
 
 function renderTabs() {
@@ -2448,6 +2494,15 @@ async function start() {
     // (One of the browser's pages, `browser browser:load`: its button's, as if clicked.)
     for (const u of m.open ?? []) internalOf(addressFor(u) ?? "") ? openInternal(internalOf(addressFor(u))) : newTab(addressFor(u) ?? "");
     if (m.notifications) notificationsDecided(m.notifications);
+    // (A tab dragged out of another window, over this one: where it'd go marked; let go: opened there.)
+    if ("dragOver" in m) dropMark(m.dragOver?.x ?? null);
+    if (m.dropTab) {
+      const at = stripAt(m.dropTab.x), strip = stripTabs();
+      const t = newTab(m.dropTab.url);
+      state.tabs.splice(state.tabs.indexOf(t), 1);
+      state.tabs.splice(strip[at] ? state.tabs.indexOf(strip[at]) : state.tabs.length, 0, t);
+      renderTabs();
+    }
     if (m.unblocked && state.unblocked) unblockedChanged(m.unblocked);
     // (A userscript changed or switched: the views read them again, their pages loaded from then
     // on; the page of them drawn again.)
@@ -2473,9 +2528,12 @@ async function start() {
     if (m.playlist) for (const t of state.tabs) if (t.page && internalOf(t.url) === "playlist") playlistPage(t);
     if (m.playlist && state.here && !state.here.view && internalOf(state.here.url) === "newtab") newTabPage(state.here, { focus: false });
   };
-  const focused = () => post("/api/focused", { id: WINDOW_ID }).catch(() => {});
+  // (Its title, as Hyprland has it: which window a tab's dragged to, tab-over.)
+  const focused = () => post("/api/focused", { id: WINDOW_ID, title: document.title }).catch(() => {});
   addEventListener("focus", focused);
-  focused();
+  events.onopen = focused;
+  new MutationObserver(() => post("/api/window-title", { id: WINDOW_ID, title: document.title }).catch(() => {}))
+    .observe(document.head, { childList: true, characterData: true, subtree: true });
   new ResizeObserver(renderTabs).observe(tabsEl);
   new ResizeObserver(fitBar).observe($("#bookmarks-bar"));
   tooltips();

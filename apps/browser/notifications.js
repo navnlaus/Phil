@@ -80,6 +80,36 @@ export function createNotifier({ cacheDir }) {
 }
 
 /** The Hyprland window titled `title` brought forward (a notification clicked: its tab's window). */
+// Hyprland's: its windows (clients), the pointer, the monitors' workspaces shown.
+async function hyprctl(...args) {
+  const out = await new Deno.Command("hyprctl", { args, stdin: "null", stdout: "piped", stderr: "null" }).output().catch(() => null);
+  if (!out?.success) return null;
+  try {
+    return JSON.parse(new TextDecoder().decode(out.stdout));
+  } catch {
+    return null;
+  }
+}
+
+/** The window under the pointer (Hyprland's, on a workspace shown; the topmost: the one used
+ *  last): {title, address, class, x, y} (the pointer in it, logical pixels), or null. */
+export async function windowAtPointer() {
+  const [clients, cursor, monitors] = await Promise.all([hyprctl("clients", "-j"), hyprctl("cursorpos", "-j"), hyprctl("monitors", "-j")]);
+  if (!Array.isArray(clients) || !cursor || !Array.isArray(monitors)) return null;
+  const shown = new Set(monitors.flatMap((m) => [m.activeWorkspace?.id, m.specialWorkspace?.id]).filter((id) => id));
+  const under = clients
+    .filter((c) => c.mapped !== false && !c.hidden && shown.has(c.workspace?.id))
+    .filter((c) => cursor.x >= c.at[0] && cursor.y >= c.at[1] && cursor.x < c.at[0] + c.size[0] && cursor.y < c.at[1] + c.size[1]);
+  under.sort((a, b) => (b.floating - a.floating) || (a.focusHistoryID - b.focusHistoryID));
+  const c = under[0];
+  return c ? { title: c.title, address: c.address, class: c.class, x: cursor.x - c.at[0], y: cursor.y - c.at[1] } : null;
+}
+
+/** The window at `address` (Hyprland's) brought forward, focused. */
+export async function focusWindow(address) {
+  await new Deno.Command("hyprctl", { args: ["dispatch", "focuswindow", `address:${address}`], stdin: "null", stdout: "null", stderr: "null" }).output().catch(() => {});
+}
+
 export async function raiseWindow(title) {
   const out = await new Deno.Command("hyprctl", { args: ["clients", "-j"], stdin: "null", stdout: "piped", stderr: "null" }).output().catch(() => null);
   if (!out?.success) return;

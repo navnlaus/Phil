@@ -48,7 +48,7 @@ import { readBrave } from "./brave.js";
 import { have, saveStream, saveWithYtdlp, stop } from "./videosave.js";
 import { fullInfo, quickInfo, today, youtubeVideo } from "./playlist.js";
 import { BrowserStore, SEARCH_ENGINES } from "./store.js";
-import { createNotifier, raiseWindow } from "./notifications.js";
+import { createNotifier, focusWindow, raiseWindow, windowAtPointer } from "./notifications.js";
 import { createLoad } from "./load.js";
 import { createUserscripts } from "./userscripts.js";
 import { processDetails, saveYourNotes, yourNotes } from "./processes.js";
@@ -106,7 +106,8 @@ export function createServer({ profile = {}, open = null }) {
   refreshAdblock(cacheDir()).catch((err) => console.error(`browser: ad blocking's lists weren't fetched (${err.message})`));
 
   // Windows listening for addresses to open (server-sent events), and the one last used.
-  const windows = new Map(); // id -> {send, focused}
+  const windows = new Map(); // id -> {send, focused, private, title}
+  let dragTarget = null; // (the window a tab's dragged over, out of its own: tab-over)
   // A change to the playlist, to every window.
   const load = createLoad();
   const notifier = createNotifier({ cacheDir: cacheDir() });
@@ -446,10 +447,39 @@ export function createServer({ profile = {}, open = null }) {
         case "POST /api/raise": // {title}: its window brought forward (Hyprland's)
           await raiseWindow(String((await body()).title ?? ""));
           return json({ ok: true });
-        case "POST /api/focused": {
-          const w = windows.get((await body()).id);
+        case "POST /api/focused": { // {id, title?}: the window used (its title: Hyprland's for it, tab-over)
+          const b = await body();
+          const w = windows.get(b.id);
           if (w) w.focused = Date.now();
+          if (w && typeof b.title === "string") w.title = b.title;
           return json({ ok: true });
+        }
+        case "POST /api/window-title": { // {id, title}: its window's title now
+          const b = await body();
+          const w = windows.get(b.id);
+          if (w) w.title = String(b.title ?? "");
+          return json({ ok: true });
+        }
+        case "POST /api/tab-over": {
+          // {id}: a tab dragged out of window id: another browser window of this engine's under the
+          // pointer (Hyprland's: its title), told where (it marks the place in its strip): {target};
+          // {id, drop: {url}}: let go there: the tab opened in it, the window brought forward:
+          // {moved}; {id, end: true}: let go elsewhere (the mark taken away).
+          const b = await body();
+          const from = windows.get(b.id);
+          const at = b.end ? null : await windowAtPointer();
+          const hit = at && [...windows].find(([id, w]) => id !== b.id && w.title === at.title && !!w.private === !!from?.private);
+          if (dragTarget && dragTarget !== hit?.[0]) windows.get(dragTarget)?.send({ dragOver: null });
+          dragTarget = hit?.[0] ?? null;
+          if (!hit) return json({ target: false, moved: false });
+          if (b.drop) {
+            dragTarget = null;
+            hit[1].send({ dragOver: null, dropTab: { url: String(b.drop.url ?? ""), x: at.x } });
+            await focusWindow(at.address);
+            return json({ target: true, moved: true });
+          }
+          hit[1].send({ dragOver: { x: at.x } });
+          return json({ target: true, moved: false });
         }
       }
       return null;
