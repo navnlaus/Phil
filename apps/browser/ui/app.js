@@ -137,6 +137,7 @@ function makeView(tab, how) {
     video: "mpv",
     handOff: true, // (its downloads, and magnet: links, phil's: handOff() below)
     ...(state.unblocked ? { unblocked: state.unblocked.file } : {}), // (sites left as they are: the shield, unblock())
+    ...(state.autoplay ? { autoplay: state.autoplay.file } : {}), // (sites playing sound at once: a tab's menu, autoplayFor())
     notifications: state.notifications, // (the sites' notifications allowed or blocked: askNotifications() below)
     // (What it says it is: the most common browser, Chrome's latest on Windows; server.js.)
   });
@@ -247,6 +248,8 @@ function tabElement(tab) {
       { label: tab.muted ? "Unmute" : "Mute", run: () => muteTab(tab, !tab.muted), disabled: !sounds(tab) },
       { element: volumeSlider(tab) },
       { label: tab.showLoad ? "Show its title" : "View load", run: () => showTabLoad(tab, !tab.showLoad), disabled: !tab.view },
+      ...(tab.view && /^https?:/.test(tab.url) && state.autoplay && !PRIVATE
+        ? [{ label: `${state.autoplay.hosts.includes(hostOf(tab.url)) ? "✓ " : ""}Let ${hostOf(tab.url)} play sound at once`, run: () => autoplayFor(tab) }] : []),
       null,
       { label: "Close tab", key: "Ctrl+W", run: () => close(tab) },
       { label: "Close other tabs", run: () => stripTabs().filter((t) => t !== tab).forEach(close), disabled: stripTabs().length < 2 },
@@ -349,6 +352,25 @@ function takeCookies(cookies) {
     tab.view?.send({ cdp: { method: "Network.setCookies", params: { cookies } } });
     if (made) setTimeout(() => close(tab), 1000);
   }, made ? 1500 : 0);
+}
+
+// ---------------------------------------------------------------- sound at once
+
+// A site whose pages may play sound at once, or not: Chromium's rule is a click in a page first,
+// so a stream opened again (the browser started again) starts muted; a site let, salir has each of
+// its pages as if clicked as it starts (Brave's Autoplay, a site's). Every window told.
+async function autoplayFor(tab) {
+  const site = hostOf(tab.url);
+  if (!site || !state.autoplay) return;
+  const on = !state.autoplay.hosts.includes(site);
+  await post("/api/autoplay", { host: site, on });
+  autoplayChanged(on ? [...state.autoplay.hosts, site] : state.autoplay.hosts.filter((h) => h !== site));
+  notice(on ? `${site} plays sound at once from now on (its pages opened again: a stream, a video)` : `${site} waits for a click before its sound, as other sites do`);
+}
+
+function autoplayChanged(hosts) {
+  state.autoplay.hosts = hosts;
+  for (const t of state.tabs) t.view?.send({ autoplay: state.autoplay.file });
 }
 
 // Loaded again: a web page, or an internal page drawn again (the playlist's player as it is).
@@ -2240,7 +2262,7 @@ globalThis.salir?.on((m) => m?.openUrl && newTab(m.openUrl.url, { background: m.
 
 async function start() {
   const s = await api("/api/state");
-  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, adblock: s.adblock, unblocked: s.unblocked ?? null, identity: s.identity, incognito: s.incognito, kept: s.kept, tools: s.tools ?? {}, downloadsDir: s.downloadsDir, notifications: s.notifications ?? {} });
+  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, adblock: s.adblock, unblocked: s.unblocked ?? null, autoplay: s.autoplay ?? null, identity: s.identity, incognito: s.incognito, kept: s.kept, tools: s.tools ?? {}, downloadsDir: s.downloadsDir, notifications: s.notifications ?? {} });
   document.body.classList.toggle("private", PRIVATE || s.incognito);
   $("#private-badge").hidden = !(PRIVATE || s.incognito);
   renderBar();
@@ -2269,6 +2291,7 @@ async function start() {
     for (const u of m.open ?? []) internalOf(addressFor(u) ?? "") ? openInternal(internalOf(addressFor(u))) : newTab(addressFor(u) ?? "");
     if (m.notifications) notificationsDecided(m.notifications);
     if (m.unblocked && state.unblocked) unblockedChanged(m.unblocked);
+    if (m.autoplay && state.autoplay) autoplayChanged(m.autoplay);
     if (Array.isArray(m.setCookies)) takeCookies(m.setCookies);
     // (The browser's store free again, this engine's now (another engine had it): what's in it.)
     if (m.storeBack) {
