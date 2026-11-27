@@ -390,7 +390,7 @@ export function createServer({ profile = {}, open = null, float = null }) {
           const b = await body();
           if (b.release) return (youtubeClaim = null), json({ ok: true }); // (nothing to do: the claim given back, unsaid)
           if (b.missing) (store.forgetYouTube(), store.setSettings({ youtubeList: null, youtubeOrdered: false }));
-          if (b.ordered) store.setSettings({ youtubeOrdered: true });
+          if (typeof b.ordered === "boolean") store.setSettings({ youtubeOrdered: b.ordered }); // (false: a video not moved, all put in order next time)
           if (typeof b.list === "string" && b.list) store.setSettings({ youtubeList: b.list });
           for (const v of Array.isArray(b.added) ? b.added : []) store.setOnYouTube(String(v), true);
           for (const v of Array.isArray(b.removed) ? b.removed : []) store.removedFromYouTube(String(v));

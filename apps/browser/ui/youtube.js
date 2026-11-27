@@ -67,10 +67,18 @@ async function sync(list, add, remove, title, ordered, order) {
     }
   }
 
-  // The rest added, 50 at a time; those taken away.
+  // The rest added, 50 at a time (where each went, its setVideoId, as YouTube's answer says: its
+  // listing of the playlist may not have it yet); those taken away.
+  const placed = new Map(); // video -> its setVideoId
+  const note = (o) => {
+    if (!o || typeof o !== "object") return;
+    if (typeof o.setVideoId === "string" && typeof o.videoId === "string") placed.set(o.videoId, o.setVideoId);
+    for (const v of Object.values(o)) note(v);
+  };
   const edit = async (actions) => {
     const r = await call("browse/edit_playlist", { playlistId: out.list, actions });
     if (r.status === 404 || /not.?found|doesn't exist/i.test(JSON.stringify(r.json.error ?? ""))) return "missing";
+    note(r.json);
     return r.ok && r.json.status === "STATUS_SUCCEEDED" ? "ok" : `YouTube said ${r.status}`;
   };
   const rest = add.filter((v) => !out.added.includes(v));
@@ -107,18 +115,22 @@ async function sync(list, add, remove, title, ordered, order) {
     page = await call("browse", { continuation: next });
   }
   if (!items.length) return { ...out, error: "YouTube didn't list the playlist (to order it)" };
-  const set = new Map(items.map((i) => [i.video, i.set]));
+  const set = new Map([...items.map((i) => [i.video, i.set]), ...placed]);
   const moving = ordered ? out.added : [...order].reverse().filter((v) => set.has(v));
   const fresh = new Set(ordered ? out.added : []);
   let top = items.find((i) => !fresh.has(i.video))?.set ?? null;
+  let unplaced = false; // (one not found to move: put in order as a whole next time)
   for (const v of moving) {
     const s = set.get(v);
-    if (!s) continue;
+    if (!s) {
+      unplaced = true;
+      continue;
+    }
     if (top && s !== top) {
       const how = await edit([{ action: "ACTION_MOVE_VIDEO_BEFORE", setVideoId: s, movedSetVideoIdSuccessor: top }]);
       if (how !== "ok") return { ...out, error: `${how} (ordering)` };
     }
     top = s;
   }
-  return { ...out, ordered: true };
+  return { ...out, ordered: !unplaced };
 }

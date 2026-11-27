@@ -1976,7 +1976,7 @@ async function syncYouTube(fresh = false) {
   youtubeSyncing = false;
   state.youtube.busy = false;
   youtubeFailed = out.error || out.missing ? Date.now() : 0;
-  await post("/api/playlist/youtube", { list: out.list ?? p.list, added: out.added ?? [], removed: out.removed ?? [], ordered: !!out.ordered, missing: !!out.missing, error: out.error ?? null }).catch(() => {});
+  await post("/api/playlist/youtube", { list: out.list ?? p.list, added: out.added ?? [], removed: out.removed ?? [], ordered: out.ordered, missing: !!out.missing, error: out.error ?? null }).catch(() => {});
   if (youtubeAgain && !out.error) (youtubeAgain = false), setTimeout(() => syncYouTube(true), 500);
   else if (out.missing) setTimeout(() => syncYouTube(true), 500); // (its list gone: a new one, once)
 }
@@ -1985,7 +1985,7 @@ async function noteYouTube(p) {
   state.youtube.list = p.list;
   state.youtube.error = p.error;
   const all = (await api("/api/playlist/youtube").catch(() => null)) ?? p;
-  state.youtube.pending = all.add.length;
+  state.youtube.pending = all.add.length + (all.list && !all.ordered ? 1 : 0); // (to add, or to put in order)
   state.youtube.on = new Set((state.tabs.flatMap((t) => t.playlistVideos ?? [])).filter((v) => v.youtube).map((v) => v.video));
   for (const t of state.tabs) if (t.page && internalOf(t.url) === "playlist") youtubeStatus(t);
 }
