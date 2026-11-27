@@ -420,7 +420,7 @@ export function createServer({ profile = {}, open = null, float = null, restart 
         case "GET /api/fonts": { // the desktop's font families that can write text (fontconfig's: English, not symbols)
           const out = await new Deno.Command("fc-list", { args: [":lang=en", "family"], stdout: "piped", stderr: "null" }).output().catch(() => null);
           const fonts = new Set();
-          for (const l of new TextDecoder().decode(out?.stdout ?? new Uint8Array()).split("\n")) if (l.trim() && !/dingbat|symbol|emoji|icon|awesome|math|wingding|webding/i.test(l)) fonts.add(l.split(",")[0].trim());
+          for (const l of new TextDecoder().decode(out?.stdout ?? new Uint8Array()).split("\n")) if (l.trim() && !/dingbat|d050000l|symbol|emoji|icon|awesome|math|wingding|webding/i.test(l)) fonts.add(l.split(",")[0].trim());
           return json({ fonts: [...fonts].sort((a, b) => a.localeCompare(b)) });
         }
         // (Models Ollama has loaded, their memory (GPU's: size_vram); one unloaded: its memory freed.)
