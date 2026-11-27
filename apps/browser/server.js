@@ -53,6 +53,7 @@ import { hypr, hyprJson } from "./hyprland.js";
 import { createLoad } from "./load.js";
 import { createUserscripts } from "./userscripts.js";
 import * as sessions from "./sessions.js";
+import { buildInfo } from "../../engine/version.js";
 import * as passwords from "./passwords.js";
 import { bravePasswords } from "./brave.js";
 import { processDetails, saveYourNotes, yourNotes } from "./processes.js";
@@ -67,7 +68,7 @@ const home = () => Deno.env.get("HOME") ?? "/";
 const cacheDir = () => join(Deno.env.get("XDG_CACHE_HOME") || join(home(), ".cache"), "phil", "browser");
 const runtimeDir = () => join(Deno.env.get("XDG_RUNTIME_DIR") || "/tmp", "phil");
 
-export function createServer({ profile = {}, open = null, float = null }) {
+export function createServer({ profile = {}, open = null, float = null, restart = null }) {
   const incognito = !!profile.incognito;
   // (Another engine with it open already: one in memory, for this engine's windows.)
   let store, kept = !incognito;
@@ -407,6 +408,38 @@ export function createServer({ profile = {}, open = null, float = null }) {
           const file = url.searchParams.get("file");
           if (!sessions.ownFile(file)) throw httpError(400, "not a saved session of phil's");
           await Deno.remove(file);
+          return json({ ok: true });
+        }
+        case "GET /api/version": { // what's running and what's installed: phil's (its commit) and salir's (its build's folder)
+          const phil = await buildInfo();
+          const installed = await Deno.stat(Deno.execPath()).then((s) => s.mtime?.getTime() ?? 0, () => 0);
+          const compiled = !/\/deno$/.test(Deno.execPath());
+          // (This engine's salir: its child running --control; its build: its program's folder.)
+          let running = null;
+          for await (const e of Deno.readDir("/proc")) {
+            if (!/^\d+$/.test(e.name)) continue;
+            const stat = await Deno.readTextFile(`/proc/${e.name}/stat`).catch(() => "");
+            if (Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]) !== Deno.pid) continue;
+            const cmd = await Deno.readTextFile(`/proc/${e.name}/cmdline`).catch(() => "");
+            if (!cmd.includes("--control")) continue;
+            running = (await Deno.readLink(`/proc/${e.name}/exe`).catch(() => "")).replace(/\/salir$/, "");
+            break;
+          }
+          const lib = join(Deno.env.get("HOME") ?? "/", ".local", "lib", "salir");
+          const current = await Deno.realPath(lib).catch(() => null);
+          const name = (p) => p?.split("/").pop() ?? null;
+          return json({
+            phil: { ...phil, newer: compiled && !!phil.built && installed > Date.parse(phil.built) + 60_000 },
+            salir: { running: name(running), installed: name(current), newer: !!running && !!current && running !== current },
+            canRestart: !!restart,
+          });
+        }
+        case "POST /api/restart": { // the engine started again (an update installed): every window's tabs kept, opened again
+          if (!restart) throw httpError(400, "this engine can't restart itself (it's a standalone one)");
+          exiting = true;
+          store.forgetSessionsBut([...windows].filter(([, w]) => !w.private).map(([id]) => id));
+          for (const w of windows.values()) w.send({ exit: true, restarting: true });
+          setTimeout(() => restart({ open: { app: "browser", urls: [] } }), 1500); // (their tabs saved first)
           return json({ ok: true });
         }
         case "POST /api/exit": {

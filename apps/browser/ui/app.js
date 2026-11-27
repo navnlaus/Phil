@@ -2151,6 +2151,31 @@ function confirmButton(button, run, ask = "Delete for good?") {
   });
 }
 
+// The Settings page's version: phil's and salir's, running and installed; an update installed (not
+// running yet: an engine keeps its salir, and itself, till it's restarted), Restart to update
+// (every window's tabs kept, opened again).
+async function versionRow() {
+  const v = await api("/api/version").catch(() => null);
+  const box = $(".settings", page);
+  if (!v || !box || $(".version-row", box)) return;
+  const when = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "");
+  const salirBuild = (dir) => (dir ? dir.replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d).*/, "$1-$2-$3 $4:$5") : "?");
+  const phil = `phil ${v.phil.commit ?? "?"}${v.phil.dirty ? " (with changes)" : ""}${v.phil.built ? `, built ${when(v.phil.built)}` : " (from its source)"}`;
+  const salir = `salir built ${salirBuild(v.salir.running)}${v.salir.newer ? ` (${salirBuild(v.salir.installed)} installed)` : ""}`;
+  const outdated = v.phil.newer || v.salir.newer;
+  const row = document.createElement("div");
+  row.className = "version-row";
+  row.style.display = "contents";
+  row.innerHTML = `<span class="name">Version</span><span class="desc"></span><span class="ctl">${outdated && v.canRestart ? `<button class="restart">Restart to update</button>` : ""}</span>`;
+  $(".desc", row).textContent = `${phil} · ${salir}${outdated ? " · a newer one's installed, not running yet" : ""}`;
+  $(".restart", row)?.addEventListener("click", (e) => {
+    e.currentTarget.disabled = true;
+    e.currentTarget.textContent = "Restarting…";
+    post("/api/restart", {}).catch((err) => notice(`It couldn't restart: ${err.message}`));
+  });
+  box.insertBefore(row, $(".hint.wide", box));
+}
+
 // ---------------------------------------------------------------- passwords
 
 // Saved logins (server.js, passwords.js: each sealed, the keyring's key): a normal window's only.
@@ -2693,6 +2718,7 @@ function settingsPage() {
     renderBar();
     updateToolbar();
   };
+  versionRow();
   $(".search", page).addEventListener("change", (e) => save({ search: e.target.value }));
   $(".suggest", page).addEventListener("change", (e) => save({ suggest: e.target.checked }));
   $(".home", page).addEventListener("change", (e) => save({ home: e.target.value.trim() ? addressFor(e.target.value) : "" }));
