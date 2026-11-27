@@ -59,6 +59,7 @@ const state = {
   starting: new Map(), // address -> {key, url, name, at}: a download asked for, not yet begun
   overlays: 0,
   nextTab: 1,
+  ai: { model: "", context: "", open: false, options: {} }, // (its AI page's: kept with its tabs, keepSession)
 };
 
 // ---------------------------------------------------------------- addresses
@@ -1858,10 +1859,10 @@ function keepSession() {
   let told = "";
   setInterval(() => {
     const tabs = state.tabs.map((t) => ({ url: t.url, title: t.title }));
-    const json = JSON.stringify([tabs, state.tabs.indexOf(state.here)]);
+    const json = JSON.stringify([tabs, state.tabs.indexOf(state.here), state.ai]);
     if (json === told) return;
     told = json;
-    post("/api/session", { window: WINDOW_ID, tabs, here: Math.max(0, state.tabs.indexOf(state.here)) }).catch(() => (told = ""));
+    post("/api/session", { window: WINDOW_ID, tabs, here: Math.max(0, state.tabs.indexOf(state.here)), ai: state.ai }).catch(() => (told = ""));
   }, 2000);
 }
 
@@ -2184,29 +2185,80 @@ async function versionRow() {
 // ---------------------------------------------------------------- AI
 
 // An AI page (Ollama's models, here): the context, a text of its own, edited as you like; below
-// it, what to say (Enter: said, "User: …" added, the model's answer after "Assistant:"; nothing:
-// the model just goes on from the context, as it's been edited). The model's words streamed in as
-// they come; Stop. The model and the context kept (settings).
+// it, what to say (Enter: said, on a line of its own after "> "; nothing: the model just goes on
+// from the context, as it's been edited). The model's words streamed in as they come; Stop. The
+// model and the context the window's: kept with its tabs (a saved session's too), not a private
+// window's.
+// The context as a conversation, for the model: lines beginning "> " yours, the rest between them
+// its answers; before anything of yours, what it's told first. (Its last its own: it goes on with it.)
+function aiMessages(text) {
+  const out = [];
+  let role = null, lines = [];
+  const flush = () => {
+    const content = lines.join("\n").trim();
+    if (role && content) out.push({ role, content });
+    lines = [];
+  };
+  for (const line of text.split("\n")) {
+    const mine = /^> ?/.test(line);
+    const r = mine ? "user" : line.trim() ? "assistant" : role ?? "assistant"; // (a blank line: with what it's in)
+    if (r !== role) (flush(), (role = r));
+    lines.push(mine ? line.replace(/^> ?/, "") : line);
+  }
+  flush();
+  if (out[0]?.role === "assistant") out[0].role = "system";
+  return out;
+}
+
 async function aiPage(tab) {
   const page = playlistSection(tab);
   if ($(".ai-page", page)) return;
   page.innerHTML = `<div class="bp ai-page"><h1>AI <span class="grow"></span><select class="model" title="The model (Ollama's)"></select>
       <button class="stop" hidden>Stop</button></h1>
+    <div class="ai-opts">
+      <label title="Chat: lines beginning “> ” yours, the text between them its answers, sent as a conversation (the model's own format). Raw: the text as it is, the model going on from it">Mode
+        <select class="o-mode"><option value="chat">Chat</option><option value="raw">Raw</option></select></label>
+      <label title="The model thinks first (its thinking shown below, not in the context); a model that can"><input type="checkbox" class="o-think"> Thinking</label>
+      <label title="Chat, nothing said: this said to it, unseen (empty: nothing: the model's chat may answer again)">Continue with <input class="o-cont" spellcheck="false"></label>
+      <label title="How random (empty: the model's own)">Temperature <input class="o-temp" type="number" step="0.1" min="0" max="2"></label>
+      <label title="How much of the context it reads, in tokens (empty: the model's own)">Context <input class="o-ctx" type="number" step="1024" min="512"></label>
+    </div>
     <textarea class="ctx" spellcheck="false" placeholder="The context: what the model goes on from. Edit it as you like."></textarea>
+    <details class="ai-think" hidden><summary>Its thinking</summary><pre></pre></details>
     <div class="ai-say"><input class="say" placeholder="Say something (Enter); nothing: the model goes on" spellcheck="true"><span class="ai-said"></span></div></div>`;
   const ctx = $(".ctx", page), say = $(".say", page), sel = $(".model", page), stop = $(".stop", page), said = $(".ai-said", page);
-  ctx.value = state.settings.aiContext ?? "";
-  let saving = 0;
-  const keep = () => {
-    clearTimeout(saving);
-    saving = setTimeout(() => put("/api/settings", { aiContext: (state.settings.aiContext = ctx.value) }).catch(() => {}), 600);
+  // (Its options: the window's, kept with it.)
+  const o = (state.ai.options ??= {});
+  o.mode ??= "chat";
+  o.think ??= false;
+  o.cont ??= "Continue exactly where you left off.";
+  const opt = (sel, key, read, write) => {
+    const el = $(sel, page);
+    write(el, o[key]);
+    el.addEventListener("change", () => (o[key] = read(el)));
   };
+  opt(".o-mode", "mode", (el) => el.value, (el, v) => (el.value = v));
+  opt(".o-think", "think", (el) => el.checked, (el, v) => (el.checked = !!v));
+  opt(".o-cont", "cont", (el) => el.value, (el, v) => (el.value = v ?? ""));
+  opt(".o-temp", "temperature", (el) => (el.value === "" ? null : Number(el.value)), (el, v) => (el.value = v ?? ""));
+  opt(".o-ctx", "numCtx", (el) => (el.value === "" ? null : Number(el.value)), (el, v) => (el.value = v ?? ""));
+  const think = $(".ai-think", page), thought = $(".ai-think pre", page);
+  // (The window's: kept with its tabs (keepSession), a private window's or incognito's nowhere.)
+  state.ai.open = true;
+  ctx.value = state.ai.context ?? "";
+  const keep = () => (state.ai.context = ctx.value);
   ctx.addEventListener("input", keep);
-  sel.addEventListener("change", () => put("/api/settings", { aiModel: (state.settings.aiModel = sel.value) }).catch(() => {}));
+  sel.addEventListener("change", () => {
+    state.ai.model = sel.value;
+    if (!PRIVATE && !state.incognito) put("/api/settings", { aiModel: (state.settings.aiModel = sel.value) }).catch(() => {}); // (the next window's too)
+  });
+  if (PRIVATE || state.incognito) said.textContent = "Private: nothing of it kept.";
   const { models = [], error } = await api("/api/ai/models").catch((err) => ({ error: err.message }));
   sel.innerHTML = models.map((m) => `<option>${esc(m)}</option>`).join("") || `<option value="">No models</option>`;
-  if (models.includes(state.settings.aiModel)) sel.value = state.settings.aiModel;
-  said.textContent = error ?? "";
+  const model = [state.ai.model, state.settings.aiModel].find((m) => models.includes(m));
+  if (model) sel.value = model;
+  state.ai.model = sel.value;
+  if (error) said.textContent = error;
   let running = null;
   stop.addEventListener("click", () => running?.abort());
   say.addEventListener("keydown", async (e) => {
@@ -2214,26 +2266,50 @@ async function aiPage(tab) {
     e.preventDefault();
     if (!sel.value) return void (said.textContent = "No model: Ollama's (ollama pull <model>).");
     const text = say.value.trim();
-    // (Something said: its turn, then the model's; nothing: on from the context as it is.)
-    if (text) ctx.value += `${ctx.value && !ctx.value.endsWith("\n") ? "\n\n" : ctx.value ? "\n" : ""}User: ${text}\n\nAssistant: `;
+    // (Something said: on a line of its own, "> " before it; nothing: on from the context as it is.)
+    if (text) ctx.value += `${ctx.value && !ctx.value.endsWith("\n") ? "\n" : ""}> ${text}\n`;
     say.value = "";
     keep();
+    // (Chat, its own last: told to go on with it (Continue with: a model's chat doesn't go on by
+    // itself), unseen; what it writes on a line of its own. Raw: the text as it is.)
+    const request = { model: sel.value, mode: o.mode, think: !!o.think, options: { ...(o.temperature != null ? { temperature: o.temperature } : {}), ...(o.numCtx ? { num_ctx: o.numCtx } : {}) } };
+    if (o.mode === "raw") request.prompt = ctx.value;
+    else {
+      request.messages = aiMessages(ctx.value);
+      if (request.messages.at(-1)?.role !== "user" && o.cont) {
+        request.messages.push({ role: "user", content: o.cont });
+        if (ctx.value && !/\s$/.test(ctx.value)) ctx.value += "\n";
+      }
+    }
+    think.hidden = !o.think;
+    thought.textContent = "";
     running = new AbortController();
     Object.assign(stop, { hidden: false });
     ctx.readOnly = true;
     said.textContent = "…";
     try {
       const res = await fetch("/api/ai/generate", { method: "POST", headers: { "content-type": "application/json" }, signal: running.signal,
-        body: JSON.stringify({ model: sel.value, prompt: ctx.value, stop: ["\nUser:"] }) });
+        body: JSON.stringify(request) });
       if (!res.ok) throw new Error((await res.text()) || res.statusText);
+      // (Lines of JSON: {text}, its words; {thinking}, its thinking's.)
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
       said.textContent = "";
+      let rest = "";
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
-        const atEnd = ctx.scrollTop + ctx.clientHeight >= ctx.scrollHeight - 30;
-        ctx.value += value;
-        if (atEnd) ctx.scrollTop = ctx.scrollHeight;
+        const parts = (rest + value).split("\n");
+        rest = parts.pop();
+        for (const p of parts) {
+          if (!p) continue;
+          const m = JSON.parse(p);
+          if (m.thinking) (thought.textContent += m.thinking), (think.open ||= true);
+          if (m.text) {
+            const atEnd = ctx.scrollTop + ctx.clientHeight >= ctx.scrollHeight - 30;
+            ctx.value += m.text;
+            if (atEnd) ctx.scrollTop = ctx.scrollHeight;
+          }
+        }
       }
     } catch (err) {
       if (err.name !== "AbortError") said.textContent = err.message;
@@ -2390,7 +2466,21 @@ async function sessionsPage() {
       row.className = "ses-row";
       row.dataset.file = x.file;
       row.innerHTML = `<div class="ses-text"><div class="ses-name"></div><div class="ses-when"></div></div>
-        <input class="pass" type="password" placeholder="Its passphrase" autocomplete="off"><button class="open">Open</button><button type="button" class="del">Delete</button><span class="ses-said"></span>`;
+        <input class="pass" type="password" placeholder="Its passphrase" autocomplete="off"><button type="button" class="save">Save</button><button class="open">Open</button><button type="button" class="del">Delete</button><span class="ses-said"></span>`;
+      // (This window saved over it: its passphrase the one it has.)
+      $(".save", row).addEventListener("click", async () => {
+        const said = $(".ses-said", row);
+        said.textContent = "Saving…";
+        try {
+          const data = await captureSession();
+          await post("/api/sessions/save", { name: x.name, file: x.file, passphrase: $(".pass", row).value, data, replace: true });
+          $(".pass", row).value = "";
+          said.textContent = `Saved over it: ${data.tabs.length} tab${data.tabs.length === 1 ? "" : "s"}, ${data.cookies.length} cookies.`;
+          sessionsPage();
+        } catch (err) {
+          said.textContent = err.message;
+        }
+      });
       row.addEventListener("submit", async (e) => {
         e.preventDefault();
         const said = $(".ses-said", row);
@@ -2431,7 +2521,8 @@ async function captureSession() {
     if (items.length) storage[origin] = items;
   }
   const here = tabs.indexOf(state.here);
-  return { saved: Date.now(), tabs: tabs.map((t) => ({ url: t.url, title: t.title })), here: Math.max(0, here), cookies, storage };
+  const aiOpen = state.tabs.some((t) => internalOf(t.url) === "ai");
+  return { saved: Date.now(), tabs: tabs.map((t) => ({ url: t.url, title: t.title })), here: Math.max(0, here), cookies, storage, ai: { ...state.ai, open: aiOpen } };
 }
 
 // A tab's page loaded (its next "loading": false), or `ms` gone.
@@ -2461,6 +2552,8 @@ async function restoreSession(data) {
     await loaded(first);
     await cdp(first.view, "Runtime.evaluate", { expression: `(${((items) => { for (const [k, v] of items) localStorage.setItem(k, v); }).toString()})(${JSON.stringify(items)})` }).catch(() => {});
   }
+  if (data.ai) state.ai = { model: data.ai.model ?? "", context: data.ai.context ?? "", options: data.ai.options ?? {} };
+  if (data.ai?.open) openInternal("ai");
   const tabs = data.tabs ?? [];
   if (!tabs.length) return;
   first.view.send({ go: tabs[0].url });
@@ -2889,6 +2982,7 @@ async function start() {
   // take one), then those it was given.
   const urls = params.getAll("url");
   const kept = PRIVATE || s.incognito ? null : await api(`/api/restore?window=${WINDOW_ID}${params.get("session") ? `&session=${encodeURIComponent(params.get("session"))}` : ""}`).catch(() => null);
+  if (kept?.ai) state.ai = { ...state.ai, ...kept.ai }; // (its AI page's, as the window had it)
   if (kept?.tabs?.length) {
     kept.tabs.forEach((t, i) => {
       const tab = newTab(t.url, { background: urls.length > 0 || i !== kept.here });
@@ -2935,7 +3029,7 @@ async function start() {
     // (Exit, from any window's menu: its tabs kept, to open again as the browser starts; closed.)
     if (m.exit) {
       const saved = PRIVATE || state.incognito ? Promise.resolve()
-        : post("/api/session", { window: WINDOW_ID, tabs: state.tabs.map((t) => ({ url: t.url, title: t.title })), here: Math.max(0, state.tabs.indexOf(state.here)) });
+        : post("/api/session", { window: WINDOW_ID, tabs: state.tabs.map((t) => ({ url: t.url, title: t.title })), here: Math.max(0, state.tabs.indexOf(state.here)), ai: state.ai });
       saved.catch(() => {}).finally(() => closeWindow());
     }
     if (m.storeBack) {

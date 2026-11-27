@@ -45,6 +45,7 @@ export class BrowserStore {
       CREATE TABLE IF NOT EXISTS permissions (origin VARCHAR PRIMARY KEY, notifications BOOLEAN);
       CREATE TABLE IF NOT EXISTS unblocked (host VARCHAR PRIMARY KEY, since BIGINT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions (win VARCHAR PRIMARY KEY, tabs VARCHAR NOT NULL, here INTEGER NOT NULL DEFAULT 0, updated BIGINT NOT NULL);
+      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS ai VARCHAR;
     `);
     if (!this.db.get("SELECT 1 AS x FROM bookmarks WHERE id = 1")) {
       this.db.run("INSERT INTO bookmarks (id, parent, folder, title, position) VALUES (1, NULL, true, 'Bookmarks bar', 0), (2, NULL, true, 'Other bookmarks', 1)");
@@ -343,14 +344,15 @@ export class BrowserStore {
   // ---------------------------------------------------------------- sessions
 
   /** A window's tabs ([{url, title}]) and which it's on, kept to be opened again. */
-  saveSession(window, tabs, here) {
-    this.db.run("INSERT INTO sessions VALUES (?, ?, ?, ?) ON CONFLICT (win) DO UPDATE SET tabs = excluded.tabs, here = excluded.here, updated = excluded.updated",
-      window, JSON.stringify(tabs), here, Date.now());
+  // (`ai`: its AI page's, {model, context, open}, or null.)
+  saveSession(window, tabs, here, ai = null) {
+    this.db.run("INSERT INTO sessions (win, tabs, here, updated, ai) VALUES (?, ?, ?, ?, ?) ON CONFLICT (win) DO UPDATE SET tabs = excluded.tabs, here = excluded.here, updated = excluded.updated, ai = excluded.ai",
+      window, JSON.stringify(tabs), here, Date.now(), ai ? JSON.stringify(ai) : null);
   }
 
   /** The windows kept, the last changed first: [{window, tabs, here}]. */
   sessions() {
-    return this.db.all("SELECT * FROM sessions ORDER BY updated DESC").map((s) => ({ window: s.win, tabs: JSON.parse(s.tabs), here: s.here })); // ("window": DuckDB's word: "win")
+    return this.db.all("SELECT * FROM sessions ORDER BY updated DESC").map((s) => ({ window: s.win, tabs: JSON.parse(s.tabs), here: s.here, ai: s.ai ? JSON.parse(s.ai) : null })); // ("window": DuckDB's word: "win")
   }
 
   /** The sessions of windows not in `windows` forgotten (left from before: a crash's). */

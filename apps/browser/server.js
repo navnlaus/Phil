@@ -386,8 +386,12 @@ export function createServer({ profile = {}, open = null, float = null, restart 
         }
         case "GET /api/sessions": // the saved sessions (sessions.js): [{name, file, saved, size}]
           return json({ dir: sessions.sessionsDir(), sessions: await sessions.list() });
-        case "POST /api/sessions/save": { // {name, passphrase, data: {tabs, here, cookies, storage}, replace?}: saved, encrypted
+        case "POST /api/sessions/save": { // {name, passphrase, data: {tabs, here, cookies, storage, ai}, replace?, file?}: saved, encrypted (file: that one overwritten, if its passphrase is this)
           const b = await body();
+          if (b.file !== undefined) {
+            if (!sessions.ownFile(b.file)) throw httpError(400, "not a saved session of phil's");
+            await sessions.load(b.file, String(b.passphrase ?? "")); // (the wrong passphrase: refused, as it is)
+          }
           return json({ file: await sessions.save(String(b.name ?? ""), String(b.passphrase ?? ""), b.data ?? {}, { replace: !!b.replace }) });
         }
         case "POST /api/sessions/open": { // {file, passphrase}: decrypted, opened in a new private window (its data given it once)
@@ -418,11 +422,19 @@ export function createServer({ profile = {}, open = null, float = null, restart 
           if (!r?.ok) return json({ models: [], error: "Ollama isn't running (ollama serve)" });
           return json({ models: ((await r.json()).models ?? []).map((m) => m.name) });
         }
-        case "POST /api/ai/generate": { // {model, prompt, stop}: its continuation, streamed (text)
+        case "POST /api/ai/generate": {
+          // {model, mode: "chat" | "raw", messages | prompt, think, options}: chat, the answer (or the
+          // last, the model's, gone on with); raw, the prompt as it is, gone on from. Streamed: a line
+          // of JSON each piece, {text} or {thinking}.
           const b = await body();
-          const r = await fetch(`${ollama()}/api/generate`, {
+          const raw = b.mode === "raw";
+          const options = Object.fromEntries(Object.entries(b.options ?? {}).filter(([k, v]) => ["temperature", "num_ctx"].includes(k) && typeof v === "number"));
+          const messages = (Array.isArray(b.messages) ? b.messages : []).map((m) => ({ role: ["system", "user", "assistant"].includes(m.role) ? m.role : "user", content: String(m.content ?? "") }));
+          const r = await fetch(`${ollama()}/api/${raw ? "generate" : "chat"}`, {
             method: "POST", signal: req.signal,
-            body: JSON.stringify({ model: String(b.model ?? ""), prompt: String(b.prompt ?? ""), raw: true, stream: true, options: { stop: Array.isArray(b.stop) ? b.stop.map(String) : [] } }),
+            body: JSON.stringify(raw
+              ? { model: String(b.model ?? ""), prompt: String(b.prompt ?? ""), raw: true, stream: true, think: !!b.think, options }
+              : { model: String(b.model ?? ""), messages, stream: true, think: !!b.think, options }),
           }).catch((err) => ({ ok: false, statusText: err.message }));
           if (!r.ok) throw httpError(502, `Ollama: ${(await r.text?.().catch(() => "")) || r.statusText}`);
           const lines = r.body.pipeThrough(new TextDecoderStream()).pipeThrough(new TransformStream({
@@ -434,11 +446,13 @@ export function createServer({ profile = {}, open = null, float = null, restart 
                 if (!p.trim()) continue;
                 const m = JSON.parse(p);
                 if (m.error) c.error(new Error(m.error));
-                if (m.response) c.enqueue(m.response);
+                const text = m.message?.content ?? m.response, thinking = m.message?.thinking ?? m.thinking;
+                if (thinking) c.enqueue(JSON.stringify({ thinking }) + "\n");
+                if (text) c.enqueue(JSON.stringify({ text }) + "\n");
               }
             },
           })).pipeThrough(new TextEncoderStream());
-          return new Response(lines, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+          return new Response(lines, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } });
         }
         case "GET /api/version": { // what's running and what's installed: phil's (its commit) and salir's (its build's folder)
           const phil = await buildInfo();
@@ -485,8 +499,9 @@ export function createServer({ profile = {}, open = null, float = null, restart 
         }
         case "POST /api/session": {
           // {window, tabs: [{url, title}], here}: a window's tabs, to be opened again.
-          const { window: w, tabs, here } = await body();
-          if (!priv && Array.isArray(tabs)) store.saveSession(String(w), tabs.slice(0, 200).map((t) => ({ url: String(t.url ?? ""), title: String(t.title ?? "") })), Number(here) || 0);
+          const { window: w, tabs, here, ai } = await body();
+          const aiKept = ai && typeof ai === "object" ? { model: String(ai.model ?? ""), context: String(ai.context ?? "").slice(0, 4_000_000), open: !!ai.open, options: ai.options && typeof ai.options === "object" && JSON.stringify(ai.options).length < 10_000 ? ai.options : {} } : null;
+          if (!priv && Array.isArray(tabs)) store.saveSession(String(w), tabs.slice(0, 200).map((t) => ({ url: String(t.url ?? ""), title: String(t.title ?? "") })), Number(here) || 0, aiKept);
           return json({ ok: true });
         }
         case "GET /api/restore": {
@@ -499,13 +514,13 @@ export function createServer({ profile = {}, open = null, float = null, restart 
           if (asked) {
             const s = kept.find((k) => k.window === asked);
             if (s) store.forgetSession(s.window);
-            return json(s ? { tabs: s.tabs, here: s.here } : { tabs: null });
+            return json(s ? { tabs: s.tabs, here: s.here, ai: s.ai } : { tabs: null });
           }
           if ([...windows].some(([id, w]) => id !== me && !w.private) || !kept.length) return json({ tabs: null });
           const [first, ...rest] = kept;
           store.forgetSession(first.window);
           for (const s of rest) spawn(engineCommand()[0], [...engineCommand().slice(1), "browser", ...(incognito ? ["--incognito"] : []), `--session=${s.window}`]);
-          return json({ tabs: first.tabs, here: first.here });
+          return json({ tabs: first.tabs, here: first.here, ai: first.ai });
         }
         case "GET /api/playlist/youtube": {
           // The playlist on YouTube ("Watch", private, yours: ui/youtube.js does it, in a YouTube
