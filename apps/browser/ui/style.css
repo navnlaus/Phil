@@ -497,3 +497,11 @@ body.private #toolbar { background: color-mix(in srgb, #a970ff 9%, var(--bg)); }
 .ses-row .ses-name { font-weight: 600; }
 .ses-row .ses-when { color: var(--text-dim); font-size: 12px; }
 .ses-row .pass { width: 160px; }
+
+/* The passwords page: a row each login (its site, its username, Delete). */
+.passwords .about { color: var(--text-dim); font-size: 13px; line-height: 1.5; max-width: 80ch; }
+.passwords .search { width: 100%; max-width: 420px; box-sizing: border-box; margin: 8px 0 12px; }
+.pw-list { display: flex; flex-direction: column; gap: 4px; }
+.pw-row { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(140px, 1fr) auto; align-items: center; gap: 12px; padding: 7px 12px; border-radius: 8px; background: var(--bg-raised); border: 1px solid var(--border); }
+.pw-site { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.pw-user { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; }

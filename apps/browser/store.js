@@ -41,6 +41,7 @@ export class BrowserStore {
       ALTER TABLE playlist ADD COLUMN IF NOT EXISTS position DOUBLE;
       ALTER TABLE playlist ADD COLUMN IF NOT EXISTS youtube BOOLEAN DEFAULT false;
       CREATE TABLE IF NOT EXISTS youtube_remove (video VARCHAR PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS passwords (origin VARCHAR NOT NULL, username VARCHAR NOT NULL, password VARCHAR NOT NULL, created BIGINT NOT NULL, used BIGINT, PRIMARY KEY (origin, username));
       CREATE TABLE IF NOT EXISTS permissions (origin VARCHAR PRIMARY KEY, notifications BOOLEAN);
       CREATE TABLE IF NOT EXISTS unblocked (host VARCHAR PRIMARY KEY, since BIGINT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions (win VARCHAR PRIMARY KEY, tabs VARCHAR NOT NULL, here INTEGER NOT NULL DEFAULT 0, updated BIGINT NOT NULL);
@@ -312,6 +313,31 @@ export class BrowserStore {
     const like = `%${String(q).replace(/[\\%_]/g, (c) => "\\" + c)}%`;
     return this.db.all(`SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY video ORDER BY day DESC) AS n FROM playlist
       WHERE title ILIKE ? ESCAPE '\\' OR channel ILIKE ? ESCAPE '\\') WHERE n = 1 ORDER BY added DESC LIMIT ?`, like, like, limit);
+  }
+
+  // ---------------------------------------------------------------- passwords
+
+  // Saved logins (passwords.js: the password sealed, encrypted with the keyring's key).
+  /** A login kept (its password sealed), or the one there for that username replaced. */
+  savePassword(origin, username, sealed) {
+    this.db.run(`INSERT INTO passwords VALUES (?, ?, ?, ?, NULL) ON CONFLICT (origin, username) DO UPDATE SET password = excluded.password`, origin, username, sealed, Date.now());
+  }
+  /** `origin`'s logins' usernames, the last used first. */
+  passwordsFor(origin) {
+    return this.db.all("SELECT username FROM passwords WHERE origin = ? ORDER BY coalesce(used, created) DESC", origin).map((r) => r.username);
+  }
+  /** A login's sealed password (null: none), marked used. */
+  sealedPassword(origin, username) {
+    const r = this.db.all("SELECT password FROM passwords WHERE origin = ? AND username = ?", origin, username)[0];
+    if (r) this.db.run("UPDATE passwords SET used = ? WHERE origin = ? AND username = ?", Date.now(), origin, username);
+    return r?.password ?? null;
+  }
+  /** Every login (no passwords): [{origin, username, created, used}], by site. */
+  allPasswords() {
+    return this.db.all("SELECT origin, username, created, used FROM passwords ORDER BY origin, username");
+  }
+  deletePassword(origin, username) {
+    this.db.run("DELETE FROM passwords WHERE origin = ? AND username = ?", origin, username);
   }
 
   // ---------------------------------------------------------------- sessions

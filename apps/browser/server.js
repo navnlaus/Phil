@@ -53,6 +53,8 @@ import { hypr, hyprJson } from "./hyprland.js";
 import { createLoad } from "./load.js";
 import { createUserscripts } from "./userscripts.js";
 import * as sessions from "./sessions.js";
+import * as passwords from "./passwords.js";
+import { bravePasswords } from "./brave.js";
 import { processDetails, saveYourNotes, yourNotes } from "./processes.js";
 import { serviceAction, serviceInfo, serviceLog, uninstallPackage } from "./services.js";
 import { sudoPassword } from "../phil/sudo.js";
@@ -341,6 +343,44 @@ export function createServer({ profile = {}, open = null, float = null }) {
         case "POST /api/client-log": { // {failed: [{path, at, after, error}]}: a window's requests that failed, logged
           for (const f of ((await body()).failed ?? []).slice(0, 50)) console.error(`browser: a window's request failed: ${f.path} at ${f.at}, after ${f.after} ms: ${f.error}`);
           return json({ ok: true });
+        }
+        // Saved logins (passwords.js): normal windows' only (not a private one's, not incognito's).
+        case "GET /api/passwords": { // ?origin=: its logins' usernames; none: every login (no passwords)
+          const origin = url.searchParams.get("origin");
+          if (origin) return json({ usernames: store.passwordsFor(origin) });
+          return json({ logins: store.allPasswords() });
+        }
+        case "POST /api/passwords": { // {origin, username, password}: kept (sealed), or the username's replaced
+          if (priv) throw httpError(403, "a private window's logins aren't kept");
+          const b = await body();
+          const origin = passwords.originOf(String(b.origin ?? ""));
+          if (!origin || !b.password) throw httpError(400, "a site and a password are needed");
+          store.savePassword(origin, String(b.username ?? ""), await passwords.seal(String(b.password)));
+          return json({ ok: true });
+        }
+        case "POST /api/passwords/reveal": { // {origin, username}: its password (to fill in)
+          if (priv) throw httpError(403, "not in a private window");
+          const b = await body();
+          const sealed = store.sealedPassword(String(b.origin ?? ""), String(b.username ?? ""));
+          if (!sealed) throw httpError(404, "no such login");
+          return json({ password: await passwords.open(sealed) });
+        }
+        case "DELETE /api/passwords":
+          store.deletePassword(url.searchParams.get("origin") ?? "", url.searchParams.get("username") ?? "");
+          return json({ ok: true });
+        case "POST /api/passwords/import-brave": { // Brave's saved logins, sealed here: {imported, skipped}
+          if (priv) throw httpError(403, "not in a private window");
+          let imported = 0, skipped = 0;
+          for (const l of await bravePasswords()) {
+            const origin = passwords.originOf(l.url);
+            if (!origin || !l.password || store.passwordsFor(origin).includes(l.username)) {
+              skipped++;
+              continue;
+            }
+            store.savePassword(origin, l.username, await passwords.seal(l.password));
+            imported++;
+          }
+          return json({ imported, skipped });
         }
         case "GET /api/sessions": // the saved sessions (sessions.js): [{name, file, saved, size}]
           return json({ dir: sessions.sessionsDir(), sessions: await sessions.list() });

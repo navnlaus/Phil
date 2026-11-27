@@ -63,7 +63,7 @@ const state = {
 
 // ---------------------------------------------------------------- addresses
 
-const INTERNAL = { newtab: "", history: "browser:history", bookmarks: "browser:bookmarks", downloads: "browser:downloads", settings: "browser:settings", playlist: "browser:playlist", load: "browser:load", userscripts: "browser:userscripts", sessions: "browser:sessions" };
+const INTERNAL = { newtab: "", history: "browser:history", bookmarks: "browser:bookmarks", downloads: "browser:downloads", settings: "browser:settings", playlist: "browser:playlist", load: "browser:load", userscripts: "browser:userscripts", sessions: "browser:sessions", passwords: "browser:passwords" };
 const internalOf = (url) => (url === "" ? "newtab" : Object.entries(INTERNAL).find(([, v]) => v && v === url)?.[0] ?? null);
 
 /** What's typed, as an address (a search's if it isn't one). */
@@ -541,8 +541,8 @@ function renderTabs() {
 // when another tab's shown: the playlist's player as it's left; Settings' pinnedPages, the
 // playlist's and Downloads' at first); the others' only while open: closed when another tab's
 // shown. Any pinned or unpinned from its button's menu.
-const PAGES = ["history", "bookmarks", "settings", "userscripts", "sessions", "load", "playlist", "downloads"]; // (the buttons' order)
-const PAGE_ICONS = { history: "clock", bookmarks: "bookmark", settings: "settings", userscripts: "code", sessions: "lock", load: "activity", playlist: "list-video", downloads: "download" };
+const PAGES = ["history", "bookmarks", "passwords", "settings", "userscripts", "sessions", "load", "playlist", "downloads"]; // (the buttons' order)
+const PAGE_ICONS = { history: "clock", bookmarks: "bookmark", passwords: "key-round", settings: "settings", userscripts: "code", sessions: "lock", load: "activity", playlist: "list-video", downloads: "download" };
 const pinned = (name) => (state.settings.pinnedPages ?? ["playlist", "downloads"]).includes(name);
 function pin(name, on) {
   const now = (state.settings.pinnedPages ?? ["playlist", "downloads"]).filter((n) => n !== name);
@@ -627,12 +627,13 @@ function updateTabElement(tab, el = tab.el) {
   mark.title = quiet ? (tab.muted ? "Muted: click to unmute" : `Volume ${tab.volume}%: click for full volume (the wheel over the tab: up, down)`) : "";
 }
 
-const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downloads: "Downloads", settings: "Settings", playlist: "Playlist", load: "System load", userscripts: "Userscripts", sessions: "Sessions" })[internalOf(tab.url)] ?? "New tab";
+const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downloads: "Downloads", settings: "Settings", playlist: "Playlist", load: "System load", userscripts: "Userscripts", sessions: "Sessions", passwords: "Passwords" })[internalOf(tab.url)] ?? "New tab";
 
 // ---------------------------------------------------------------- what the web views tell
 
 function onView(tab, m) {
   if (m.cdp) return void cdpAnswered(m.cdp); // (a DevTools call's answer: cdp())
+  if (m.login) return void onLogin(tab, m.login); // (a login submitted, or a login field clicked: passwords)
   const here = tab === state.here;
   // (A page opening reports a blank one first: the address it's opening kept meanwhile, not "New tab".)
   const blank = (u) => !u || u === "about:blank";
@@ -1027,6 +1028,7 @@ function mainMenu(x, y) {
     null,
     { label: "History", key: "Ctrl+H", icon: "clock", run: () => openInternal("history") },
     { label: "Bookmarks", key: "Ctrl+Shift+O", icon: "bookmark", run: () => openInternal("bookmarks") },
+    ...(keepsPasswords() ? [{ label: "Passwords", icon: "key-round", run: () => openInternal("passwords") }] : []),
     { label: "Downloads", key: "Ctrl+J", icon: "download", run: () => openInternal("downloads") },
     ...(keepsPlaylist() ? [{ label: "Playlist", icon: "list-video", run: () => openInternal("playlist") }] : []),
     { label: "System load", icon: "activity", run: () => openInternal("load") },
@@ -2071,6 +2073,106 @@ function playInPlaylist(video, from) {
 // YouTube video middle-clicked opens as any link does).
 const keepsPlaylist = () => !PRIVATE && !state.incognito;
 
+// ---------------------------------------------------------------- passwords
+
+// Saved logins (server.js, passwords.js: each sealed, the keyring's key): a normal window's only.
+const keepsPasswords = () => !PRIVATE && !state.incognito;
+
+// A page's login (salir's page.js): one submitted, its username and password (asked whether to
+// keep it, or to change the one kept; not if it's kept as it is); a login field clicked in the
+// page (its own frame), the site's logins offered below it, the one picked filled in.
+async function onLogin(tab, l) {
+  if (!keepsPasswords() || !l.origin) return;
+  const host = hostOf(l.origin);
+  if (l.kind === "submit" && l.password) {
+    const known = (await api(`/api/passwords?origin=${encodeURIComponent(l.origin)}`).catch(() => ({ usernames: [] }))).usernames;
+    let change = false;
+    if (known.includes(l.username)) {
+      const kept = await post("/api/passwords/reveal", { origin: l.origin, username: l.username }).catch(() => null);
+      if (kept?.password === l.password) return;
+      change = true;
+    }
+    const who = l.username ? ` (${l.username})` : "";
+    notice(change ? `Change the password kept for ${host}${who}?` : `Save the password for ${host}${who}?`, [
+      [change ? "Change it" : "Save", () => post("/api/passwords", { origin: l.origin, username: l.username, password: l.password }).catch((err) => notice(`It couldn't be kept: ${err.message}`))],
+      ["Not now", () => {}],
+    ], { onDismiss: () => {} }); // (up a while: 30 s)
+    return;
+  }
+  if (l.kind === "field" && l.main && tab.view) {
+    const usernames = (await api(`/api/passwords?origin=${encodeURIComponent(l.origin)}`).catch(() => ({ usernames: [] }))).usernames;
+    if (!usernames.length) return;
+    const r = tab.box.getBoundingClientRect(), z = Math.pow(1.2, tab.zoom);
+    openMenu(r.left + l.x * z, r.top + l.y * z + 2, usernames.map((u) => ({ label: u || "(no username)", icon: "key-round", run: () => fillLogin(tab, l.origin, u) })));
+  }
+}
+
+// `username`'s login (`origin`'s) filled into the page: its username field (the one before its
+// password field, or the one clicked) and its password, as if typed (the page's input events).
+async function fillLogin(tab, origin, username) {
+  const { password } = await post("/api/passwords/reveal", { origin, username });
+  const fill = (u, p) => {
+    const shown = (el) => el.getClientRects().length > 0;
+    const set = (el, v) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, v);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    const active = document.activeElement instanceof HTMLInputElement ? document.activeElement : null;
+    const pw = (active?.type === "password" ? active : null) ?? [...document.querySelectorAll("input[type=password]")].find(shown);
+    const scope = (pw ?? active)?.form ?? document;
+    const users = [...scope.querySelectorAll("input")].filter((i) => shown(i) && /^(text|email|tel|)$/.test(i.type));
+    const user = (active && active.type !== "password" && users.includes(active) ? active : null) ?? (pw ? users.filter((i) => i.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1) : users[0]);
+    if (user && u) set(user, u);
+    if (pw) set(pw, p);
+  };
+  // (Only in a page of the login's own site.)
+  if (new URL(tab.url).origin !== origin) return;
+  await cdp(tab.view, "Runtime.evaluate", { expression: `(${fill.toString()})(${JSON.stringify(username)}, ${JSON.stringify(password)})` });
+}
+
+// The saved logins: by site, each deleted; Brave's brought in.
+async function passwordsPage() {
+  if (!$(".passwords", page)) {
+    page.innerHTML = `<div class="bp passwords"><h1>Passwords <span class="grow"></span><button class="import">Import from Brave</button></h1>
+      <p class="about">Logins kept as they're used in a normal window (asked first), each encrypted with a key in the desktop's keyring; offered when a site's login field is clicked. <span class="pw-said"></span></p>
+      <input class="search" type="search" placeholder="Search (site, username)" spellcheck="false"><div class="pw-list"></div></div>`;
+    $(".passwords .import", page).addEventListener("click", async (e) => {
+      const said = $(".pw-said", page);
+      e.currentTarget.disabled = true;
+      said.textContent = "Importing…";
+      try {
+        const r = await post("/api/passwords/import-brave", {});
+        said.textContent = `Imported ${r.imported} from Brave${r.skipped ? ` (${r.skipped} kept here already, or not a site's)` : ""}.`;
+      } catch (err) {
+        said.textContent = `Not imported: ${err.message}`;
+      }
+      e.currentTarget.disabled = false;
+      passwordsPage();
+    });
+    $(".passwords .search", page).addEventListener("input", () => passwordsPage());
+  }
+  const { logins = [] } = await api("/api/passwords").catch(() => ({}));
+  const list = $(".pw-list", page);
+  if (!list) return;
+  const q = $(".passwords .search", page).value.trim().toLowerCase();
+  const shown = logins.filter((l) => !q || l.origin.toLowerCase().includes(q) || l.username.toLowerCase().includes(q));
+  list.innerHTML = shown.length ? "" : `<p class="about">${logins.length ? "None found." : "None kept yet."}</p>`;
+  for (const l of shown) {
+    const row = document.createElement("div");
+    row.className = "pw-row";
+    row.innerHTML = `<span class="pw-site"></span><span class="pw-user"></span><button class="del">Delete</button>`;
+    $(".pw-site", row).textContent = hostOf(l.origin);
+    $(".pw-user", row).textContent = l.username || "(no username)";
+    $(".del", row).addEventListener("click", async () => {
+      if (!confirm(`Delete the login ${l.username || ""} for ${hostOf(l.origin)}?`)) return;
+      await api(`/api/passwords?origin=${encodeURIComponent(l.origin)}&username=${encodeURIComponent(l.username)}`, { method: "DELETE" }).catch(() => {});
+      passwordsPage();
+    });
+    list.append(row);
+  }
+}
+
 // ---------------------------------------------------------------- sessions
 
 // Saved sessions (sessions.js): a window's tabs, its profile's cookies (its logins) and its sites'
@@ -2244,7 +2346,7 @@ function systemLoadPage() {
 function renderPage(tab) {
   const name = internalOf(tab.url) ?? "newtab";
   page.dataset.page = name;
-  ({ newtab: newTabPage, history: historyPage, bookmarks: bookmarksPage, downloads: downloadsPage, settings: settingsPage, playlist: playlistPage, load: systemLoadPage, userscripts: userscriptsPage, sessions: sessionsPage })[name](tab);
+  ({ newtab: newTabPage, history: historyPage, bookmarks: bookmarksPage, downloads: downloadsPage, settings: settingsPage, playlist: playlistPage, load: systemLoadPage, userscripts: userscriptsPage, sessions: sessionsPage, passwords: passwordsPage })[name](tab);
 }
 
 // A new tab: the playlist's three latest not watched yet (if this window keeps one), what phil's
