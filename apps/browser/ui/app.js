@@ -381,20 +381,24 @@ function dragTab(tab, e) {
     const left = Math.max(strip.left - 8, Math.min(ev.clientX - grabX, strip.right - ghost.offsetWidth + 8));
     ghost.style.left = `${left}px`;
     ghost.style.top = `${top + Math.max(-4, Math.min(4, (ev.clientY - startY) / 4))}px`;
-    const over = state.tabs.find((t) => t !== tab && (() => {
-      const r = t.el.getBoundingClientRect();
-      return ev.clientX >= r.left && ev.clientX < r.right;
-    })());
-    if (!over) return;
-    const from = state.tabs.indexOf(tab), to = state.tabs.indexOf(over);
+    // (Its place: where the pointer is among the others' middles, as laid out without it: not
+    // as drawn, sliding to their places still, which moved it back and forth.)
+    const order = stripTabs(), others = order.filter((t) => t !== tab);
+    const from = order.indexOf(tab), room = tab.el.offsetWidth + 3; // (its width and the gap)
+    const px = ev.clientX - tabsEl.getBoundingClientRect().left + tabsEl.scrollLeft;
+    let to = 0;
+    others.forEach((t, i) => {
+      if (px > t.el.offsetLeft + t.el.offsetWidth / 2 - (order.indexOf(t) > from ? room : 0)) to = i + 1;
+    });
+    if (to === from) return;
     // (The others slide to their new places: where each was, then eased to where it is.)
-    const before = new Map(state.tabs.map((t) => [t, t.el.getBoundingClientRect().left]));
-    state.tabs.splice(from, 1);
-    state.tabs.splice(to, 0, tab);
+    const before = new Map(order.map((t) => [t, t.el.offsetLeft]));
+    state.tabs.splice(state.tabs.indexOf(tab), 1);
+    const next = others[to];
+    state.tabs.splice(next ? state.tabs.indexOf(next) : state.tabs.indexOf(others.at(-1)) + 1, 0, tab);
     renderTabs();
-    for (const t of state.tabs) {
-      if (t === tab) continue;
-      const dx = before.get(t) - t.el.getBoundingClientRect().left;
+    for (const t of others) {
+      const dx = before.get(t) - t.el.offsetLeft;
       if (dx) t.el.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: 150, easing: "ease-out" });
     }
   };
@@ -851,7 +855,9 @@ function openMenu(x, y, items, { right = false } = {}) {
     else if (it.icon) b.insertAdjacentHTML("beforeend", icon(it.icon));
     b.insertAdjacentHTML("beforeend", `<span class="l">${esc(it.label)}</span>${it.key ? `<span class="k">${esc(it.key)}</span>` : ""}`);
     b.disabled = !!it.disabled;
+    if (it.bookmark) b.addEventListener("pointerdown", (e) => dragBookmark(it.bookmark, b, e, { fromMenu: true })); // (to the bookmarks bar)
     b.addEventListener("click", () => {
+      if (dragged()) return;
       if (!it.keep) closeMenu();
       it.run?.();
     });
@@ -1410,17 +1416,20 @@ function fitBar() {
   more.addEventListener("click", (e) => {
     const r = e.currentTarget.getBoundingClientRect();
     openMenu(r.right, r.bottom + 2, items.map((b) => b.folder
-      ? { label: b.title, icon: "folder", run: () => setTimeout(() => folderMenu(b.id, r.right - 220, r.bottom + 2)) }
-      : { label: b.title || b.url, icon: favicon(b.url, null), run: () => go(b.url) }), { right: true });
+      ? { label: b.title, icon: "folder", bookmark: b, run: () => setTimeout(() => folderMenu(b.id, r.right - 220, r.bottom + 2)) }
+      : { label: b.title || b.url, icon: favicon(b.url, null), bookmark: b, run: () => go(b.url) }), { right: true });
   });
 }
 
 function bookmarkButton(b) {
   const el = document.createElement("button");
+  el.dataset.id = String(b.id);
+  el.addEventListener("pointerdown", (e) => dragBookmark(b, el, e));
   if (b.folder) {
     el.className = "folder";
     el.innerHTML = `${icon("folder")}<span>${esc(b.title)}</span>`;
     el.addEventListener("click", (e) => {
+      if (dragged()) return;
       const r = e.currentTarget.getBoundingClientRect();
       folderMenu(b.id, r.left, r.bottom + 2);
     });
@@ -1428,7 +1437,7 @@ function bookmarkButton(b) {
     el.append(favicon(b.url, null));
     if (b.title) el.insertAdjacentHTML("beforeend", `<span>${esc(b.title)}</span>`); // (none: the icon alone, as Brave shows it)
     el.title = `${b.title}\n${b.url}`;
-    el.addEventListener("click", (e) => (e.ctrlKey ? newTab(b.url, { background: true }) : go(b.url)));
+    el.addEventListener("click", (e) => !dragged() && (e.ctrlKey ? newTab(b.url, { background: true }) : go(b.url)));
     el.addEventListener("auxclick", (e) => e.button === 1 && newTab(b.url, { background: true }));
   }
   el.addEventListener("contextmenu", (e) => {
@@ -1443,10 +1452,102 @@ function bookmarkButton(b) {
   return el;
 }
 
+// ---------------------------------------------------------------- bookmarks dragged
+
+// A bookmark dragged: one on the bar along it, or one from a dropdown (a folder's, the bar's »)
+// onto it. A copy of it floats under the pointer; its place on the bar an empty slot the others
+// slide around (from where the pointer is among their middles, as laid out without it); over a
+// folder's middle, into that folder. Let go over the bar: there (the server: parent, before); else
+// where it was. The click that ends a drag isn't one.
+let dragEnded = 0;
+const dragged = () => Date.now() - dragEnded < 300;
+
+function dragBookmark(b, el, e, { fromMenu = false } = {}) {
+  if (e.button !== 0) return;
+  const bar = $("#bookmarks-bar");
+  const startX = e.clientX, startY = e.clientY;
+  let ghost = null, slot = null, into = null, grab = [0, 0], overBar = false;
+  const items = () => [...bar.children].filter((c) => c !== slot && c.dataset.id && !c.classList.contains("gone"));
+  const begin = () => {
+    const r = el.getBoundingClientRect();
+    grab = [Math.min(startX - r.left, 40), startY - r.top];
+    ghost = bookmarkButton(b);
+    ghost.className += " bm-ghost";
+    document.body.append(ghost);
+    if (fromMenu) {
+      menu.style.visibility = "hidden"; // (its item kept, the pointer's with it)
+      slot = bookmarkButton(b);
+    } else slot = el;
+    slot.classList.add("bm-slot");
+    overlay(true); // (the web views not to take the pointer meanwhile)
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch { /* not a real pointer's */ }
+  };
+  const move = (ev) => {
+    if (!ghost && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+    if (!ghost) begin();
+    Object.assign(ghost.style, { left: `${ev.clientX - grab[0]}px`, top: `${ev.clientY - grab[1]}px` });
+    const r = bar.getBoundingClientRect();
+    overBar = !bar.hidden && ev.clientY >= r.top - 12 && ev.clientY <= r.bottom + 12 && ev.clientX >= r.left && ev.clientX <= r.right;
+    into?.classList.remove("bm-into");
+    into = null;
+    if (!overBar) {
+      if (fromMenu && slot.parentNode) slot.remove();
+      return;
+    }
+    const px = ev.clientX - r.left + bar.scrollLeft;
+    const others = items(), inBar = slot.parentNode === bar, room = inBar ? slot.offsetWidth + 1 : 0;
+    const shift = (c) => (inBar && [...bar.children].indexOf(c) > [...bar.children].indexOf(slot) ? room : 0);
+    // (Over a folder's middle half: into it.)
+    const folder = others.find((c) => c.classList.contains("folder") && Number(c.dataset.id) !== b.id
+      && px > c.offsetLeft - shift(c) + c.offsetWidth * 0.25 && px < c.offsetLeft - shift(c) + c.offsetWidth * 0.75);
+    if (folder) return void (into = folder).classList.add("bm-into");
+    let to = 0;
+    others.forEach((c, i) => {
+      if (px > c.offsetLeft + c.offsetWidth / 2 - shift(c)) to = i + 1;
+    });
+    const next = others[to] ?? null;
+    if (inBar && slot.nextElementSibling === (next ?? bar.querySelector(".overflow")) && [...bar.children].indexOf(slot) <= [...bar.children].indexOf(next ?? slot)) return;
+    const before = new Map(others.map((c) => [c, c.offsetLeft]));
+    bar.insertBefore(slot, next ?? bar.querySelector(".overflow") ?? null);
+    for (const c of others) {
+      const dx = before.get(c) - c.offsetLeft;
+      if (dx) c.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: 150, easing: "ease-out" });
+    }
+  };
+  const up = async () => {
+    removeEventListener("pointermove", move, true);
+    removeEventListener("pointerup", up, true);
+    if (!ghost) return;
+    dragEnded = Date.now();
+    ghost.remove();
+    overlay(false);
+    if (fromMenu) {
+      menu.style.visibility = "";
+      closeMenu();
+    }
+    const target = into ? { parent: Number(into.dataset.id) } : overBar && slot.parentNode === bar
+      ? { parent: 1, before: Number(slot.nextElementSibling?.dataset.id) || null } : null;
+    into?.classList.remove("bm-into");
+    slot.classList.remove("bm-slot");
+    if (target) {
+      try {
+        ({ bookmarks: state.bookmarks } = await post(`/api/bookmarks?id=${b.id}`, target, "PUT"));
+      } catch (err) {
+        notice(`It couldn't be moved: ${err.message}`);
+      }
+    }
+    renderBar();
+  };
+  addEventListener("pointermove", move, true);
+  addEventListener("pointerup", up, true);
+}
+
 function folderMenu(id, x, y) {
   const items = childrenOf(id).map((b) => b.folder
-    ? { label: b.title, icon: "folder", run: () => setTimeout(() => folderMenu(b.id, x + 20, y + 20)) }
-    : { label: b.title || b.url, icon: favicon(b.url, null), run: () => go(b.url) });
+    ? { label: b.title, icon: "folder", bookmark: b, run: () => setTimeout(() => folderMenu(b.id, x + 20, y + 20)) }
+    : { label: b.title || b.url, icon: favicon(b.url, null), bookmark: b, run: () => go(b.url) });
   openMenu(x, y, items.length ? items : [{ label: "(empty)", disabled: true }]);
 }
 
