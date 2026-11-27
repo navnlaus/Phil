@@ -3,7 +3,8 @@
 // channel (JSON lines on its stdin and stdout). One salir for all the engine's
 // windows, started with the first, with a profile of its own
 // (~/.local/state/phil/salir; a throwaway one for incognito, or while another
-// engine's salir still has it). With no windows left for IDLE_MS, a background
+// engine's salir still has it: the user asked first, on the desktop's
+// notifications, whether to close that one's windows instead). With no windows left for IDLE_MS, a background
 // engine's salir is closed (it starts again with the next window).
 //
 // A window's address carries its server's session token (the server sets its
@@ -84,6 +85,8 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
       // The profile in use by another engine's salir (one retired, its windows still open; or one
       // started at the same moment): a profile of its own then, for this run.
       profile = ownProfile;
+      const holder = ephemeral ? null : await inUse(ownProfile);
+      if (holder && await askToClose(holder)) await closeHolder(holder);
       if (!ephemeral && await inUse(ownProfile)) {
         profile = join(tempDir, "profile");
         trace("profile in use by another salir: a temporary one");
@@ -148,11 +151,46 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
     return starting;
   }
 
-  // Whether a running salir has `dir` (CEF's SingletonLock in it: "<host>-<pid>", that pid alive).
+  // The running salir that has `dir` (CEF's SingletonLock in it: "<host>-<pid>", that pid alive): its
+  // pid, or null.
   async function inUse(dir) {
     const lock = await Deno.readLink(join(dir, "SingletonLock")).catch(() => null);
     const pid = /-(\d+)$/.exec(lock ?? "")?.[1];
-    return !!pid && await alive(pid);
+    return pid && await alive(pid) ? pid : null;
+  }
+
+  // The profile held by an older phil's salir (`pid`: one retired, its windows still open, or left
+  // over, stuck): the user told, on the desktop's notifications, and asked whether to close its
+  // windows (else this phil's browser has a temporary profile: no logins, none kept). True: close.
+  async function askToClose(pid) {
+    const child = new Deno.Command("notify-send", {
+      args: ["--app-name", "phil", "--urgency", "critical", "--wait", "--action", "close=Close them", "--action", "keep=Keep them",
+        "--", "An older phil still has the browser's profile open",
+        "Its windows are still open (maybe stuck). Close them, and this phil's browser has your logins. Keep them, and it has a temporary profile: no logins, and none it makes kept."],
+      stdin: "null", stdout: "piped", stderr: "null",
+    });
+    try {
+      const out = await Promise.race([child.output(), new Promise((r) => setTimeout(() => r(null), 120_000))]);
+      const answer = out ? new TextDecoder().decode(out.stdout).trim() : "";
+      trace(`profile in use by salir ${pid}: asked, ${answer || "no answer"}`);
+      return answer === "close";
+    } catch {
+      return false; // (no notify-send)
+    }
+  }
+
+  // That salir closed: asked (it closes its windows, ends at most 5 s later), else killed.
+  async function closeHolder(pid) {
+    const signal = (sig) => new Deno.Command("kill", { args: [`-${sig}`, String(pid)], stdin: "null", stdout: "null", stderr: "null" }).output().catch(() => {});
+    const gone = async (ms) => {
+      for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 200))) if (!(await alive(pid))) return true;
+      return false;
+    };
+    await signal("TERM");
+    if (await gone(8000)) return;
+    trace(`salir ${pid} didn't close: killed`);
+    await signal("KILL");
+    await gone(3000);
   }
 
   function onEvent(event) {
