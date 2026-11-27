@@ -163,6 +163,7 @@ export function createServer({ profile = {}, open = null, float = null }) {
     // (reload: the changed scripts' patterns: their pages loaded again, with them as they are now)
     onChange: (changed = []) => windows.forEach((w) => w.send({ userscripts: true, reload: changed })),
   });
+  let youtubeClaim = null, youtubeError = null; // (the playlist on YouTube: who's syncing it, how it went)
   const toldPlaylist = (m) => {
     for (const w of windows.values()) w.send({ playlist: m });
   };
@@ -356,7 +357,35 @@ export function createServer({ profile = {}, open = null, float = null }) {
           for (const s of rest) spawn(engineCommand()[0], [...engineCommand().slice(1), "browser", ...(incognito ? ["--incognito"] : []), `--session=${s.window}`]);
           return json({ tabs: first.tabs, here: first.here });
         }
+        case "GET /api/playlist/youtube": {
+          // The playlist on YouTube ("Watch", private, yours: ui/youtube.js does it, in a YouTube
+          // page of a window's): its id, what's to add and take away there; ?claim=<window>: that
+          // window's to do it (one at a time: {busy} for another's, a minute at most).
+          const claim = url.searchParams.get("claim");
+          const p = { list: store.settings().youtubeList ?? null, ...store.youtubePending(), error: youtubeError };
+          if (claim) {
+            if (youtubeClaim && youtubeClaim.window !== claim && Date.now() - youtubeClaim.at < 60_000) return json({ ...p, busy: true });
+            youtubeClaim = { window: claim, at: Date.now() };
+          }
+          return json(p);
+        }
+        case "POST /api/playlist/youtube": {
+          // What was done there: {list} (found or made), {added: [video]}, {removed: [video]},
+          // {missing: true} (the list gone: a new one, all again), {error}.
+          const b = await body();
+          if (b.release) return (youtubeClaim = null), json({ ok: true }); // (nothing to do: the claim given back, unsaid)
+          if (b.missing) (store.forgetYouTube(), store.setSettings({ youtubeList: null }));
+          if (typeof b.list === "string" && b.list) store.setSettings({ youtubeList: b.list });
+          for (const v of Array.isArray(b.added) ? b.added : []) store.setOnYouTube(String(v), true);
+          for (const v of Array.isArray(b.removed) ? b.removed : []) store.removedFromYouTube(String(v));
+          youtubeError = typeof b.error === "string" ? b.error : null;
+          youtubeClaim = null;
+          toldPlaylist({ youtube: true });
+          return json({ ok: true });
+        }
         case "GET /api/playlist": {
+          const q = url.searchParams.get("q");
+          if (q) return json({ days: store.playlistDays(), day: null, query: q, videos: store.searchPlaylist(q) });
           const days = store.playlistDays();
           const day = url.searchParams.get("day") || days[0]?.day || today();
           return json({ days, day, videos: store.playlist(day) });

@@ -16,7 +16,7 @@ export const SEARCH_ENGINES = {
   kagi: { name: "Kagi", url: "https://kagi.com/search?q=%s" },
 };
 
-const DEFAULTS = { search: "duckduckgo", home: "", blockAds: true, bookmarksBar: "always", suggest: true, imported: false, pinnedPages: ["playlist", "downloads"], userscriptsOff: [], userscriptsSeeded: {} }; // (bookmarksBar: always, newtab, never; pinnedPages: the browser's pages whose buttons are always in the toolbar; userscriptsOff: the scripts switched off, by file; userscriptsSeeded: phil's put in the folder, name -> its fingerprint, userscripts.js)
+const DEFAULTS = { search: "duckduckgo", home: "", blockAds: true, bookmarksBar: "always", suggest: true, imported: false, pinnedPages: ["playlist", "downloads"], userscriptsOff: [], userscriptsSeeded: {}, youtubeList: null }; // (bookmarksBar: always, newtab, never; pinnedPages: the browser's pages whose buttons are always in the toolbar; userscriptsOff: the scripts switched off, by file; userscriptsSeeded: phil's put in the folder, name -> its fingerprint, userscripts.js)
 
 /** Where it is: $XDG_DATA_HOME/phil/browser.duckdb. */
 export function storePath() {
@@ -39,6 +39,8 @@ export class BrowserStore {
       CREATE TABLE IF NOT EXISTS playlist (day VARCHAR NOT NULL, video VARCHAR NOT NULL, url VARCHAR NOT NULL, added BIGINT NOT NULL, title VARCHAR, channel VARCHAR, channel_url VARCHAR, duration INTEGER, views BIGINT, published VARCHAR, PRIMARY KEY (day, video));
       ALTER TABLE playlist ADD COLUMN IF NOT EXISTS watched BIGINT;
       ALTER TABLE playlist ADD COLUMN IF NOT EXISTS position DOUBLE;
+      ALTER TABLE playlist ADD COLUMN IF NOT EXISTS youtube BOOLEAN DEFAULT false;
+      CREATE TABLE IF NOT EXISTS youtube_remove (video VARCHAR PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS permissions (origin VARCHAR PRIMARY KEY, notifications BOOLEAN);
       CREATE TABLE IF NOT EXISTS unblocked (host VARCHAR PRIMARY KEY, since BIGINT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions (win VARCHAR PRIMARY KEY, tabs VARCHAR NOT NULL, here INTEGER NOT NULL DEFAULT 0, updated BIGINT NOT NULL);
@@ -272,7 +274,40 @@ export class BrowserStore {
   }
 
   removeFromPlaylist(day, video) {
+    const onYouTube = this.db.all("SELECT 1 FROM playlist WHERE video = ? AND youtube LIMIT 1", video).length > 0;
     this.db.run("DELETE FROM playlist WHERE day = ? AND video = ?", day, video);
+    // (Gone from every day: from YouTube's playlist too, next time it's synced.)
+    if (onYouTube && !this.db.all("SELECT 1 FROM playlist WHERE video = ? LIMIT 1", video).length) {
+      this.db.run("INSERT INTO youtube_remove VALUES (?) ON CONFLICT DO NOTHING", video);
+    }
+  }
+
+  // The playlist on YouTube (a playlist of yours there, "Watch": youtube.js): what's to be done
+  // there, each video once, the first added first (YouTube's in the order they're added).
+  youtubePending() {
+    const add = this.db.all(`SELECT video, min(added) AS added FROM playlist GROUP BY video
+      HAVING NOT bool_or(coalesce(youtube, false)) ORDER BY min(added)`).map((r) => r.video);
+    const remove = this.db.all("SELECT video FROM youtube_remove").map((r) => r.video);
+    return { add, remove };
+  }
+  /** `video` added to YouTube's playlist (`on`), or (false) not there: all again (another list). */
+  setOnYouTube(video, on) {
+    this.db.run("UPDATE playlist SET youtube = ? WHERE video = ?", on, video);
+  }
+  /** All to be added to YouTube's playlist again (it's a new one); none to take away. */
+  forgetYouTube() {
+    this.db.run("UPDATE playlist SET youtube = false");
+    this.db.run("DELETE FROM youtube_remove");
+  }
+  /** `video` taken off YouTube's playlist. */
+  removedFromYouTube(video) {
+    this.db.run("DELETE FROM youtube_remove WHERE video = ?", video);
+  }
+  /** The playlist's videos whose title or channel has `q` (each once: its latest day), the latest first. */
+  searchPlaylist(q, limit = 200) {
+    const like = `%${String(q).replace(/[\\%_]/g, (c) => "\\" + c)}%`;
+    return this.db.all(`SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY video ORDER BY day DESC) AS n FROM playlist
+      WHERE title ILIKE ? ESCAPE '\\' OR channel ILIKE ? ESCAPE '\\') WHERE n = 1 ORDER BY added DESC LIMIT ?`, like, like, limit);
   }
 
   // ---------------------------------------------------------------- sessions
