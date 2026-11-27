@@ -164,6 +164,8 @@ export function createServer({ profile = {}, open = null, float = null }) {
     onChange: (changed = []) => windows.forEach((w) => w.send({ userscripts: true, reload: changed })),
   });
   let youtubeClaim = null, youtubeError = null; // (the playlist on YouTube: who's syncing it, how it went)
+  // (Videos added before their move to the top was sure (YouTube's answer: 2): all put in order once.)
+  if (!incognito && kept && store.settings().youtubeOrderedAs !== 2) store.setSettings({ youtubeOrdered: false, youtubeOrderedAs: 2 });
   const toldPlaylist = (m) => {
     for (const w of windows.values()) w.send({ playlist: m });
   };
