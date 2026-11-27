@@ -275,8 +275,13 @@ function renderTabs() {
   state.tabs.forEach((t, i) => {
     if (tabsEl.children[i] !== t.el) tabsEl.insertBefore(t.el, tabsEl.children[i] ?? null);
   });
-  const narrow = tabsEl.clientWidth / Math.max(1, state.tabs.length) < 90;
-  for (const t of state.tabs) t.el.classList.toggle("narrow", narrow);
+  // (Crowded, a tab's width each: under 110 px, the close button the shown tab's only, its room
+  // the title's; under 56, no title, its icon alone.)
+  const each = tabsEl.clientWidth / Math.max(1, state.tabs.length);
+  for (const t of state.tabs) {
+    t.el.classList.toggle("compact", each < 110);
+    t.el.classList.toggle("narrow", each < 56);
+  }
 }
 
 function updateTabElement(tab, el = tab.el) {
