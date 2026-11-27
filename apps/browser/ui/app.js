@@ -517,7 +517,10 @@ function renderTabs() {
   renderPageButtons();
   // (Crowded, a tab's width each: under 110 px, the close button the shown tab's only, its room
   // the title's; under 56, no title, its icon alone.)
-  const each = tabsEl.clientWidth / Math.max(1, strip.length);
+  // (The room they could have: the strip's and the free room after it (the spacer's), not the
+  // strip's alone, which is as wide as its tabs: narrow once (a window opening tiny), they stayed so.)
+  const room = tabsEl.clientWidth + ($("#toolbar .spacer")?.offsetWidth ?? 0);
+  const each = room / Math.max(1, strip.length);
   for (const t of strip) {
     t.el.classList.toggle("compact", each < 110);
     t.el.classList.toggle("narrow", each < 56);
@@ -2579,6 +2582,7 @@ async function start() {
   new MutationObserver(() => post("/api/window-title", { id: WINDOW_ID, title: document.title }).catch(() => {}))
     .observe(document.head, { childList: true, characterData: true, subtree: true });
   new ResizeObserver(renderTabs).observe(tabsEl);
+  new ResizeObserver(renderTabs).observe($("#toolbar")); // (the window wider: the tabs' room, though the strip's not changed)
   new ResizeObserver(fitBar).observe($("#bookmarks-bar"));
   tooltips();
   ready();
