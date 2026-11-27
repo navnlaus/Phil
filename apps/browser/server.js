@@ -490,7 +490,7 @@ export function createServer({ profile = {}, open = null, float = null }) {
         case "POST /api/tab-float": { // {title, icon, grab}: a tab dragged out: floating; {label}: what it says; {end: true}: let go
           const b = await body();
           if (b.end) endFloat();
-          else if (b.label !== undefined) floating?.send?.({ label: String(b.label) });
+          else if (b.title === undefined && b.label !== undefined) floating?.send?.({ label: String(b.label) }); // (what it says, only)
           else startFloat(b);
           return json({ ok: true });
         }

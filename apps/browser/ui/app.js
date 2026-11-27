@@ -407,9 +407,8 @@ function dragTab(tab, e) {
       }).catch(() => {});
     }
     if (!out && over) (over = false), post("/api/tab-over", { id: WINDOW_ID, end: true }).catch(() => {});
-    if (stripTabs().length > 1 || over) float(out);
-    else float(false);
-    away = (stripTabs().length > 1 && (ev.clientY > strip.bottom + 40 || out)) || (out && over);
+    float(out); // (a window's only tab too: it may go to another window)
+    away = (stripTabs().length > 1 && ev.clientY > strip.bottom + 40) || out;
     ghost.classList.toggle("away", away);
     if (away) {
       ghost.dataset.label ??= "New window";

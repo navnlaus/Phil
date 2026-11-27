@@ -98,7 +98,7 @@ export async function windowAtPointer() {
   if (!Array.isArray(clients) || !cursor || !Array.isArray(monitors)) return null;
   const shown = new Set(monitors.flatMap((m) => [m.activeWorkspace?.id, m.specialWorkspace?.id]).filter((id) => id));
   const under = clients
-    .filter((c) => c.mapped !== false && !c.hidden && shown.has(c.workspace?.id))
+    .filter((c) => c.mapped !== false && !c.hidden && shown.has(c.workspace?.id) && c.class !== "phil-tab-drag") // (not a dragged tab's own, always under it)
     .filter((c) => cursor.x >= c.at[0] && cursor.y >= c.at[1] && cursor.x < c.at[0] + c.size[0] && cursor.y < c.at[1] + c.size[1]);
   under.sort((a, b) => (b.floating - a.floating) || (a.focusHistoryID - b.focusHistoryID));
   const c = under[0];
