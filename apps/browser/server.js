@@ -23,7 +23,7 @@
 //   GET    /api/downloads           {downloads}; DELETE: the finished ones forgotten
 //   POST   /api/open                {path}: a file, in its program; {path, folder: true}: its folder, in phil
 //   POST   /api/choose              {mode: open | multiple | folder | save, name}: {paths} (phil's chooser)
-//   POST   /api/window              {private, url}: a new window
+//   POST   /api/window              {private, url}: a new window (this engine's)
 //   GET    /api/print-path?title=   where a page printed (to a PDF) goes
 //   POST   /api/import-brave        Brave's bookmarks and history taken in: {bookmarks, pages}
 //   POST   /api/playlist            {url}: a YouTube video added to today's (what's known of it found out after)
@@ -61,7 +61,7 @@ const home = () => Deno.env.get("HOME") ?? "/";
 const cacheDir = () => join(Deno.env.get("XDG_CACHE_HOME") || join(home(), ".cache"), "phil", "browser");
 const runtimeDir = () => join(Deno.env.get("XDG_RUNTIME_DIR") || "/tmp", "phil");
 
-export function createServer({ profile = {} }) {
+export function createServer({ profile = {}, open = null }) {
   const incognito = !!profile.incognito;
   // (Another engine with it open already: one in memory, for this engine's windows.)
   let store, kept = !incognito;
@@ -322,8 +322,11 @@ export function createServer({ profile = {} }) {
           return json({ paths: await choose(mode, name, incognito) });
         }
         case "POST /api/window": {
+          // (By this engine: this window's, its profile with it. Not the command, which goes to the
+          // newest engine, another after an install, its browser kept from this one's profile.)
           const { private: p, url: page } = await body();
-          spawn(engineCommand()[0], [...engineCommand().slice(1), "browser", ...(incognito ? ["--incognito"] : []), ...(p ? ["--private"] : []), ...(page ? [String(page)] : [])]);
+          if (open) open({ app: "browser", urls: page ? [String(page)] : [], private: !!p });
+          else spawn(engineCommand()[0], [...engineCommand().slice(1), "browser", ...(incognito ? ["--incognito"] : []), ...(p ? ["--private"] : []), ...(page ? [String(page)] : [])]);
           return json({ ok: true });
         }
         case "GET /api/print-path": {

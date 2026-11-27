@@ -20,12 +20,15 @@ async function start({ profile, controlSocket, tls }) {
   const quit = () => self.postMessage({ quit: true });
   // A new engine in this one's place, opening `request`'s window (phil's Preferences: Restart engine).
   const restart = controlSocket ? (request) => self.postMessage({ control: { restart: request } }) : null;
+  // A window opened by this engine, its own (not by the command: that's the newest engine's, which
+  // may be another, after an install: its own salir, a profile of its own).
+  const open = (request) => self.postMessage({ control: { open: request } });
   watchThemes();
   // Every app's server, then a listening port for each.
   const apps = {};
   await Promise.all(Object.entries(APPS).filter(([, app]) => app.server).map(async ([name, app]) => {
     const mod = await app.server();
-    apps[name] = { uiDir: mod.UI_DIR, server: await mod.createServer({ profile, quit, restart, controlSocket }) };
+    apps[name] = { uiDir: mod.UI_DIR, server: await mod.createServer({ profile, quit, restart, open, controlSocket }) };
   }));
   const urls = {};
   await Promise.all(Object.keys(apps).map(async (name) => (urls[name] = await serve(name, apps, { token, quit, tls }))));

@@ -201,6 +201,9 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
       trace(`window ${event.closed} closed`);
       if (windows.size > 0) return;
       if (!keepRunning || retiring) return void stop();
+      // (On a profile of its own for now, the real one another's then: let go at once, so the next
+      // window has the real one if it's free by then, its logins.)
+      if (!ephemeral && profile !== ownProfile) return void session?.send({ quit: true });
       clearTimeout(idleTimer);
       idleTimer = setTimeout(() => windows.size === 0 && session?.send({ quit: true }), IDLE_MS);
     } else if (event.message) {

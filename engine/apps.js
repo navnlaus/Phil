@@ -21,7 +21,7 @@
 //                cleanUp(profile)  optional, when the engine exits
 //   server.js  Runs in the engine's server worker (an app may have none, like
 //              phil-editor). Exports UI_DIR (its ui/ folder, served at / and
-//              /ui/) and createServer({ profile, quit, controlSocket }),
+//              /ui/) and createServer({ profile, quit, restart, open, controlSocket }),
 //              resolving to { handle(req, url) => Response | null, port?,
 //              control? }. The engine has checked the session (and a
 //              WebSocket's origin) before handle() sees a request.
