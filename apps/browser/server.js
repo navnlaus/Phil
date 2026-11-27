@@ -68,8 +68,21 @@ export function createServer({ profile = {}, open = null, float = null }) {
   const incognito = !!profile.incognito;
   // (Another engine with it open already: one in memory, for this engine's windows.)
   let store, kept = !incognito;
+  // (Another engine with it: waited for a moment first (one retiring lets it go as its last
+  // window closes), then one in memory meanwhile.)
+  const openStore = () => {
+    for (let i = 0;; i++) {
+      try {
+        return new BrowserStore(undefined, { memory: incognito });
+      } catch (err) {
+        if (incognito || i >= 12) throw err;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+      }
+    }
+  };
   try {
-    store = new BrowserStore(undefined, { memory: incognito });
+    store = openStore();
+    store.checkpoint?.();
   } catch (err) {
     console.error(`browser: ${err.message}; history and bookmarks aren't kept in this engine till it's free`);
     store = new BrowserStore(undefined, { memory: true });
@@ -155,8 +168,22 @@ export function createServer({ profile = {}, open = null, float = null }) {
   };
   // A window gone: its tabs forgotten if it was closed on its own (others still open a moment
   // later); kept if it was the last (the browser closed, or the session ending: all at once).
+  // Retiring (a newer phil installed, `phil-engine --retire`): the store let go as soon as no
+  // window of this engine's needs it (an engine stays for its music, downloads: it held it, and
+  // the next browser had an empty playlist, its additions lost), the newer engine's from then on.
+  let retiring = false;
+  const letGo = () => {
+    if (!kept || windows.size) return;
+    kept = false;
+    try {
+      store.close();
+    } catch { /* closed */ }
+    store = new BrowserStore(undefined, { memory: true });
+    console.error("browser: retiring: its store let go (a newer engine's)");
+  };
   const windowGone = (id) => {
     if (!windows.delete(id)) return;
+    if (retiring && !windows.size) letGo();
     setTimeout(() => {
       if ([...windows.values()].some((w) => !w.private)) store.forgetSession(id);
     }, 3000);
@@ -543,7 +570,12 @@ export function createServer({ profile = {}, open = null, float = null }) {
       return null;
     },
     // `browser URL` with a window open: the addresses in new tabs of the one last used (not a private one).
-    control(message) {
+    /** A newer engine's taking over: the store let go once no window here needs it (letGo). */
+    retire() {
+      retiring = true;
+      letGo();
+    },
+        control(message) {
       // (Cookies to keep, `browser --brave-cookies SITE`'s: a window's page gives them to the browser.)
       if (Array.isArray(message.setCookies)) {
         const w = [...windows.values()].filter((w) => !w.private).sort((a, b) => b.focused - a.focused)[0];

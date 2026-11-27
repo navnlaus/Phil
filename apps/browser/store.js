@@ -340,7 +340,16 @@ export class BrowserStore {
     return { bookmarks: added, pages };
   }
 
+  /** Its log (the WAL) put into the file: all it holds in it, the log empty (closed or not, as
+   *  phil's engine often isn't, it'd otherwise grow, and be read again at each start). */
+  checkpoint() {
+    try {
+      this.db.exec("CHECKPOINT");
+    } catch { /* busy: next time */ }
+  }
+
   close() {
+    this.checkpoint();
     this.db.close();
   }
 }
