@@ -2222,7 +2222,7 @@ async function aiPage(tab) {
       <label title="Chat, nothing said: this said to it, unseen (empty: nothing: the model's chat may answer again)">Continue with <input class="o-cont" spellcheck="false"></label>
       <label title="How random (empty: the model's own)">Temperature <input class="o-temp" type="number" step="0.1" min="0" max="2"></label>
       <label title="How much of the context it reads, in tokens (empty: the model's own)">Context <input class="o-ctx" type="number" step="1024" min="512"></label>
-      <label title="The text's font (the context's, what you say); empty: monospace">Font <input class="o-font" list="ai-fonts" spellcheck="false" placeholder="monospace"><datalist id="ai-fonts"></datalist></label>
+      <label title="The text's font (the context's, what you say); empty: monospace">Font <select class="o-font"><option value="">Monospace</option><option value="sans-serif">Sans-serif</option><option value="serif">Serif</option></select></label>
       <label title="The text's size, px">Size <input class="o-size" type="number" step="1" min="8" max="40" placeholder="14"></label>
     </div>
     <textarea class="ctx" spellcheck="false" placeholder="The context: what the model goes on from. Edit it as you like."></textarea>
@@ -2248,15 +2248,22 @@ async function aiPage(tab) {
   // (Its text's font and size: the context's and what you say's, as they're changed.)
   const font = () => {
     for (const el of [ctx, say]) {
-      el.style.fontFamily = o.font ? `"${o.font.replace(/"/g, "")}", monospace` : "";
+      el.style.fontFamily = !o.font ? "" : /^(sans-serif|serif)$/.test(o.font) ? o.font : `"${o.font.replace(/"/g, "")}", monospace`;
       el.style.fontSize = o.fontSize ? `${o.fontSize}px` : "";
     }
   };
-  opt(".o-font", "font", (el) => el.value.trim(), (el, v) => (el.value = v ?? ""));
+  opt(".o-font", "font", (el) => el.value, (el, v) => (el.value = v ?? ""));
   opt(".o-size", "fontSize", (el) => (el.value === "" ? null : Number(el.value)), (el, v) => (el.value = v ?? ""));
-  for (const c of [".o-font", ".o-size"]) $(c, page).addEventListener("input", () => ($(c, page).dispatchEvent(new Event("change")), font()));
+  $(".o-size", page).addEventListener("input", () => $(".o-size", page).dispatchEvent(new Event("change")));
+  for (const c of [".o-font", ".o-size"]) $(c, page).addEventListener("change", font);
   font();
-  api("/api/fonts").then(({ fonts = [] }) => ($("#ai-fonts", page).innerHTML = fonts.map((f) => `<option value="${esc(f)}">`).join(""))).catch(() => {});
+  // (The desktop's fonts, each shown in itself.)
+  api("/api/fonts").then(({ fonts = [] }) => {
+    const box = $(".o-font", page);
+    for (const f of fonts) box.append(Object.assign(document.createElement("option"), { value: f, textContent: f, style: `font-family: "${f.replace(/"/g, "")}"` }));
+    box.value = o.font ?? "";
+    if (box.value !== (o.font ?? "")) box.value = ""; // (one no longer installed)
+  }).catch(() => {});
   const think = $(".ai-think", page), thought = $(".ai-think pre", page);
   // (The window's: kept with its tabs (keepSession), a private window's or incognito's nowhere.)
   state.ai.open = true;
@@ -2274,6 +2281,18 @@ async function aiPage(tab) {
   if (model) sel.value = model;
   state.ai.model = sel.value;
   if (error) said.textContent = error;
+  // (The model's defaults, shown where nothing's set: what's used.)
+  const defaults = async () => {
+    if (!sel.value) return;
+    const d = await api(`/api/ai/defaults?model=${encodeURIComponent(sel.value)}`).catch(() => null);
+    if (!d || !page.isConnected) return;
+    $(".o-temp", page).placeholder = String(d.temperature);
+    $(".o-ctx", page).placeholder = String(d.numCtx);
+    $(".o-ctx", page).title = `How much of the context it reads, in tokens (empty: ${d.numCtx}, the model's own${d.maxCtx ? `; the most it can: ${d.maxCtx}` : ""})`;
+    if (d.maxCtx) $(".o-ctx", page).max = d.maxCtx;
+  };
+  sel.addEventListener("change", defaults);
+  defaults();
   let running = null;
   stop.addEventListener("click", () => running?.abort());
   // (What's loaded, and how much GPU memory it takes: Unload, all of them freed.)

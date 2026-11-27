@@ -417,10 +417,10 @@ export function createServer({ profile = {}, open = null, float = null, restart 
         }
         // The AI page (ui/app.js aiPage): Ollama's (http://127.0.0.1:11434, or $OLLAMA_HOST) models,
         // and a context continued (its text, raw: the model goes on from it, a stream of its words).
-        case "GET /api/fonts": { // the desktop's font families (fontconfig's)
-          const out = await new Deno.Command("fc-list", { args: [":", "family"], stdout: "piped", stderr: "null" }).output().catch(() => null);
+        case "GET /api/fonts": { // the desktop's font families that can write text (fontconfig's: English, not symbols)
+          const out = await new Deno.Command("fc-list", { args: [":lang=en", "family"], stdout: "piped", stderr: "null" }).output().catch(() => null);
           const fonts = new Set();
-          for (const l of new TextDecoder().decode(out?.stdout ?? new Uint8Array()).split("\n")) if (l.trim()) fonts.add(l.split(",")[0].trim());
+          for (const l of new TextDecoder().decode(out?.stdout ?? new Uint8Array()).split("\n")) if (l.trim() && !/dingbat|symbol|emoji|icon|awesome|math|wingding|webding/i.test(l)) fonts.add(l.split(",")[0].trim());
           return json({ fonts: [...fonts].sort((a, b) => a.localeCompare(b)) });
         }
         // (Models Ollama has loaded, their memory (GPU's: size_vram); one unloaded: its memory freed.)
@@ -435,6 +435,15 @@ export function createServer({ profile = {}, open = null, float = null, restart 
           if (!r.ok) throw httpError(502, `Ollama: ${(await r.text?.().catch(() => "")) || r.statusText}`);
           await r.body?.cancel();
           return json({ ok: true });
+        }
+        // (A model's own defaults, what's used when it's not told otherwise: its Modelfile's, else
+        // Ollama's (temperature 0.8; context $OLLAMA_CONTEXT_LENGTH, else 4096); the most it can read.)
+        case "GET /api/ai/defaults": {
+          const r = await fetch(`${ollama()}/api/show`, { method: "POST", body: JSON.stringify({ model: url.searchParams.get("model") ?? "" }), signal: AbortSignal.timeout(5000) }).catch(() => null);
+          const d = r?.ok ? await r.json() : {};
+          const param = (k) => Number(new RegExp(`^${k}\\s+(\\S+)`, "m").exec(d.parameters ?? "")?.[1]) || null;
+          const max = Object.entries(d.model_info ?? {}).find(([k]) => k.endsWith(".context_length"))?.[1] ?? null;
+          return json({ temperature: param("temperature") ?? 0.8, numCtx: param("num_ctx") ?? (Number(Deno.env.get("OLLAMA_CONTEXT_LENGTH")) || 4096), maxCtx: max });
         }
         case "GET /api/ai/models": {
           const r = await fetch(`${ollama()}/api/tags`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
