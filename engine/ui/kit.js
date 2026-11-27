@@ -5,6 +5,31 @@
  * returns to that app instead of closing the window.
  */
 const embedId = new URLSearchParams(location.search).get("embedded");
+
+// The session's cookie lost (a window's cookies gone, once: every request refused, the page empty):
+// set again (its server's token, as the window opened with it: the page has it, engine/server.js),
+// the request refused done again, once. (Its live connections, EventSource's, reconnect by themselves.)
+const sessionToken = document.querySelector('meta[name="phil-session"]')?.getAttribute("content");
+if (sessionToken) {
+  const nativeFetch = globalThis.fetch;
+  let healing = null;
+  const heal = () => (healing ??= nativeFetch(`/?token=${encodeURIComponent(sessionToken)}`, { redirect: "manual", credentials: "same-origin" })
+    .then(() => console.warn("phil: the session's cookie was gone: set again"), () => {})
+    .finally(() => setTimeout(() => (healing = null), 2000)));
+  const own = (input) => {
+    try {
+      return new URL(input instanceof Request ? input.url : String(input), location.href).origin === location.origin;
+    } catch {
+      return false;
+    }
+  };
+  globalThis.fetch = async function fetch(input, init) {
+    const res = await nativeFetch(input, init);
+    if (res.status !== 403 || !own(input) || input instanceof Request) return res;
+    await heal();
+    return nativeFetch(input, init);
+  };
+}
 export const embedded = globalThis.parent !== globalThis && !!embedId;
 
 // Shown in phil: its terminal's keys go to it, wherever the keyboard is here too: Ctrl+` (the key

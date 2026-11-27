@@ -132,6 +132,17 @@ function serve(name, apps, { token, quit, tls }) {
       quit();
       return json({ ok: true });
     }
+    // (An app's page, its session in it (kit.js): its cookie lost (it was: all of a window's, once),
+    // its page has it set again, not every request of its refused till it's restarted.)
+    if (req.method === "GET" && url.pathname === "/") {
+      return route(req, url, apps[name]).then(async (res) => {
+        if (!res.ok || !(res.headers.get("content-type") ?? "").includes("html")) return res;
+        const html = (await res.text()).replace(/<head>/i, `<head>\n  <meta name="phil-session" content="${token}">`);
+        const headers = new Headers(res.headers);
+        headers.delete("content-length");
+        return new Response(html, { status: res.status, headers });
+      });
+    }
     return route(req, url, apps[name]);
   }
 
