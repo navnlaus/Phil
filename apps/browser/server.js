@@ -412,7 +412,9 @@ export function createServer({ profile = {}, open = null, float = null, restart 
         }
         case "GET /api/version": { // what's running and what's installed: phil's (its commit) and salir's (its build's folder)
           const phil = await buildInfo();
-          const installed = await Deno.stat(Deno.execPath()).then((s) => s.mtime?.getTime() ?? 0, () => 0);
+          // (The file it's run from, as installed now: replaced by an install, its own path says
+          // "… (deleted)", the new one's at the path without it.)
+          const installed = await Deno.stat(Deno.execPath().replace(/ \(deleted\)$/, "")).then((s) => s.mtime?.getTime() ?? 0, () => 0);
           const compiled = !/\/deno$/.test(Deno.execPath());
           // (This engine's salir: its child running --control; its build: its program's folder.)
           // (Through ps and readlink: Deno reads /proc only with every permission, which phil's
