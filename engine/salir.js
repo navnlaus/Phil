@@ -78,17 +78,29 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
   const { promise: done, resolve: finish } = Promise.withResolvers();
 
   // salir, started when the first window opens (and again if it went).
-  function start() {
-    if (session) return Promise.resolve(session);
+  // (`forBrowser`: the window it's started for is the browser's: the profile's logins matter to
+  // it. Another app's: a temporary profile, unasked, if another salir has it.)
+  let temporary = false, told = false;
+  function start(forBrowser = false) {
+    if (session) {
+      // (Started for another app on a temporary profile, the browser now: said why it has no logins.)
+      if (forBrowser && temporary && !told) {
+        told = true;
+        new Deno.Command("notify-send", { args: ["--app-name", "phil", "--", "This browser window has a temporary profile", "An older phil still has your browser profile (logins) open. Close all phil windows and open the browser again to have it."], stdin: "null", stdout: "null", stderr: "null" }).spawn();
+      }
+      return Promise.resolve(session);
+    }
     starting ??= (async () => {
       await Deno.mkdir(tempDir, { recursive: true, mode: 0o700 });
       // The profile in use by another engine's salir (one retired, its windows still open; or one
       // started at the same moment): a profile of its own then, for this run.
       profile = ownProfile;
       const holder = ephemeral ? null : await inUse(ownProfile);
-      if (holder && await askToClose(holder)) await closeHolder(holder);
+      if (holder && forBrowser && await askToClose(holder)) await closeHolder(holder);
       if (!ephemeral && await inUse(ownProfile)) {
         profile = join(tempDir, "profile");
+        temporary = true;
+        told = forBrowser; // (asked already)
         trace("profile in use by another salir: a temporary one");
       }
       await Deno.mkdir(profile, { recursive: true, mode: 0o700 }).catch(() => {});
@@ -271,7 +283,7 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
       if (stopped) return;
       let s;
       try {
-        s = await start();
+        s = await start(/^phil-browser/.test(appId)); // (the browser's: its logins in the profile)
       } catch (err) {
         return console.error(`${name}: couldn't start salir (${program}): ${err.message}`);
       }
