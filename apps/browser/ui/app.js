@@ -63,7 +63,7 @@ const state = {
 
 // ---------------------------------------------------------------- addresses
 
-const INTERNAL = { newtab: "", history: "browser:history", bookmarks: "browser:bookmarks", downloads: "browser:downloads", settings: "browser:settings", playlist: "browser:playlist", load: "browser:load", userscripts: "browser:userscripts", sessions: "browser:sessions", passwords: "browser:passwords" };
+const INTERNAL = { newtab: "", history: "browser:history", bookmarks: "browser:bookmarks", downloads: "browser:downloads", settings: "browser:settings", playlist: "browser:playlist", load: "browser:load", userscripts: "browser:userscripts", sessions: "browser:sessions", passwords: "browser:passwords", ai: "browser:ai" };
 const internalOf = (url) => (url === "" ? "newtab" : Object.entries(INTERNAL).find(([, v]) => v && v === url)?.[0] ?? null);
 
 /** What's typed, as an address (a search's if it isn't one). */
@@ -193,9 +193,10 @@ function show(tab) {
   if (tab.box) tab.box.hidden = internal;
   leavePage?.(); // (what the page shown was doing, stopped: its connections)
   leavePage = null;
-  // (A playlist tab's own page; one gone, or its tab gone elsewhere, dropped.)
-  for (const t of state.tabs) if (t.page && internalOf(t.url) !== "playlist") t.page.remove(), (t.page = null);
-  page = internal && internalOf(tab.url) === "playlist" ? playlistSection(tab) : mainPage;
+  // (A page of its own (the playlist's, the AI's: kept as it's left, its player, its answer
+  // coming); one gone, or its tab gone elsewhere, dropped.)
+  for (const t of state.tabs) if (t.page && !OWN_PAGES.has(internalOf(t.url))) t.page.remove(), (t.page = null);
+  page = internal && OWN_PAGES.has(internalOf(tab.url)) ? playlistSection(tab) : mainPage;
   const kept = new Set(state.tabs.map((t) => t.page).filter(Boolean));
   for (const el of $$(".page-own")) if (!kept.has(el)) el.remove();
   for (const el of [mainPage, ...kept]) el.hidden = !internal || el !== page;
@@ -541,8 +542,8 @@ function renderTabs() {
 // when another tab's shown: the playlist's player as it's left; Settings' pinnedPages, the
 // playlist's and Downloads' at first); the others' only while open: closed when another tab's
 // shown. Any pinned or unpinned from its button's menu.
-const PAGES = ["history", "bookmarks", "passwords", "settings", "userscripts", "sessions", "load", "playlist", "downloads"]; // (the buttons' order)
-const PAGE_ICONS = { history: "clock", bookmarks: "bookmark", passwords: "key-round", settings: "settings", userscripts: "code", sessions: "lock", load: "activity", playlist: "list-video", downloads: "download" };
+const PAGES = ["history", "bookmarks", "passwords", "settings", "userscripts", "sessions", "load", "ai", "playlist", "downloads"]; // (the buttons' order)
+const PAGE_ICONS = { ai: "bot", history: "clock", bookmarks: "bookmark", passwords: "key-round", settings: "settings", userscripts: "code", sessions: "lock", load: "activity", playlist: "list-video", downloads: "download" };
 const pinned = (name) => (state.settings.pinnedPages ?? ["playlist", "downloads"]).includes(name);
 function pin(name, on) {
   const now = (state.settings.pinnedPages ?? ["playlist", "downloads"]).filter((n) => n !== name);
@@ -627,7 +628,7 @@ function updateTabElement(tab, el = tab.el) {
   mark.title = quiet ? (tab.muted ? "Muted: click to unmute" : `Volume ${tab.volume}%: click for full volume (the wheel over the tab: up, down)`) : "";
 }
 
-const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downloads: "Downloads", settings: "Settings", playlist: "Playlist", load: "System load", userscripts: "Userscripts", sessions: "Sessions", passwords: "Passwords" })[internalOf(tab.url)] ?? "New tab";
+const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downloads: "Downloads", settings: "Settings", playlist: "Playlist", load: "System load", userscripts: "Userscripts", sessions: "Sessions", passwords: "Passwords", ai: "AI" })[internalOf(tab.url)] ?? "New tab";
 
 // ---------------------------------------------------------------- what the web views tell
 
@@ -1034,6 +1035,7 @@ function mainMenu(x, y) {
     { label: "Downloads", key: "Ctrl+J", icon: "download", run: () => openInternal("downloads") },
     ...(keepsPlaylist() ? [{ label: "Playlist", icon: "list-video", run: () => openInternal("playlist") }] : []),
     { label: "System load", icon: "activity", run: () => openInternal("load") },
+    { label: "AI", icon: "bot", run: () => openInternal("ai") },
     { label: "Userscripts", icon: "code", run: () => openInternal("userscripts") },
     { label: "Sessions (saved, encrypted)", icon: "lock", run: () => openInternal("sessions") },
     null,
@@ -1918,6 +1920,9 @@ const agoText = (ymd) => {
 // page each; or those searched for, any day's): a video clicked opens on YouTube, in the playlist
 // kept there ("Watch", yours, private, newest first too: youtube.js), at its place: YouTube's next
 // the one after it here. Watched or not: each card's checkbox (and a video's page visited).
+// The browser's pages kept as they're left (their own section each, not the shared one).
+const OWN_PAGES = new Set(["playlist", "ai"]);
+
 function playlistSection(tab) {
   if (!tab.page) {
     tab.page = document.createElement("section");
@@ -2174,6 +2179,73 @@ async function versionRow() {
     post("/api/restart", {}).catch((err) => notice(`It couldn't restart: ${err.message}`));
   });
   box.insertBefore(row, $(".hint.wide", box));
+}
+
+// ---------------------------------------------------------------- AI
+
+// An AI page (Ollama's models, here): the context, a text of its own, edited as you like; below
+// it, what to say (Enter: said, "User: …" added, the model's answer after "Assistant:"; nothing:
+// the model just goes on from the context, as it's been edited). The model's words streamed in as
+// they come; Stop. The model and the context kept (settings).
+async function aiPage(tab) {
+  const page = playlistSection(tab);
+  if ($(".ai-page", page)) return;
+  page.innerHTML = `<div class="bp ai-page"><h1>AI <span class="grow"></span><select class="model" title="The model (Ollama's)"></select>
+      <button class="stop" hidden>Stop</button></h1>
+    <textarea class="ctx" spellcheck="false" placeholder="The context: what the model goes on from. Edit it as you like."></textarea>
+    <div class="ai-say"><input class="say" placeholder="Say something (Enter); nothing: the model goes on" spellcheck="true"><span class="ai-said"></span></div></div>`;
+  const ctx = $(".ctx", page), say = $(".say", page), sel = $(".model", page), stop = $(".stop", page), said = $(".ai-said", page);
+  ctx.value = state.settings.aiContext ?? "";
+  let saving = 0;
+  const keep = () => {
+    clearTimeout(saving);
+    saving = setTimeout(() => put("/api/settings", { aiContext: (state.settings.aiContext = ctx.value) }).catch(() => {}), 600);
+  };
+  ctx.addEventListener("input", keep);
+  sel.addEventListener("change", () => put("/api/settings", { aiModel: (state.settings.aiModel = sel.value) }).catch(() => {}));
+  const { models = [], error } = await api("/api/ai/models").catch((err) => ({ error: err.message }));
+  sel.innerHTML = models.map((m) => `<option>${esc(m)}</option>`).join("") || `<option value="">No models</option>`;
+  if (models.includes(state.settings.aiModel)) sel.value = state.settings.aiModel;
+  said.textContent = error ?? "";
+  let running = null;
+  stop.addEventListener("click", () => running?.abort());
+  say.addEventListener("keydown", async (e) => {
+    if (e.key !== "Enter" || e.shiftKey || running) return;
+    e.preventDefault();
+    if (!sel.value) return void (said.textContent = "No model: Ollama's (ollama pull <model>).");
+    const text = say.value.trim();
+    // (Something said: its turn, then the model's; nothing: on from the context as it is.)
+    if (text) ctx.value += `${ctx.value && !ctx.value.endsWith("\n") ? "\n\n" : ctx.value ? "\n" : ""}User: ${text}\n\nAssistant: `;
+    say.value = "";
+    keep();
+    running = new AbortController();
+    Object.assign(stop, { hidden: false });
+    ctx.readOnly = true;
+    said.textContent = "…";
+    try {
+      const res = await fetch("/api/ai/generate", { method: "POST", headers: { "content-type": "application/json" }, signal: running.signal,
+        body: JSON.stringify({ model: sel.value, prompt: ctx.value, stop: ["\nUser:"] }) });
+      if (!res.ok) throw new Error((await res.text()) || res.statusText);
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      said.textContent = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const atEnd = ctx.scrollTop + ctx.clientHeight >= ctx.scrollHeight - 30;
+        ctx.value += value;
+        if (atEnd) ctx.scrollTop = ctx.scrollHeight;
+      }
+    } catch (err) {
+      if (err.name !== "AbortError") said.textContent = err.message;
+    }
+    running = null;
+    stop.hidden = true;
+    ctx.readOnly = false;
+    keep();
+    if (state.here === tab) say.focus();
+  });
+  ctx.scrollTop = ctx.scrollHeight;
+  say.focus();
 }
 
 // ---------------------------------------------------------------- passwords
@@ -2447,7 +2519,7 @@ function systemLoadPage() {
 function renderPage(tab) {
   const name = internalOf(tab.url) ?? "newtab";
   page.dataset.page = name;
-  ({ newtab: newTabPage, history: historyPage, bookmarks: bookmarksPage, downloads: downloadsPage, settings: settingsPage, playlist: playlistPage, load: systemLoadPage, userscripts: userscriptsPage, sessions: sessionsPage, passwords: passwordsPage })[name](tab);
+  ({ newtab: newTabPage, history: historyPage, bookmarks: bookmarksPage, downloads: downloadsPage, settings: settingsPage, playlist: playlistPage, load: systemLoadPage, userscripts: userscriptsPage, sessions: sessionsPage, passwords: passwordsPage, ai: aiPage })[name](tab);
 }
 
 // A new tab: the playlist's three latest not watched yet (if this window keeps one), what phil's

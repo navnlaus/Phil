@@ -16,7 +16,7 @@ export const SEARCH_ENGINES = {
   kagi: { name: "Kagi", url: "https://kagi.com/search?q=%s" },
 };
 
-const DEFAULTS = { search: "duckduckgo", home: "", blockAds: true, bookmarksBar: "always", suggest: true, imported: false, pinnedPages: ["playlist", "downloads"], userscriptsOff: [], userscriptsSeeded: {}, youtubeList: null, youtubeOrdered: false }; // (bookmarksBar: always, newtab, never; pinnedPages: the browser's pages whose buttons are always in the toolbar; userscriptsOff: the scripts switched off, by file; userscriptsSeeded: phil's put in the folder, name -> its fingerprint, userscripts.js)
+const DEFAULTS = { search: "duckduckgo", home: "", blockAds: true, bookmarksBar: "always", suggest: true, imported: false, pinnedPages: ["playlist", "downloads"], userscriptsOff: [], userscriptsSeeded: {}, youtubeList: null, youtubeOrdered: false, aiModel: "", aiContext: "" }; // (bookmarksBar: always, newtab, never; pinnedPages: the browser's pages whose buttons are always in the toolbar; userscriptsOff: the scripts switched off, by file; userscriptsSeeded: phil's put in the folder, name -> its fingerprint, userscripts.js)
 
 /** Where it is: $XDG_DATA_HOME/phil/browser.duckdb. */
 export function storePath() {

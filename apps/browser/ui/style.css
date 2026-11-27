@@ -514,3 +514,15 @@ body.private #toolbar { background: color-mix(in srgb, #a970ff 9%, var(--bg)); }
 
 /* A Delete asking to be clicked again (confirmButton). */
 button.confirming { background: var(--error, #c33) !important; border-color: var(--error, #c33) !important; color: #fff !important; }
+
+/* The AI page: the context, all the room there is; what to say under it. */
+.page-own:has(> .ai-page) { overflow: hidden; }
+.ai-page { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; padding-bottom: 16px; max-width: 1100px; margin: 0 auto; }
+.ai-page h1 { display: flex; align-items: center; gap: 10px; }
+.ai-page .model { height: 30px; max-width: 320px; }
+.ai-page .ctx { flex: 1; min-height: 0; resize: none; box-sizing: border-box; width: 100%; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--bg-raised); color: var(--text); font: 14px/1.55 var(--mono, monospace); }
+.ai-page .ctx[readonly] { opacity: 0.92; }
+.ai-say { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.ai-say .say { flex: 1; height: 36px; box-sizing: border-box; padding: 0 12px; }
+.ai-said { color: var(--text-dim); font-size: 12.5px; }

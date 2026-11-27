@@ -167,6 +167,7 @@ export function createServer({ profile = {}, open = null, float = null, restart 
     // (reload: the changed scripts' patterns: their pages loaded again, with them as they are now)
     onChange: (changed = []) => windows.forEach((w) => w.send({ userscripts: true, reload: changed })),
   });
+  const ollama = () => (Deno.env.get("OLLAMA_HOST") ? (/^https?:/.test(Deno.env.get("OLLAMA_HOST")) ? Deno.env.get("OLLAMA_HOST") : `http://${Deno.env.get("OLLAMA_HOST")}`) : "http://127.0.0.1:11434").replace(/\/$/, "");
   let youtubeClaim = null, youtubeError = null; // (the playlist on YouTube: who's syncing it, how it went)
   // (Videos added before their move to the top was sure (YouTube's answer: 2): all put in order once.)
   if (!incognito && kept && store.settings().youtubeOrderedAs !== 2) store.setSettings({ youtubeOrdered: false, youtubeOrderedAs: 2 });
@@ -409,6 +410,35 @@ export function createServer({ profile = {}, open = null, float = null, restart 
           if (!sessions.ownFile(file)) throw httpError(400, "not a saved session of phil's");
           await Deno.remove(file);
           return json({ ok: true });
+        }
+        // The AI page (ui/app.js aiPage): Ollama's (http://127.0.0.1:11434, or $OLLAMA_HOST) models,
+        // and a context continued (its text, raw: the model goes on from it, a stream of its words).
+        case "GET /api/ai/models": {
+          const r = await fetch(`${ollama()}/api/tags`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
+          if (!r?.ok) return json({ models: [], error: "Ollama isn't running (ollama serve)" });
+          return json({ models: ((await r.json()).models ?? []).map((m) => m.name) });
+        }
+        case "POST /api/ai/generate": { // {model, prompt, stop}: its continuation, streamed (text)
+          const b = await body();
+          const r = await fetch(`${ollama()}/api/generate`, {
+            method: "POST", signal: req.signal,
+            body: JSON.stringify({ model: String(b.model ?? ""), prompt: String(b.prompt ?? ""), raw: true, stream: true, options: { stop: Array.isArray(b.stop) ? b.stop.map(String) : [] } }),
+          }).catch((err) => ({ ok: false, statusText: err.message }));
+          if (!r.ok) throw httpError(502, `Ollama: ${(await r.text?.().catch(() => "")) || r.statusText}`);
+          const lines = r.body.pipeThrough(new TextDecoderStream()).pipeThrough(new TransformStream({
+            transform(chunk, c) {
+              this.rest = (this.rest ?? "") + chunk;
+              const parts = this.rest.split("\n");
+              this.rest = parts.pop();
+              for (const p of parts) {
+                if (!p.trim()) continue;
+                const m = JSON.parse(p);
+                if (m.error) c.error(new Error(m.error));
+                if (m.response) c.enqueue(m.response);
+              }
+            },
+          })).pipeThrough(new TextEncoderStream());
+          return new Response(lines, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
         }
         case "GET /api/version": { // what's running and what's installed: phil's (its commit) and salir's (its build's folder)
           const phil = await buildInfo();
