@@ -559,7 +559,7 @@ async function loadPresets(t) {
     b.onclick = () => gotoPreset(p);
     b.oncontextmenu = (e) => {
       e.preventDefault();
-      removePreset(p);
+      again(b, "Right-click again to remove", () => removePreset(p));
     };
     return b;
   }));
@@ -572,9 +572,26 @@ function gotoPreset(p) {
     .then(() => showMessage(`Going to ${p.name}`, { toast: true }), (err) => showMessage(err.message, { toast: true }));
 }
 
+// What can't be undone, done when it's asked again: `el`'s first time says `ask` on it (4 s), the
+// second does it. (confirm() doesn't do here: camview's window is drawn by salir, which has no
+// dialog of its own for it: it answers No, unseen.)
+function again(el, ask, run) {
+  if (el.dataset.asking) {
+    clearTimeout(Number(el.dataset.asking));
+    delete el.dataset.asking;
+    el.textContent = el.dataset.was;
+    el.classList.remove("confirming");
+    return run();
+  }
+  el.dataset.was = el.textContent;
+  el.textContent = ask;
+  el.classList.add("confirming");
+  el.dataset.asking = String(setTimeout(() => (delete el.dataset.asking, (el.textContent = el.dataset.was), el.classList.remove("confirming")), 4000));
+}
+
 async function removePreset(p) {
   const t = focused;
-  if (!t || !confirm(`Remove the saved position “${p.name}”?`)) return;
+  if (!t) return;
   try {
     await api("api/ptz", { method: "POST", body: JSON.stringify({ id: t.camera.id, op: "remove", preset: p.token }) });
     await loadPresets(t);
@@ -921,11 +938,12 @@ function makeRow(c) {
     await fetch("api/camera", { method: "PUT", body: JSON.stringify({ id: row.camera.id, disabled: !e.target.checked }) }).catch(() => {});
     refresh();
   };
-  row.querySelector(".remove").onclick = async () => {
+  row.querySelector(".remove").onclick = (e) => {
     const c = row.camera;
-    if (!confirm(c.kind === "stream" ? `Remove ${c.name}?` : `Forget ${c.name}? (Looking for cameras won't bring it back; adding it by its address will.)`)) return;
-    await fetch(`api/camera?id=${encodeURIComponent(c.id)}`, { method: "DELETE" }).catch(() => {});
-    refresh();
+    again(e.currentTarget, c.kind === "stream" ? "Remove it?" : "Forget it? (click again)", async () => {
+      await fetch(`api/camera?id=${encodeURIComponent(c.id)}`, { method: "DELETE" }).catch(() => {});
+      refresh();
+    });
   };
   return row;
 }

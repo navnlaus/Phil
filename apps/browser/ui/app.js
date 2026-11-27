@@ -2130,6 +2130,27 @@ function playInPlaylist(video, from) {
 // YouTube video middle-clicked opens as any link does).
 const keepsPlaylist = () => !PRIVATE && !state.incognito;
 
+// A button that does what can't be undone (Delete) once it's clicked again: its first click asks,
+// on it ("Delete for good?"), for 4 s. (confirm() doesn't do here: this window's pages are drawn
+// by salir, which has no dialog of its own for them: it answers No, unseen.)
+function confirmButton(button, run, ask = "Delete for good?") {
+  const label = button.textContent;
+  let timer = 0;
+  button.addEventListener("click", (e) => {
+    e.preventDefault();
+    if (!button.classList.contains("confirming")) {
+      button.classList.add("confirming");
+      button.textContent = ask;
+      timer = setTimeout(() => (button.classList.remove("confirming"), (button.textContent = label)), 4000);
+      return;
+    }
+    clearTimeout(timer);
+    button.classList.remove("confirming");
+    button.textContent = label;
+    run();
+  });
+}
+
 // ---------------------------------------------------------------- passwords
 
 // Saved logins (server.js, passwords.js: each sealed, the keyring's key): a normal window's only.
@@ -2221,8 +2242,7 @@ async function passwordsPage() {
     row.innerHTML = `<span class="pw-site"></span><span class="pw-user"></span><button class="del">Delete</button>`;
     $(".pw-site", row).textContent = hostOf(l.origin);
     $(".pw-user", row).textContent = l.username || "(no username)";
-    $(".del", row).addEventListener("click", async () => {
-      if (!confirm(`Delete the login ${l.username || ""} for ${hostOf(l.origin)}?`)) return;
+    confirmButton($(".del", row), async () => {
       await api(`/api/passwords?origin=${encodeURIComponent(l.origin)}&username=${encodeURIComponent(l.username)}`, { method: "DELETE" }).catch(() => {});
       passwordsPage();
     });
@@ -2286,8 +2306,7 @@ async function sessionsPage() {
           said.textContent = err.message;
         }
       });
-      $(".del", row).addEventListener("click", async () => {
-        if (!confirm(`Delete the session “${x.name}”? Its file's gone for good.`)) return;
+      confirmButton($(".del", row), async () => {
         await api(`/api/sessions?file=${encodeURIComponent(x.file)}`, { method: "DELETE" }).catch((err) => notice(err.message));
         sessionsPage();
       });
