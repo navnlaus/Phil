@@ -238,6 +238,11 @@ async function serve({ profile = {}, request = null, browser = false, standalone
   });
 
   const { urls, control } = await serverReady;
+  // (Its note again, with its apps' addresses: whoever lists processes can tell which app's page a
+  // renderer of salir's runs: the System load page.)
+  if (control !== "in-use") {
+    noteSelf("phil's engine", "Runs phil's apps (phil, the browser, the editors, the viewers...): each one's server, and their windows (salir, one for them all, its own processes under it). Started by the first window opened; ends with its last, or stays for those in the background (music, downloads).", { apps: Object.fromEntries(Object.entries(urls).map(([app, u]) => [new URL(u).origin, app])) });
+  }
   trace("servers listening");
   if (control === "in-use") {
     // Another engine started at the same moment and won: hand the request over.

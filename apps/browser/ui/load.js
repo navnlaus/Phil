@@ -6,7 +6,11 @@
 
 const HISTORY = 120; // samples (seconds) in the charts
 const history = { gpu: [], vram: [], cpu: [], mem: [] }; // (kept while the browser's open: the page shown again, its charts as they were)
-const opened = new Set(); // the processes opened (pids)
+const opened = new Set(); // the processes opened ("pid:start")
+// Each process's last minute ("pid:start" -> {gpu, gpuMem, cpu}: a sample a second): sorted by
+// those averages, the list doesn't jump about with every second's.
+const recent = new Map();
+const SORT_WINDOW = 60;
 let sortBy = "gpu", filter = "";
 
 const GB = 1024 ** 3, MB = 1024 ** 2;
@@ -41,7 +45,7 @@ export function loadPage(page, { api }) {
     </div>
     <section class="card procs">
       <div class="ptools"><h2>Processes</h2><span class="grow"></span><input type="search" placeholder="Find a process" spellcheck="false"></div>
-      <div class="phead"><span class="name">Process</span><button data-sort="gpu">GPU</button><button data-sort="gpuMem">GPU memory</button><button data-sort="cpu">CPU</button><button data-sort="rss">Memory</button></div>
+      <div class="phead"><span class="name">Process</span><button data-sort="gpu" title="Sorted by the last minute's average">GPU</button><button data-sort="gpuMem" title="Sorted by the last minute's average">GPU memory</button><button data-sort="cpu" title="Sorted by the last minute's average">CPU</button><button data-sort="rss">Memory</button></div>
       <div class="prows"></div>
     </section>
   </div>`;
@@ -66,6 +70,17 @@ export function loadPage(page, { api }) {
     add("cpu", s.cpu.total);
     add("mem", s.mem.total ? (s.mem.used / s.mem.total) * 100 : 0);
     cards(s);
+    const live = new Set();
+    for (const p of s.procs) {
+      const k = `${p.pid}:${p.start}`;
+      live.add(k);
+      const h = recent.get(k) ?? recent.set(k, { gpu: [], gpuMem: [], cpu: [] }).get(k);
+      for (const [f, v] of [["gpu", p.gpu ?? 0], ["gpuMem", p.gpuMem ?? 0], ["cpu", p.cpu]]) {
+        h[f].push(v);
+        if (h[f].length > SORT_WINDOW) h[f].shift();
+      }
+    }
+    for (const k of recent.keys()) if (!live.has(k)) recent.delete(k);
     for (const c of page.querySelectorAll("canvas.chart")) chart(c);
     procs(s);
   }
@@ -185,17 +200,34 @@ export function loadPage(page, { api }) {
       }
       return t;
     };
-    const key = (p, open) => {
-      const v = open ? { cpu: p.cpu, rss: p.rss, gpuMem: p.gpuMem ?? 0, gpu: p.gpu ?? 0 } : total(p);
+    // (Sorted by the last minute's averages, each with its children's: GPU, its memory, CPU; memory
+    // as it is, it changing slowly.)
+    const mean = (a) => (a?.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
+    const avgs = new Map();
+    const avg = (p) => {
+      const k = `${p.pid}:${p.start}`;
+      if (avgs.has(k)) return avgs.get(k);
+      const h = recent.get(k);
+      const v = { gpu: mean(h?.gpu), gpuMem: mean(h?.gpuMem), cpu: mean(h?.cpu), rss: p.rss };
+      avgs.set(k, v);
+      for (const c of kids.get(p.pid) ?? []) {
+        if (c.pid === p.pid) continue;
+        const cv = avg(c);
+        v.gpu += cv.gpu, v.gpuMem += cv.gpuMem, v.cpu += cv.cpu, v.rss += cv.rss;
+      }
+      return v;
+    };
+    const key = (p) => {
+      const v = avg(p);
       return sortBy === "gpu" ? v.gpu * 1e12 + v.gpuMem / MB * 1e3 + v.cpu : sortBy === "gpuMem" ? v.gpuMem * 1e3 + v.gpu : sortBy === "cpu" ? v.cpu : v.rss;
     };
-    const sorted = (list) => list.sort((a, b) => key(b, false) - key(a, false) || a.pid - b.pid);
+    const sorted = (list) => list.sort((a, b) => key(b) - key(a) || a.pid - b.pid);
     // What's listed: the tree (an opened one's details, then its children, under it), or the
     // processes found (opened: their details). Each by its pid and start: the same process.
     const id = (p) => `${p.pid}:${p.start}`;
     const out = [];
     if (filter) {
-      for (const p of sorted(s.procs.filter((p) => p.name !== "systemd" && `${p.name} ${p.args} ${p.pid} ${p.note?.title ?? ""}`.toLowerCase().includes(filter)))) {
+      for (const p of sorted(s.procs.filter((p) => p.name !== "systemd" && `${p.name} ${p.display ?? ""} ${p.args} ${p.pid} ${p.note?.title ?? ""}`.toLowerCase().includes(filter)))) {
         out.push({ p, depth: 0, leaf: true, open: opened.has(id(p)) });
         if (opened.has(id(p))) out.push({ p, depth: 1, detail: true });
       }
@@ -246,9 +278,12 @@ export function loadPage(page, { api }) {
       row.classList.toggle("group", !open && !!children && !leaf);
       row.classList.toggle("on-gpu", (v.gpuMem ?? 0) > 0 || (v.gpu ?? 0) > 0);
       row.querySelector(".caret").textContent = open ? "▾" : "▸";
-      row.querySelector("b").textContent = p.name;
+      // (Its name as listed: what it serves or is, where its program's says little; then what it is,
+      // or its program's name: processes.js.)
+      const shown = p.display || p.name;
+      row.querySelector("b").textContent = shown;
       const what = row.querySelector(".what");
-      what.textContent = p.note?.title && p.note.title !== p.name ? p.note.title : "";
+      what.textContent = p.note?.title && p.note.title !== shown ? p.note.title : shown !== p.name ? p.name : "";
       what.dataset.source = p.note?.source ?? "";
       row.querySelector(".args").textContent = p.args === p.name ? "" : p.args;
       row.querySelector(".n").textContent = children && !open && !leaf ? `+${total(p).count}` : "";

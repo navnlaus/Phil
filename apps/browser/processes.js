@@ -203,8 +203,45 @@ export function createDescriber() {
         const b = builtin(p, byPid, (q) => threadNames.get(`${q.pid}:${q.start}`) ?? null);
         if (b) p.note = { title: b[0], text: b[1], source: "phil" };
       }
+      named(list, byPid, own);
     },
   };
+}
+
+// Each process's name as listed (`display`), where its program's says little: a renderer of
+// salir's, its pages' apps ("browser": a web page, or the browser's own window; "phil": phil's
+// window...: the engines' notes say which address is which app's); salir itself, the apps under
+// it; a helper with its parent's name (salir's, Brave's: zygote, GPU process...), what it is.
+function named(list, byPid, own) {
+  const appOf = new Map(); // origin -> app
+  for (const n of own.values()) for (const [origin, app] of Object.entries(n.apps ?? {})) appOf.set(origin, app);
+  const appsOf = (p) => {
+    const apps = new Set();
+    for (const pg of p.note?.pages ?? []) {
+      if (pg.web) apps.add("browser");
+      else {
+        try {
+          apps.add(appOf.get(new URL(pg.url).origin) ?? "app page");
+        } catch { /* not an address */ }
+      }
+    }
+    return apps;
+  };
+  const kids = new Map();
+  for (const p of list) (kids.get(p.ppid) ?? kids.set(p.ppid, []).get(p.ppid)).push(p);
+  for (const p of list) {
+    const apps = appsOf(p);
+    if (apps.size) p.display = [...apps].join(" · ");
+    else if (p.note && byPid.get(p.ppid)?.name === p.name && p.note.title !== p.name) p.display = p.note.title;
+  }
+  // (salir's own: the apps its renderers run pages of.)
+  for (const p of list) {
+    if (p.note?.title !== "salir") continue;
+    const apps = new Set(), walk = (q) => (kids.get(q.pid) ?? []).forEach((c) => (appsOf(c).forEach((a) => apps.add(a)), walk(c)));
+    walk(p);
+    apps.delete("app page");
+    if (apps.size) p.display = [...apps].join(" · ");
+  }
 }
 
 /** One process in full (the page's details): its arguments as given, its program, its folder... */
