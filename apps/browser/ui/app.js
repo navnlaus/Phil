@@ -2236,7 +2236,7 @@ async function aiPage(tab) {
   o.mode ??= "chat";
   o.think ??= false;
   o.prefix ??= "\\n";
-  o.suffix ??= "";
+  o.suffix ??= "\\n";
   const opt = (sel, key, read, write) => {
     const el = $(sel, page);
     write(el, o[key]);
@@ -2328,12 +2328,12 @@ async function aiPage(tab) {
     if (running) return;
     if (!sel.value) return void (said.textContent = "No model: Ollama's (ollama pull <model>).");
     const text = say.value.trim();
-    // (The prefix, what's said (each line of it after "> ", on lines of its own), the suffix (\n, \t
+    // (The prefix, what's said (each line of it after "> "), the suffix (\n, \t
     // in them: a new line, a tab); then the model writes on from there (nothing said, after its own
     // last answer: chat, Ollama has the model write on in it).)
     const unescape = (v) => (v ?? "").replace(/\\(n|t|\\)/g, (_, c) => ({ n: "\n", t: "\t", "\\": "\\" })[c]);
     ctx.value += unescape(o.prefix);
-    if (text) ctx.value += `${ctx.value && !ctx.value.endsWith("\n") ? "\n" : ""}${text.split("\n").map((l) => `> ${l}`).join("\n")}\n`;
+    if (text) ctx.value += text.split("\n").map((l) => `> ${l}`).join("\n"); // (no line breaks of its own: the prefix's, the suffix's)
     ctx.value += unescape(o.suffix);
     say.value = "";
     keep();
