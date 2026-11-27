@@ -5,6 +5,7 @@
 // @run-at       document-start
 // @require      phil:style
 // @require      phil:markdown
+// @require      phil:mdtextarea
 // ==/UserScript==
 
 // phil's look (phil:style: its colours, light or dark as the desktop is) over 4chan's: the page
@@ -47,7 +48,7 @@ a:hover { color: var(--text) !important; }
 .fileThumb { float: left; margin: 4px 16px 8px 0; }
 .fileThumb img { border-radius: 8px; }
 .post.op .fileThumb img { max-width: 100%; height: auto !important; }
-
+div.post div.file .fileThumb { margin-left: 0px; margin-right: 15px; }
 /* Its text: phil's Markdown's (markdown.css), 4chan's greentext as it was. */
 blockquote.postMessage.markdown { margin: 0 !important; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
 blockquote.postMessage.markdown > :last-child { margin-bottom: 0; }
@@ -74,7 +75,7 @@ blockquote.postMessage.markdown > :last-child { margin-bottom: 0; }
   box-shadow: 0 12px 36px rgb(0 0 0 / 35%); padding: 0 !important; overflow: hidden; font: 13px system-ui, sans-serif; }
 #quickReply #qrHeader, #quickReply .drag { background: var(--bg-side) !important; color: var(--text) !important; border: 0 !important; border-bottom: 1px solid var(--border) !important;
   padding: 8px 12px !important; font-weight: 600; cursor: move; }
-#quickReply form, #quickReply #qrForm { padding: 10px 12px 12px !important; }
+#quickReply form, #quickReply #qrForm { padding: 4px !important; }
 #quickReply input[type=text], #quickReply input:not([type]), #quickReply textarea, #quickReply select {
   background: var(--bg) !important; color: var(--text) !important; border: 1px solid var(--border) !important; border-radius: 6px !important;
   padding: 6px 8px !important; font: inherit !important; box-sizing: border-box; margin: 0 0 6px !important; }
@@ -88,6 +89,7 @@ blockquote.postMessage.markdown > :last-child { margin-bottom: 0; }
 #quickReply a, #quickReply .close, #quickReply #qrError { color: var(--accent) !important; }
 #quickReply #qrError { color: var(--error) !important; background: var(--error-bg) !important; border-radius: 6px; padding: 4px 8px; }
 #quickReply input[type=file] { color: var(--text-dim) !important; font-size: 12px; }
+body div#qrCaptchaContainer { background-color: rgba(0,0,0,0.0) !important; color: #eee !important;}
 `);
 
 // A post's text as Markdown: its lines (4chan's <br>s) kept as they are; 4chan's own (greentext,
@@ -140,6 +142,9 @@ const formatAll = (root) => root.querySelectorAll?.("blockquote.postMessage:not(
 
 document.addEventListener("DOMContentLoaded", () => {
   formatAll(document);
+  // (The replies' textareas Markdown editors: the quick reply's (made as a post's number's clicked),
+  // the page's own form's.)
+  phil.mdTextareas('textarea[name="com"]');
   // (Posts that come: the thread updating, a quote shown inline or on hover.)
   new MutationObserver((changes) => {
     for (const c of changes) for (const n of c.addedNodes) {

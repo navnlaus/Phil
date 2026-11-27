@@ -10,6 +10,7 @@
 //   // @all-frames   (in frames too, not only the page)
 //   // @require      phil:style      (phil's look: themes/base.css, markdown.css; as phil.style)
 //   // @require      phil:markdown   (phil's Markdown: phil.markdown.render(md).html, .safe(html))
+//   // @require      phil:mdtextarea (a textarea a Markdown editor: phil.mdTextarea(el), phil.mdTextareas(selector))
 //   // ==/UserScript==
 //
 // The ones switched on, put together (what they @require first, then theirs at its time) in one
@@ -54,11 +55,20 @@ async function requirement(name) {
       + "\n:where(html, body) { height: auto; overflow: visible; }\n:where(html) { overflow-y: auto; }\n";
     return `phil.style = ${JSON.stringify(css)}; GM_addStyle(phil.style);`;
   }
+  if (name === "phil:mdtextarea") {
+    // (A textarea a Markdown editor: phil.mdTextarea(el), phil.mdTextareas(selector); its preview
+    // phil's Markdown's, if it's @required too.)
+    const src = (await Deno.readTextFile(new URL("mdtextarea.js", ENGINE_UI))).replace(/^export /gm, "");
+    return `{ const m = (() => {\n${src}\nreturn { markdownTextarea, markdownTextareas };\n})();
+const opts = (o = {}) => ({ render: phil.markdown ? (md) => phil.markdown.render(md).html : null, ...o });
+phil.mdTextarea = (el, o) => m.markdownTextarea(el, opts(o));
+phil.mdTextareas = (selector, o) => m.markdownTextareas(selector, opts(o)); }`;
+  }
   if (name === "phil:markdown") {
     const src = (await Deno.readTextFile(new URL("markdown.js", ENGINE_UI))).replace(/^export /gm, "");
     return `phil.markdown = (() => {\n${src}\nreturn { render, safe, toMarkdown };\n})();`;
   }
-  return `console.warn(${JSON.stringify(`userscript: @require ${name}: not one phil has (phil:style, phil:markdown)`)});`;
+  return `console.warn(${JSON.stringify(`userscript: @require ${name}: not one phil has (phil:style, phil:markdown, phil:mdtextarea)`)});`;
 }
 
 const PRELUDE = `
