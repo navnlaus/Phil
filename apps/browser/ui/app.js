@@ -247,7 +247,6 @@ function tabElement(tab) {
       { label: tab.muted ? "Unmute" : "Mute", run: () => muteTab(tab, !tab.muted), disabled: !sounds(tab) },
       { element: volumeSlider(tab) },
       { label: tab.showLoad ? "Show its title" : "View load", run: () => showTabLoad(tab, !tab.showLoad), disabled: !tab.view },
-      ...(tab.view && !PRIVATE && /^https?:/.test(tab.url) ? [{ label: `Use Brave's cookies for ${siteOf(tab.url)}`, run: () => braveCookiesFor(tab) }] : []),
       null,
       { label: "Close tab", key: "Ctrl+W", run: () => close(tab) },
       { label: "Close other tabs", run: () => stripTabs().filter((t) => t !== tab).forEach(close), disabled: stripTabs().length < 2 },
@@ -339,28 +338,17 @@ async function tabLoads() {
   }
 }
 
-// A site, as its cookies are kept: its host's last two names ("boards.4chan.org": 4chan.org), or
-// three where the second's a country's ("bbc.co.uk").
-function siteOf(url) {
-  const parts = hostOf(url).split(".");
-  const n = parts.length > 2 && /^(co|com|org|net|ac|gov|edu)$/.test(parts.at(-2)) ? 3 : 2;
-  return parts.slice(-n).join(".");
-}
-
-// Brave's cookies for this tab's site, in this browser (its logins there, a site's trust: 4chan's
-// pass, Cloudflare's clearance): Brave's own, decrypted (brave.js), given to its view (DevTools'
-// Network.setCookies: the browser's cookies, every tab's), the tab loaded again.
-async function braveCookiesFor(tab) {
-  const site = siteOf(tab.url);
-  try {
-    const { cookies } = await post("/api/brave-cookies", { site });
-    if (!cookies.length) return notice(`Brave has no cookies for ${site}`);
-    tab.view.send({ cdp: { method: "Network.setCookies", params: { cookies } } });
-    setTimeout(() => tab.view?.send({ reload: false }), 300);
-    notice(`${cookies.length} of Brave's cookies for ${site} taken: ${cookies.map((c) => c.name).join(", ")}`);
-  } catch (err) {
-    notice(`Brave's cookies couldn't be taken: ${err.message}`);
-  }
+// Cookies given (`browser --brave-cookies SITE`: Brave's, launch.js) into this browser's own: by
+// a web view (DevTools' Network.setCookies: the browser's cookies, every tab's), one made for it,
+// blank, if no tab has one (closed again once it's done).
+function takeCookies(cookies) {
+  let tab = state.tabs.find((t) => t.view);
+  const made = !tab;
+  if (made) tab = newTab("about:blank", { background: true });
+  setTimeout(() => {
+    tab.view?.send({ cdp: { method: "Network.setCookies", params: { cookies } } });
+    if (made) setTimeout(() => close(tab), 1000);
+  }, made ? 1500 : 0);
 }
 
 // Loaded again: a web page, or an internal page drawn again (the playlist's player as it is).
@@ -2281,6 +2269,7 @@ async function start() {
     for (const u of m.open ?? []) internalOf(addressFor(u) ?? "") ? openInternal(internalOf(addressFor(u))) : newTab(addressFor(u) ?? "");
     if (m.notifications) notificationsDecided(m.notifications);
     if (m.unblocked && state.unblocked) unblockedChanged(m.unblocked);
+    if (Array.isArray(m.setCookies)) takeCookies(m.setCookies);
     // (The browser's store free again, this engine's now (another engine had it): what's in it.)
     if (m.storeBack) {
       api("/api/state").then((s) => {
