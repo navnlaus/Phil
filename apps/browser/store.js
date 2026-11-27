@@ -288,6 +288,11 @@ export class BrowserStore {
     return this.db.all("SELECT * FROM sessions ORDER BY updated DESC").map((s) => ({ window: s.win, tabs: JSON.parse(s.tabs), here: s.here })); // ("window": DuckDB's word: "win")
   }
 
+  /** The sessions of windows not in `windows` forgotten (left from before: a crash's). */
+  forgetSessionsBut(windows) {
+    for (const s of this.sessions()) if (!windows.includes(s.window)) this.forgetSession(s.window);
+  }
+
   forgetSession(window) {
     this.db.run("DELETE FROM sessions WHERE win = ?", window);
   }

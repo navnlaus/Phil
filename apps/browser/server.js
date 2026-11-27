@@ -181,8 +181,10 @@ export function createServer({ profile = {}, open = null, float = null }) {
     store = new BrowserStore(undefined, { memory: true });
     console.error("browser: retiring: its store let go (a newer engine's)");
   };
+  let exiting = false; // (Exit: the windows closing, their tabs all kept)
   const windowGone = (id) => {
     if (!windows.delete(id)) return;
+    if (exiting) return void (windows.size || (exiting = false));
     if (retiring && !windows.size) letGo();
     setTimeout(() => {
       if ([...windows.values()].some((w) => !w.private)) store.forgetSession(id);
@@ -321,6 +323,15 @@ export function createServer({ profile = {}, open = null, float = null }) {
         }
         case "GET /api/playlist/unwatched":
           return json({ videos: store.unwatched(Number(url.searchParams.get("limit")) || 3) });
+        case "POST /api/exit": {
+          // The browser exited (its menu's Exit): every window's tabs kept (each window saves its own
+          // as it's told, then closes), to open again, a window each, as it starts; those of before
+          // that aren't open forgotten.
+          exiting = true;
+          store.forgetSessionsBut([...windows].filter(([, w]) => !w.private).map(([id]) => id));
+          for (const w of windows.values()) w.send({ exit: true });
+          return json({ ok: true });
+        }
         case "POST /api/session": {
           // {window, tabs: [{url, title}], here}: a window's tabs, to be opened again.
           const { window: w, tabs, here } = await body();
