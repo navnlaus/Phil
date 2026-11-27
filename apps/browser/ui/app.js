@@ -363,7 +363,15 @@ function reloadTab(tab) {
 // the others slide around; let go, it settles there.
 function dragTab(tab, e) {
   const startX = e.clientX, startY = e.clientY;
-  let ghost = null, grabX = 0, top = 0, away = false, out = false, over = false, asked = 0;
+  let ghost = null, grabX = 0, top = 0, away = false, out = false, over = false, asked = 0, floated = false;
+  // (Out of the window, the tab a small window of its own following the pointer (server.js:
+  // tab-float, Hyprland's); back in, the one drawn here again.)
+  const float = (on) => {
+    if (on === floated) return;
+    floated = on;
+    ghost.style.visibility = on ? "hidden" : "";
+    post("/api/tab-float", on ? { title: tab.title || shown(tab.url) || "New tab", icon: tab.icon ?? "", grab: [Math.round(grabX), 15], label: ghost.dataset.label ?? "New window" } : { end: true }).catch(() => {});
+  };
   const begin = () => {
     const r = tab.el.getBoundingClientRect();
     grabX = startX - r.left;
@@ -392,11 +400,15 @@ function dragTab(tab, e) {
     if (out && performance.now() - asked > 100) {
       asked = performance.now();
       post("/api/tab-over", { id: WINDOW_ID }).then((r) => {
+        const was = over;
         over = out && !!r?.target;
         if (ghost) ghost.dataset.label = over ? "Move to that window" : "New window";
+        if (floated && was !== over) post("/api/tab-float", { label: ghost?.dataset.label }).catch(() => {});
       }).catch(() => {});
     }
     if (!out && over) (over = false), post("/api/tab-over", { id: WINDOW_ID, end: true }).catch(() => {});
+    if (stripTabs().length > 1 || over) float(out);
+    else float(false);
     away = (stripTabs().length > 1 && (ev.clientY > strip.bottom + 40 || out)) || (out && over);
     ghost.classList.toggle("away", away);
     if (away) {
@@ -437,6 +449,7 @@ function dragTab(tab, e) {
     removeEventListener("pointerup", up);
     if (!ghost) return;
     overlay(false);
+    if (floated) float(false);
     if (out) {
       // (Let go over another window: its page opened there, where it was let go; this tab gone,
       // and this window with it if it was its last. Elsewhere: a window of its own, as below.)

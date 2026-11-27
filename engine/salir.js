@@ -290,6 +290,21 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
       trace(`window ${id} opened`);
     },
 
+    /** A small see-through window on `url`, `width`×`height`, its class `appId` (floated, moved by
+     *  its app through Hyprland: a tab dragged out of a window); its page closes it. */
+    async openFloat(url, { appId, width, height }) {
+      if (stopped) return;
+      let s;
+      try {
+        s = await start();
+      } catch {
+        return;
+      }
+      const id = String(nextWindow++);
+      windows.set(id, { appId });
+      await s.send({ open: { id, url, app_id: appId, width, height, background: [0, 0, 0, 0], initial_title: "phil tab" } });
+    },
+
     /** Stop once the open windows are closed (a newer phil takes over). */
     retire() {
       retiring = true;

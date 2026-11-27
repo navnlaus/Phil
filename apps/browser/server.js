@@ -49,6 +49,7 @@ import { have, saveStream, saveWithYtdlp, stop } from "./videosave.js";
 import { fullInfo, quickInfo, today, youtubeVideo } from "./playlist.js";
 import { BrowserStore, SEARCH_ENGINES } from "./store.js";
 import { createNotifier, focusWindow, raiseWindow, windowAtPointer } from "./notifications.js";
+import { hypr, hyprJson } from "./hyprland.js";
 import { createLoad } from "./load.js";
 import { createUserscripts } from "./userscripts.js";
 import { processDetails, saveYourNotes, yourNotes } from "./processes.js";
@@ -63,7 +64,7 @@ const home = () => Deno.env.get("HOME") ?? "/";
 const cacheDir = () => join(Deno.env.get("XDG_CACHE_HOME") || join(home(), ".cache"), "phil", "browser");
 const runtimeDir = () => join(Deno.env.get("XDG_RUNTIME_DIR") || "/tmp", "phil");
 
-export function createServer({ profile = {}, open = null }) {
+export function createServer({ profile = {}, open = null, float = null }) {
   const incognito = !!profile.incognito;
   // (Another engine with it open already: one in memory, for this engine's windows.)
   let store, kept = !incognito;
@@ -108,6 +109,38 @@ export function createServer({ profile = {}, open = null }) {
   // Windows listening for addresses to open (server-sent events), and the one last used.
   const windows = new Map(); // id -> {send, focused, private, title}
   let dragTarget = null; // (the window a tab's dragged over, out of its own: tab-over)
+
+  // A tab dragged out of a window: a small window of its own (tab-float.html, the engine's float)
+  // following the pointer, as Brave's do: Hyprland's rule for it (floating, pinned, unfocused,
+  // bare), its place set as the pointer moves (Hyprland's socket, each 8 ms), till the drag's over.
+  let floating = null; // {f, grab: [x, y], send, address}
+  const FLOAT_RULE = `eval hl.window_rule({ name = "phil-tab-drag", match = { class = "^phil-tab-drag$" }, float = true, pin = true, no_focus = true, no_initial_focus = true, no_shadow = true, no_blur = true, no_anim = true, border_size = 0, rounding = 0 })`;
+  async function startFloat({ title, icon, grab, label }) {
+    if (floating || !float) return;
+    const me = (floating = { f: crypto.randomUUID(), grab: grab ?? [20, 15], send: null, address: null });
+    await hypr(FLOAT_RULE);
+    float({ app: "browser", path: "/ui/tab-float.html", params: { f: me.f, title: String(title ?? "").slice(0, 200), icon: String(icon ?? "").slice(0, 4000), label: label ?? "New window" }, width: 260, height: 70 });
+    let last = "";
+    while (floating === me) {
+      const c = await hyprJson("cursorpos");
+      if (!me.address) {
+        const w = (await hyprJson("clients"))?.find((c) => c.class === "phil-tab-drag");
+        if (w) me.address = w.address;
+      }
+      const at = c && `${Math.round(c.x - me.grab[0])},${Math.round(c.y - me.grab[1])}`;
+      if (me.address && at && at !== last && floating === me) {
+        last = at;
+        const [x, y] = at.split(",");
+        await hypr(`dispatch hl.dsp.window.move({ window = "address:${me.address}", x = ${x}, y = ${y} })`);
+      }
+      await new Promise((r) => setTimeout(r, 8));
+    }
+  }
+  function endFloat() {
+    const me = floating;
+    floating = null;
+    me?.send?.({ close: true }); // (its page not there yet: closed as it comes, float-events)
+  }
   // A change to the playlist, to every window.
   const load = createLoad();
   const notifier = createNotifier({ cacheDir: cacheDir() });
@@ -453,6 +486,30 @@ export function createServer({ profile = {}, open = null }) {
           if (w) w.focused = Date.now();
           if (w && typeof b.title === "string") w.title = b.title;
           return json({ ok: true });
+        }
+        case "POST /api/tab-float": { // {title, icon, grab}: a tab dragged out: floating; {label}: what it says; {end: true}: let go
+          const b = await body();
+          if (b.end) endFloat();
+          else if (b.label !== undefined) floating?.send?.({ label: String(b.label) });
+          else startFloat(b);
+          return json({ ok: true });
+        }
+        case "GET /api/float-events": { // the floating tab's page: told what to say, and to close
+          const f = url.searchParams.get("f");
+          const me = floating?.f === f ? floating : null;
+          const bytes = new TextEncoder();
+          return new Response(new ReadableStream({
+            start(c) {
+              const send = (m) => {
+                try {
+                  c.enqueue(bytes.encode(`data: ${JSON.stringify(m)}\n\n`));
+                } catch { /* closed */ }
+              };
+              if (me) me.send = send;
+              c.enqueue(bytes.encode(": hello\n\n"));
+              if (!me || floating !== me) send({ close: true }); // (let go before it came)
+            },
+          }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store" } });
         }
         case "POST /api/window-title": { // {id, title}: its window's title now
           const b = await body();

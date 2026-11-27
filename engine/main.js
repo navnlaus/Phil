@@ -293,6 +293,15 @@ async function serve({ profile = {}, request = null, browser = false, standalone
     const message = data.control;
     if (!message) return;
     if (message.open) openWindow(message);
+    else if (message.float) {
+      // {app, path, params, width, height}: its page, see-through, its class phil-tab-drag (Hyprland's
+      // rule for it floating, unfocused: the app's).
+      const { app, path, params = {}, width, height } = message.float;
+      const u = new URL(urls[app]);
+      u.pathname = path;
+      for (const [k, v] of Object.entries(params)) u.searchParams.set(k, String(v));
+      windows.openFloat(u.href, { appId: "phil-tab-drag", width, height });
+    }
     else if (message.retire) windows.retire(retired = true);
     else if (message.quit) windows.quit();
     else if (message.restart && !retired) {

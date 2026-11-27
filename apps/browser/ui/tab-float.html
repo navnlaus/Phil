@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>phil tab</title>
+  <link rel="stylesheet" href="/themes/base.css">
+  <link rel="stylesheet" href="/themes/current.css">
+  <!-- A tab dragged out of a browser window: a small see-through window of its own, moved with the
+       pointer by the browser's server (Hyprland's), saying where it'd go; closed as it's let go. -->
+  <style>
+    html, body { margin: 0; background: transparent; overflow: hidden; font: 13px system-ui, sans-serif; }
+    .tab { display: flex; align-items: center; gap: 7px; width: 200px; height: 30px; box-sizing: border-box; padding: 0 10px; margin: 4px;
+      border-radius: 6px; background: var(--bg-raised); color: var(--text); outline: 2px dashed var(--accent); outline-offset: 2px; opacity: 0.95; }
+    .tab img { width: 16px; height: 16px; flex: none; }
+    .tab span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .label { display: inline-block; margin: 6px 4px 0; font-size: 11.5px; padding: 2px 8px; border-radius: 6px; background: var(--accent); color: #fff; white-space: nowrap; }
+  </style>
+</head>
+<body>
+  <div class="tab"><img alt=""><span></span></div>
+  <div class="label"></div>
+  <script type="module">
+    const q = new URLSearchParams(location.search);
+    document.querySelector(".tab span").textContent = q.get("title") || "New tab";
+    const img = document.querySelector(".tab img");
+    if (q.get("icon")) img.src = q.get("icon");
+    else img.remove();
+    const label = document.querySelector(".label");
+    label.textContent = q.get("label") || "New window";
+    const close = () => (globalThis.salir ? salir.close() : globalThis.close());
+    const events = new EventSource(`/api/float-events?f=${encodeURIComponent(q.get("f") ?? "")}`);
+    events.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.label) label.textContent = m.label;
+      if (m.close) close();
+    };
+    events.onerror = close; // (the server gone, or this drag over)
+  </script>
+</body>
+</html>

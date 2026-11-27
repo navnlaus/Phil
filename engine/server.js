@@ -23,12 +23,14 @@ async function start({ profile, controlSocket, tls }) {
   // A window opened by this engine, its own (not by the command: that's the newest engine's, which
   // may be another, after an install: its own salir, a profile of its own).
   const open = (request) => self.postMessage({ control: { open: request } });
+  // (A small window of its own on an app's page, floating where the app moves it: a tab dragged out.)
+  const float = (request) => self.postMessage({ control: { float: request } });
   watchThemes();
   // Every app's server, then a listening port for each.
   const apps = {};
   await Promise.all(Object.entries(APPS).filter(([, app]) => app.server).map(async ([name, app]) => {
     const mod = await app.server();
-    apps[name] = { uiDir: mod.UI_DIR, server: await mod.createServer({ profile, quit, restart, open, controlSocket }) };
+    apps[name] = { uiDir: mod.UI_DIR, server: await mod.createServer({ profile, quit, restart, open, float, controlSocket }) };
   }));
   const urls = {};
   await Promise.all(Object.keys(apps).map(async (name) => (urls[name] = await serve(name, apps, { token, quit, tls }))));
@@ -92,7 +94,8 @@ function serve(name, apps, { token, quit, tls }) {
       url.searchParams.delete("token"); // keep the rest of the query; the #fragment carries over by itself
       return new Response(null, {
         status: 303,
-        headers: { location: "/" + url.search, "set-cookie": `${cookie}=${token}; HttpOnly; SameSite=Strict; Path=/` },
+        // (Its page kept: a window opened on one, a floating tab's.)
+        headers: { location: url.pathname + url.search, "set-cookie": `${cookie}=${token}; HttpOnly; SameSite=Strict; Path=/` },
       });
     }
     const cookies = (req.headers.get("cookie") ?? "").split(/;\s*/);
