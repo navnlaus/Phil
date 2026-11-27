@@ -25,6 +25,7 @@
 //   POST   /api/choose              {mode: open | multiple | folder | save, name}: {paths} (phil's chooser)
 //   POST   /api/window              {private, url}: a new window (this engine's)
 //   GET    /api/print-path?title=   where a page printed (to a PDF) goes
+//   POST   /api/brave-cookies       {site}: Brave's cookies for it, for its tab's view to take (Network.setCookies)
 //   POST   /api/import-brave        Brave's bookmarks and history taken in: {bookmarks, pages}
 //   POST   /api/playlist            {url}: a YouTube video added to today's (what's known of it found out after)
 //   GET    /api/playlist?day=       {days: [{day, count}], day, videos}: a day's (the latest's if none)
@@ -43,7 +44,7 @@ import { dirname, join } from "@std/path";
 import { httpError, json } from "../../engine/http.js";
 import { engineCommand } from "../../engine/instance.js";
 import { adblockPaths, refreshAdblock } from "./adblock.js";
-import { readBrave } from "./brave.js";
+import { braveCookies, readBrave } from "./brave.js";
 import { have, saveStream, saveWithYtdlp, stop } from "./videosave.js";
 import { fullInfo, quickInfo, today, youtubeVideo } from "./playlist.js";
 import { BrowserStore, SEARCH_ENGINES } from "./store.js";
@@ -348,6 +349,11 @@ export function createServer({ profile = {}, open = null }) {
           await Deno.mkdir(dir, { recursive: true });
           const title = (url.searchParams.get("title") || "page").replace(/[/\0]/g, "_").slice(0, 80).trim() || "page";
           return json({ path: join(dir, `${title} ${Date.now()}.pdf`) });
+        }
+        case "POST /api/brave-cookies": { // {site}: Brave's cookies for it (and its subdomains), unexpired, decrypted (brave.js)
+          if (priv) return json({ cookies: [] });
+          const now = Date.now() / 1000;
+          return json({ cookies: (await braveCookies(String((await body()).site ?? ""))).filter((c) => !c.expires || c.expires > now) });
         }
         case "POST /api/import-brave": {
           const found = await readBrave();

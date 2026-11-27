@@ -247,6 +247,7 @@ function tabElement(tab) {
       { label: tab.muted ? "Unmute" : "Mute", run: () => muteTab(tab, !tab.muted), disabled: !sounds(tab) },
       { element: volumeSlider(tab) },
       { label: tab.showLoad ? "Show its title" : "View load", run: () => showTabLoad(tab, !tab.showLoad), disabled: !tab.view },
+      ...(tab.view && !PRIVATE && /^https?:/.test(tab.url) ? [{ label: `Use Brave's cookies for ${siteOf(tab.url)}`, run: () => braveCookiesFor(tab) }] : []),
       null,
       { label: "Close tab", key: "Ctrl+W", run: () => close(tab) },
       { label: "Close other tabs", run: () => stripTabs().filter((t) => t !== tab).forEach(close), disabled: stripTabs().length < 2 },
@@ -335,6 +336,30 @@ async function tabLoads() {
         + `\nGPU: the browser's GPU process, drawing all its tabs: ${gpu?.gpu ?? 0}% of the GPU${gpu?.gpuMem ? `, ${mb(gpu.gpuMem)} of its memory` : ""} (no tab's alone: Chromium draws them all in one).`;
     }
     updateTabElement(tab);
+  }
+}
+
+// A site, as its cookies are kept: its host's last two names ("boards.4chan.org": 4chan.org), or
+// three where the second's a country's ("bbc.co.uk").
+function siteOf(url) {
+  const parts = hostOf(url).split(".");
+  const n = parts.length > 2 && /^(co|com|org|net|ac|gov|edu)$/.test(parts.at(-2)) ? 3 : 2;
+  return parts.slice(-n).join(".");
+}
+
+// Brave's cookies for this tab's site, in this browser (its logins there, a site's trust: 4chan's
+// pass, Cloudflare's clearance): Brave's own, decrypted (brave.js), given to its view (DevTools'
+// Network.setCookies: the browser's cookies, every tab's), the tab loaded again.
+async function braveCookiesFor(tab) {
+  const site = siteOf(tab.url);
+  try {
+    const { cookies } = await post("/api/brave-cookies", { site });
+    if (!cookies.length) return notice(`Brave has no cookies for ${site}`);
+    tab.view.send({ cdp: { method: "Network.setCookies", params: { cookies } } });
+    setTimeout(() => tab.view?.send({ reload: false }), 300);
+    notice(`${cookies.length} of Brave's cookies for ${site} taken: ${cookies.map((c) => c.name).join(", ")}`);
+  } catch (err) {
+    notice(`Brave's cookies couldn't be taken: ${err.message}`);
   }
 }
 
