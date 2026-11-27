@@ -19,6 +19,9 @@
 import { basename, dirname, join } from "@std/path";
 
 const BUNDLED = new URL("./userscripts/", import.meta.url);
+// The fingerprints (sha-256) of phil's scripts as first put in folders, before they were kept.
+const PHIL_SHIPPED = { "4chan-threads.user.js": "a1b50600c1b83e6939fb4cd9116d572d729c816c9c9ceea299858f88c8b95684" };
+const sha = async (text) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const ENGINE_UI = new URL("../../engine/ui/", import.meta.url);
 const THEMES = new URL("../../themes/", import.meta.url);
 
@@ -82,21 +85,31 @@ export function createUserscripts({ settings, setSettings, cacheDir, onChange })
   const dir = userscriptsDir();
   const file = join(cacheDir, "userscripts.json");
 
-  // phil's own: put in the folder once each (not again if taken away; edited, left as it is).
+  // phil's own: put in the folder, and kept up to date there while unedited (its fingerprint the
+  // one phil put there); taken away or edited, left so. (Fingerprints: settings' userscriptsSeeded,
+  // name -> sha-256; a name in the older list, or no fingerprint, matched against PHIL_SHIPPED.)
   async function seed() {
     await Deno.mkdir(dir, { recursive: true });
-    const seeded = new Set(settings().userscriptsSeeded ?? []);
+    const was = settings().userscriptsSeeded ?? {};
+    const seeded = Array.isArray(was) ? Object.fromEntries(was.map((n) => [n, PHIL_SHIPPED[n] ?? null])) : { ...was };
     const names = [];
     try {
       for await (const e of Deno.readDir(BUNDLED)) if (e.name.endsWith(".user.js")) names.push(e.name);
     } catch { /* none of phil's here */ }
     for (const name of names) {
-      if (seeded.has(name)) continue;
+      const text = await Deno.readTextFile(new URL(name, BUNDLED));
+      const now = await sha(text);
       const to = join(dir, name);
-      if (!(await Deno.stat(to).catch(() => null))) await Deno.writeTextFile(to, await Deno.readTextFile(new URL(name, BUNDLED)));
-      seeded.add(name);
+      const there = await Deno.readTextFile(to).catch(() => null);
+      if (!(name in seeded)) {
+        if (there === null) await Deno.writeTextFile(to, text); // (new: put there)
+        seeded[name] = there === null ? now : null;
+      } else if (there !== null && seeded[name] && (await sha(there)) === seeded[name] && seeded[name] !== now) {
+        await Deno.writeTextFile(to, text); // (unedited, an older one of phil's: the new one)
+        seeded[name] = now;
+      }
     }
-    setSettings({ userscriptsSeeded: [...seeded] });
+    setSettings({ userscriptsSeeded: seeded });
   }
 
   /** The scripts in the folder: {file, name, description, matches, runAt, frames, requires, enabled}. */

@@ -55,9 +55,39 @@ blockquote.postMessage.markdown > :last-child { margin-bottom: 0; }
 .postMessage s { background: var(--text-dim); color: transparent; text-decoration: none; border-radius: 3px; }
 .postMessage s:hover { color: var(--bg); }
 .postMessage pre.prettyprint { background: var(--bg-side) !important; border: 1px solid var(--border) !important; border-radius: 6px; padding: 10px 12px; }
-#quote-preview, .inlined .post { background: var(--bg-raised) !important; border: 1px solid var(--border) !important; border-radius: 10px; }
+/* A quote shown on hover: as wide as it needs (a card's whole width, pinned by its right side
+   near the window's edge, put its text off the window's left: an empty box). */
+#quote-preview {
+  width: auto !important; max-width: min(700px, 90vw); box-shadow: 0 10px 30px rgb(0 0 0 / 30%);
+  background: var(--bg-raised) !important; border: 1px solid var(--border) !important; border-radius: 10px;
+}
+.inlined .post { background: var(--bg-raised) !important; border: 1px solid var(--border) !important; border-radius: 10px; }
+
+/* A file's line ("File: name (size)"): over its picture, only while it's hovered. */
+.file { position: relative; }
+.fileText { display: none; position: absolute; left: 6px; top: 6px; z-index: 3; max-width: 360px; padding: 4px 8px; border-radius: 6px;
+  background: var(--bg-raised); border: 1px solid var(--border); box-shadow: 0 4px 12px rgb(0 0 0 / 25%); }
+.file:hover .fileText { display: block; }
 .navLinksBot { margin: 16px auto; max-width: 960px; }
-#quickReply { background: var(--bg-raised) !important; border: 1px solid var(--border) !important; border-radius: 10px; color: var(--text); }
+/* The quick reply (a post's number clicked): phil's colours, its fields and buttons readable. */
+#quickReply { background: var(--bg-raised) !important; border: 1px solid var(--border) !important; border-radius: 12px; color: var(--text) !important;
+  box-shadow: 0 12px 36px rgb(0 0 0 / 35%); padding: 0 !important; overflow: hidden; font: 13px system-ui, sans-serif; }
+#quickReply #qrHeader, #quickReply .drag { background: var(--bg-side) !important; color: var(--text) !important; border: 0 !important; border-bottom: 1px solid var(--border) !important;
+  padding: 8px 12px !important; font-weight: 600; cursor: move; }
+#quickReply form, #quickReply #qrForm { padding: 10px 12px 12px !important; }
+#quickReply input[type=text], #quickReply input:not([type]), #quickReply textarea, #quickReply select {
+  background: var(--bg) !important; color: var(--text) !important; border: 1px solid var(--border) !important; border-radius: 6px !important;
+  padding: 6px 8px !important; font: inherit !important; box-sizing: border-box; margin: 0 0 6px !important; }
+#quickReply input::placeholder, #quickReply textarea::placeholder { color: var(--text-dim) !important; }
+#quickReply input:focus, #quickReply textarea:focus { outline: none !important; border-color: var(--accent) !important; }
+#quickReply textarea { min-height: 120px; resize: vertical; }
+#quickReply button, #quickReply input[type=submit], #quickReply input[type=button] {
+  background: var(--bg-hover) !important; color: var(--text) !important; border: 1px solid var(--border) !important; border-radius: 6px !important;
+  padding: 5px 12px !important; font: inherit !important; cursor: pointer; }
+#quickReply input[type=submit] { background: var(--accent) !important; border-color: var(--accent) !important; color: #fff !important; font-weight: 600 !important; }
+#quickReply a, #quickReply .close, #quickReply #qrError { color: var(--accent) !important; }
+#quickReply #qrError { color: var(--error) !important; background: var(--error-bg) !important; border-radius: 6px; padding: 4px 8px; }
+#quickReply input[type=file] { color: var(--text-dim) !important; font-size: 12px; }
 `);
 
 // A post's text as Markdown: its lines (4chan's <br>s) kept as they are; 4chan's own (greentext,

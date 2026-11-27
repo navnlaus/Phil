@@ -114,7 +114,8 @@ let page = mainPage;
 
 /** A new tab: at `url` (none: a new tab's page), or a page a web view opened (`adopt`: its "popup" id). */
 function newTab(url = "", { background = false, adopt = null, after = null } = {}) {
-  const tab = { id: state.nextTab++, url: url || "", title: "", icon: null, loading: false, back: false, forward: false, progress: 0, view: null, box: null, zoom: 0, opener: after?.id ?? null, found: null, focusedWeb: false };
+  // (A page to load: loading from the start, its spinner shown at once.)
+  const tab = { id: state.nextTab++, url: url || "", title: "", icon: null, loading: adopt !== null || (!!url && !internalOf(url)), back: false, forward: false, progress: 0, view: null, box: null, zoom: 0, opener: after?.id ?? null, found: null, focusedWeb: false };
   const i = after ? state.tabs.indexOf(after) + 1 + state.tabs.filter((t) => t.opener === after.id).length : state.tabs.length;
   state.tabs.splice(i, 0, tab);
   tab.el = tabElement(tab);
@@ -362,7 +363,7 @@ function reloadTab(tab) {
 // the others slide around; let go, it settles there.
 function dragTab(tab, e) {
   const startX = e.clientX, startY = e.clientY;
-  let ghost = null, grabX = 0, top = 0;
+  let ghost = null, grabX = 0, top = 0, away = false;
   const begin = () => {
     const r = tab.el.getBoundingClientRect();
     grabX = startX - r.left;
@@ -373,12 +374,25 @@ function dragTab(tab, e) {
     Object.assign(ghost.style, { width: `${r.width}px`, height: `${r.height}px`, top: `${r.top}px`, left: `${r.left}px` });
     document.body.append(ghost);
     tab.el.classList.add("dragging");
+    overlay(true); // (the web views not to take the pointer: a tab dragged over the page, or out)
+    try {
+      tab.el.setPointerCapture(e.pointerId); // (its moves, out of the window too)
+    } catch { /* not a real pointer's */ }
   };
   const move = (ev) => {
-    if (!ghost && Math.abs(ev.clientX - startX) < 6) return;
+    if (!ghost && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return; // (any way: down, out of the strip, too)
     if (!ghost) begin();
-    // (Along the strip; up and down a little, as if lifted.)
+    // (Away from the strip (below it, or out of the window): a window of its own, once let go,
+    // as Brave's tabs; the tab floating where the pointer is, saying so. Not the last tab's.)
     const strip = tabsEl.getBoundingClientRect();
+    away = stripTabs().length > 1 && (ev.clientY > strip.bottom + 40 || ev.clientY < 0 || ev.clientX < 0 || ev.clientX > innerWidth || ev.clientY > innerHeight);
+    ghost.classList.toggle("away", away);
+    if (away) {
+      ghost.style.left = `${ev.clientX - grabX}px`;
+      ghost.style.top = `${ev.clientY - 14}px`;
+      return;
+    }
+    // (Along the strip; up and down a little, as if lifted.)
     const left = Math.max(strip.left - 8, Math.min(ev.clientX - grabX, strip.right - ghost.offsetWidth + 8));
     ghost.style.left = `${left}px`;
     ghost.style.top = `${top + Math.max(-4, Math.min(4, (ev.clientY - startY) / 4))}px`;
@@ -407,6 +421,14 @@ function dragTab(tab, e) {
     removeEventListener("pointermove", move);
     removeEventListener("pointerup", up);
     if (!ghost) return;
+    overlay(false);
+    if (away) {
+      // (Its page in a new window, this tab gone.)
+      ghost.remove();
+      tab.el.classList.remove("dragging");
+      post("/api/window", { url: tab.url, private: PRIVATE }).then(() => close(tab)).catch((err) => notice(`It couldn't be moved to a window of its own: ${err.message}`));
+      return;
+    }
     const r = tab.el.getBoundingClientRect(), g = ghost;
     g.animate([{ left: g.style.left, top: g.style.top }, { left: `${r.left}px`, top: `${r.top}px` }], { duration: 120, easing: "ease-out" }).finished
       .catch(() => {}).finally(() => (g.remove(), tab.el.classList.remove("dragging")));
@@ -531,7 +553,9 @@ const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downlo
 
 function onView(tab, m) {
   const here = tab === state.here;
-  if ("address" in m) {
+  // (A page opening reports a blank one first: the address it's opening kept meanwhile, not "New tab".)
+  const blank = (u) => !u || u === "about:blank";
+  if ("address" in m && !(blank(m.address) && tab.url && !blank(tab.url))) {
     tab.url = m.address;
     tab.found = null;
     tab.icon = null;
@@ -542,7 +566,7 @@ function onView(tab, m) {
     updateTabElement(tab);
     if (here) updateToolbar();
   }
-  if ("title" in m) {
+  if ("title" in m && !(blank(m.title) && tab.loading)) {
     tab.title = m.title;
     updateTabElement(tab);
     if (here) document.title = tab.title || shown(tab.url) || "New tab";
