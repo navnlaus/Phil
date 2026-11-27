@@ -228,9 +228,10 @@ function tabElement(tab) {
     e.preventDefault();
     openMenu(e.clientX, e.clientY, [
       { label: "New tab", key: "Ctrl+T", run: () => newTab("", { after: tab }) },
-      { label: "Reload", run: () => tab.view?.send({ reload: false }), disabled: !tab.view },
-      { label: "Duplicate", run: () => newTab(tab.url, { after: tab }), disabled: !tab.view },
-      { label: tab.muted ? "Unmute" : "Mute", run: () => tab.view?.send({ mute: (tab.muted = !tab.muted) }), disabled: !tab.view },
+      { label: "Reload", run: () => reloadTab(tab), disabled: !tab.view && !internalOf(tab.url) },
+      { label: "Duplicate", run: () => select(newTab(tab.url, { after: tab })), disabled: !tab.view && !internalOf(tab.url) },
+      { label: tab.muted ? "Unmute" : "Mute", run: () => muteTab(tab, !tab.muted), disabled: !sounds(tab) },
+      { element: volumeSlider(tab) },
       null,
       { label: "Close tab", key: "Ctrl+W", run: () => close(tab) },
       { label: "Close other tabs", run: () => state.tabs.filter((t) => t !== tab).forEach(close), disabled: state.tabs.length < 2 },
@@ -243,28 +244,98 @@ function tabElement(tab) {
   return el;
 }
 
-// A tab dragged along the strip: put where it's let go.
+// ---------------------------------------------------------------- a tab's sound
+
+// Whether a tab can play sound: a web page's, or the playlist's (its player, YouTube's embed).
+const sounds = (tab) => !!tab.view || internalOf(tab.url) === "playlist";
+
+// Muted or not (the tab's mark shows it): a web view's (salir: Chromium's sound and mpv's video's),
+// or the playlist's player (YouTube's API).
+function muteTab(tab, muted) {
+  tab.muted = muted;
+  tab.view?.send({ mute: muted });
+  playerSend(tab, muted ? "mute" : "unMute");
+  updateTabElement(tab);
+}
+
+// Its volume (0..100), the same ways.
+function setTabVolume(tab, volume) {
+  tab.volume = volume;
+  tab.view?.send({ volume: volume / 100 });
+  playerSend(tab, "setVolume", [volume]);
+  updateTabElement(tab);
+}
+
+// The tab menu's volume: a slider, the tab's sound as it's moved (the menu left open).
+function volumeSlider(tab) {
+  const row = document.createElement("label");
+  row.className = "menu-volume";
+  row.innerHTML = `${icon("volume-2")}<input type="range" min="0" max="100" step="1"><span class="v"></span>`;
+  const input = $("input", row), v = $(".v", row);
+  input.value = String(tab.volume ?? 100);
+  input.disabled = !sounds(tab);
+  v.textContent = `${input.value}%`;
+  input.addEventListener("input", () => {
+    v.textContent = `${input.value}%`;
+    setTabVolume(tab, Number(input.value));
+  });
+  return row;
+}
+
+// Loaded again: a web page, or an internal page drawn again (the playlist's player as it is).
+function reloadTab(tab) {
+  if (tab.view) tab.view.send({ reload: false });
+  else if (tab === state.here) renderPage(tab);
+}
+
+// A tab dragged along the strip: a copy of it floating under the pointer, its place an empty slot
+// the others slide around; let go, it settles there.
 function dragTab(tab, e) {
-  const startX = e.clientX;
-  let moved = false;
-  const move = (ev) => {
-    if (!moved && Math.abs(ev.clientX - startX) < 6) return;
-    moved = true;
+  const startX = e.clientX, startY = e.clientY;
+  let ghost = null, grabX = 0, top = 0;
+  const begin = () => {
+    const r = tab.el.getBoundingClientRect();
+    grabX = startX - r.left;
+    top = r.top;
+    ghost = tab.el.cloneNode(true);
+    ghost.classList.add("tab-ghost");
+    ghost.classList.remove("dragging");
+    Object.assign(ghost.style, { width: `${r.width}px`, height: `${r.height}px`, top: `${r.top}px`, left: `${r.left}px` });
+    document.body.append(ghost);
     tab.el.classList.add("dragging");
+  };
+  const move = (ev) => {
+    if (!ghost && Math.abs(ev.clientX - startX) < 6) return;
+    if (!ghost) begin();
+    // (Along the strip; up and down a little, as if lifted.)
+    const strip = tabsEl.getBoundingClientRect();
+    const left = Math.max(strip.left - 8, Math.min(ev.clientX - grabX, strip.right - ghost.offsetWidth + 8));
+    ghost.style.left = `${left}px`;
+    ghost.style.top = `${top + Math.max(-4, Math.min(4, (ev.clientY - startY) / 4))}px`;
     const over = state.tabs.find((t) => t !== tab && (() => {
       const r = t.el.getBoundingClientRect();
       return ev.clientX >= r.left && ev.clientX < r.right;
     })());
     if (!over) return;
     const from = state.tabs.indexOf(tab), to = state.tabs.indexOf(over);
+    // (The others slide to their new places: where each was, then eased to where it is.)
+    const before = new Map(state.tabs.map((t) => [t, t.el.getBoundingClientRect().left]));
     state.tabs.splice(from, 1);
     state.tabs.splice(to, 0, tab);
     renderTabs();
+    for (const t of state.tabs) {
+      if (t === tab) continue;
+      const dx = before.get(t) - t.el.getBoundingClientRect().left;
+      if (dx) t.el.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: 150, easing: "ease-out" });
+    }
   };
   const up = () => {
     removeEventListener("pointermove", move);
     removeEventListener("pointerup", up);
-    tab.el.classList.remove("dragging");
+    if (!ghost) return;
+    const r = tab.el.getBoundingClientRect(), g = ghost;
+    g.animate([{ left: g.style.left, top: g.style.top }, { left: `${r.left}px`, top: `${r.top}px` }], { duration: 120, easing: "ease-out" }).finished
+      .catch(() => {}).finally(() => (g.remove(), tab.el.classList.remove("dragging")));
   };
   addEventListener("pointermove", move);
   addEventListener("pointerup", up);
@@ -291,6 +362,20 @@ function updateTabElement(tab, el = tab.el) {
   const title = tab.title || (tab.view ? shown(tab.url) : pageTitle(tab)) || "New tab";
   $(".title", el).textContent = title;
   el.title = title;
+  // (Its sound turned off or down: marked, a click on the mark turning it on again.)
+  const quiet = tab.muted || (tab.volume ?? 100) < 100;
+  let mark = $(".audio", el);
+  if (quiet && !mark) {
+    mark = Object.assign(document.createElement("button"), { className: "audio" });
+    mark.addEventListener("click", (e) => (e.stopPropagation(), tab.muted ? muteTab(tab, false) : setTabVolume(tab, 100)));
+    mark.addEventListener("pointerdown", (e) => e.stopPropagation());
+    $(".title", el).after(mark);
+  }
+  if (mark && !quiet) mark.remove();
+  if (mark && quiet) {
+    mark.innerHTML = icon(tab.muted ? "volume-x" : "volume-1");
+    mark.title = tab.muted ? "Muted: click to unmute" : `Volume ${tab.volume}%: click for full volume`;
+  }
 }
 
 const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downloads: "Downloads", settings: "Settings", playlist: "Playlist" })[internalOf(tab.url)] ?? "New tab";
@@ -1472,7 +1557,7 @@ function startPlayer(tab, video, { at = leftAt(tab, video), paused = false } = {
   const page = playlistSection(tab), box = $(".player", page);
   if (!box) return;
   if (tab.playing && tab.playing !== video && $("iframe", box)) keepPosition(tab);
-  Object.assign(tab, { playing: video, playAt: at, playerState: paused ? 2 : -1, playerPaused: paused, ended: null });
+  Object.assign(tab, { playing: video, playAt: at, playerState: paused ? 2 : -1, playerPaused: paused, ended: null, playerSounded: false });
   box.hidden = false;
   box.innerHTML = `<iframe allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen
     src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(video)}?autoplay=${paused ? 0 : 1}&enablejsapi=1&rel=0&playsinline=1${at ? `&start=${Math.floor(at)}` : ""}&origin=${encodeURIComponent(location.origin)}"></iframe>`;
@@ -1508,6 +1593,12 @@ function playerError(tab, code) {
   $(".player-error .next", box).addEventListener("click", () => playNext(tab, 1));
 }
 const playerCommand = (func, args = []) => $(".player iframe", page)?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args, id: 1, channel: "widget" }), "*"); // (as YouTube's own API sends it)
+const playerSend = (tab, func, args = []) => tab.page && $(".player iframe", tab.page)?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args, id: 1, channel: "widget" }), "*");
+// The tab's sound given to its player (a new one: once it's ready).
+function playerSound(tab) {
+  if (tab.muted) playerSend(tab, "mute");
+  if ((tab.volume ?? 100) < 100) playerSend(tab, "setVolume", [tab.volume]);
+}
 function markPlaying(tab) {
   for (const c of tab.page ? $$(".playlist .video", tab.page) : []) c.classList.toggle("playing", c.dataset.video === tab.playing);
 }
@@ -1539,6 +1630,7 @@ addEventListener("message", (e) => {
   const info = d?.info ?? {};
   // (One it can't play here: its owner allows it on YouTube only, or it's gone.)
   if (d?.event === "onError") return playerError(tab, d.info);
+  if (d?.event === "onReady" || (d?.event === "infoDelivery" && !tab.playerSounded)) (tab.playerSounded = true), playerSound(tab);
   if (d?.event === "infoDelivery" && typeof info.currentTime === "number") tab.playAt = info.currentTime;
   const st = d?.event === "onStateChange" ? d.info : d?.event === "infoDelivery" && "playerState" in info ? info.playerState : null;
   if (st === null) return;

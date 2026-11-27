@@ -23,7 +23,13 @@ body.fullscreen #chrome { display: none; }
 }
 .tab:hover { background: var(--bg-hover); color: var(--text); }
 .tab.here { background: var(--bg-raised); border-color: var(--border); color: var(--text); }
-.tab.dragging { opacity: 0.6; }
+.tab.dragging { background: var(--bg-hover); border: 1px dashed var(--border); }
+.tab.dragging > * { visibility: hidden; }
+.tab-ghost {
+  position: fixed; z-index: 1000; margin: 0; pointer-events: none;
+  background: var(--bg-raised); border-color: var(--border); color: var(--text);
+  box-shadow: 0 8px 22px rgb(0 0 0 / 28%), 0 2px 6px rgb(0 0 0 / 18%); transform: scale(1.04); opacity: 0.96;
+}
 .tab .favicon { width: 16px; height: 16px; flex: none; border-radius: 3px; }
 .tab .title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; }
 .tab .close { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; display: grid; place-items: center; opacity: 0; color: var(--text-dim); }
@@ -34,7 +40,14 @@ body.fullscreen #chrome { display: none; }
 .tab.compact:not(.here) .close { display: none; }
 .tab.narrow { padding: 0; justify-content: center; }
 .tab.narrow .title, .tab.narrow:not(.here) .close { display: none; }
-.tab .audio { width: 13px; height: 13px; color: var(--accent); }
+.tab .audio { flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: none; display: grid; place-items: center; color: var(--text-dim); }
+.tab .audio:hover { background: var(--bg-hover); color: var(--text); }
+.tab .audio svg { width: 14px; height: 14px; }
+.tab.narrow .audio { display: none; }
+.menu-volume { display: flex; align-items: center; gap: 8px; padding: 6px 10px; }
+.menu-volume svg { width: 15px; height: 15px; flex: none; color: var(--text-dim); }
+.menu-volume input { flex: 1; min-width: 120px; accent-color: var(--accent); }
+.menu-volume .v { width: 4ch; text-align: right; font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .spinner { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .letter { display: grid; place-items: center; width: 16px; height: 16px; flex: none; border-radius: 4px; background: var(--accent-bg); color: var(--accent); font-size: 10px; font-weight: 700; text-transform: uppercase; }
