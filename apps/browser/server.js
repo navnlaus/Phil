@@ -17,6 +17,8 @@
 //                                    salir's scripts in its pages), or not; every window told ({unblocked: hosts})
 //   POST   /api/download            a web view's download message: kept, and shown in phil's Transfers
 //   GET    /api/load                {at, cpu, mem, gpu, procs}: the system's load (load.js), each rate since the last asked
+//   GET    /api/load/service?unit=&user=   a systemd service; POST {unit, user, action}; GET /api/load/service-log;
+//                                    POST /api/load/uninstall {package, go}; POST /api/sudo {password} (services.js)
 //   GET    /api/load/process?pid=   one process in full; POST /api/load/note {match, title, text, index?}: your note on one (processes.js)
 //   GET    /api/downloads           {downloads}; DELETE: the finished ones forgotten
 //   POST   /api/open                {path}: a file, in its program; {path, folder: true}: its folder, in phil
@@ -48,6 +50,8 @@ import { BrowserStore, SEARCH_ENGINES } from "./store.js";
 import { createNotifier, raiseWindow } from "./notifications.js";
 import { createLoad } from "./load.js";
 import { processDetails, saveYourNotes, yourNotes } from "./processes.js";
+import { serviceAction, serviceInfo, serviceLog, uninstallPackage } from "./services.js";
+import { sudoPassword } from "../phil/sudo.js";
 
 export const UI_DIR = new URL("./ui/", import.meta.url);
 
@@ -269,6 +273,23 @@ export function createServer({ profile = {} }) {
           return json({ ok: true });
         case "GET /api/load": // the system's load now (load.js): the GPU's, the CPU's, memory, each process's
           return json(await load.sample());
+        case "GET /api/load/service": // a systemd service: what it is, its package (services.js)
+          return json(await serviceInfo(url.searchParams.get("unit"), url.searchParams.get("user") === "1"));
+        case "POST /api/load/service": { // {unit, user, action: stop|start|restart|enable|disable}: 401: sudo's password wanted
+          const { unit, user, action } = await body();
+          return json(await serviceAction(unit, !!user, action));
+        }
+        case "GET /api/load/service-log":
+          return json(await serviceLog(url.searchParams.get("unit"), url.searchParams.get("user") === "1", url.searchParams.get("lines")));
+        case "POST /api/load/uninstall": { // {package, go}: without go, what would go; with it, gone (401: sudo's password wanted)
+          const { package: pkg, go } = await body();
+          return json(await uninstallPackage(pkg, !!go));
+        }
+        case "POST /api/sudo": { // {password, why}: for sudo (apps/phil/sudo.js), after a 401; 401 again when it's wrong
+          const { password, why } = await body();
+          if (!(await sudoPassword(password ?? ""))) throw httpError(401, `That password didn't work.${why ? ` ${why}` : ""}\nPassword for sudo:`);
+          return json({ ok: true });
+        }
         case "GET /api/load/process": // one process in full (its arguments as given, program, folder...)
           return json(await processDetails(Number(url.searchParams.get("pid"))));
         case "POST /api/load/note": {

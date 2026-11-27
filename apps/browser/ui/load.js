@@ -18,7 +18,7 @@ const bytes = (n) => (n == null ? "—" : n >= GB ? `${(n / GB).toFixed(1)} GB` 
 const pct = (n) => (n == null ? "—" : `${Math.round(n)}%`);
 
 /** The page in `page`; what it does stopped by the function it returns (another page shown). */
-export function loadPage(page, { api }) {
+export function loadPage(page, { api, askPassword }) {
   page.innerHTML = `<div class="load">
     <h1>System load <span class="sub"></span></h1>
     <section class="card gpu">
@@ -53,6 +53,29 @@ export function loadPage(page, { api }) {
   const search = $(".ptools input");
   search.value = filter;
   search.addEventListener("input", () => ((filter = search.value.trim().toLowerCase()), last && procs(last)));
+  search.placeholder = "Find a process ( / )";
+  // (/: to the search, as on many sites' pages; Esc there: out of it, the search cleared.)
+  const slash = (e) => {
+    if (e.key !== "/" || e.ctrlKey || e.altKey || e.metaKey || e.target.closest?.("input, textarea, select")) return;
+    e.preventDefault();
+    search.focus();
+    search.select();
+    swallow = true; // (the "/" typed after it: salir's text comes apart from its key)
+    setTimeout(() => (swallow = false), 300);
+  };
+  let swallow = false;
+  search.addEventListener("beforeinput", (e) => {
+    if (swallow && e.data === "/") e.preventDefault();
+    swallow = false;
+  });
+  addEventListener("keydown", slash);
+  search.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    e.stopPropagation();
+    search.value = filter = "";
+    search.blur();
+    last && procs(last);
+  });
   for (const b of page.querySelectorAll(".phead button")) {
     b.addEventListener("click", () => ((sortBy = b.dataset.sort), last && procs(last)));
   }
@@ -177,90 +200,114 @@ export function loadPage(page, { api }) {
 
   // ---------------------------------------------------------------- the processes
 
+  // The tree: processes, and systemd's services as rows like them (System services, Your
+  // services: each service, its processes under it, matched by their cgroups). Each node: {key,
+  // kind: "proc" | "service" | "group", ...}; its children, its own numbers (a process's), its
+  // whole's (with its children's); sorted by the last minute's averages.
   function procs(s) {
     for (const b of page.querySelectorAll(".phead button")) b.classList.toggle("on", b.dataset.sort === sortBy);
+    const id = (p) => `${p.pid}:${p.start}`;
     const byPid = new Map(s.procs.map((p) => [p.pid, p]));
     const kids = new Map();
+    for (const p of s.procs) (kids.get(p.ppid) ?? kids.set(p.ppid, []).get(p.ppid)).push(p);
+    const unitKey = (p) => (p.unit ? `${p.unitUser ? "u" : "s"}:${p.unit}` : null);
+    // (A process's children: those of its own service, or of none: another service's are under it.)
+    const childProcs = (p) => (kids.get(p.pid) ?? []).filter((c) => c.pid !== p.pid && (!unitKey(c) || unitKey(c) === unitKey(p)));
+    const procNode = (p) => ({ key: id(p), kind: "proc", p, children: () => childProcs(p).map(procNode) });
+    // The services: each with its processes (those whose parent isn't of it).
+    const svcProcs = new Map();
     for (const p of s.procs) {
-      if (!kids.has(p.ppid)) kids.set(p.ppid, []);
-      kids.get(p.ppid).push(p);
+      const k = unitKey(p);
+      if (k && p.name !== "systemd") (svcProcs.get(k) ?? svcProcs.set(k, []).get(k)).push(p);
     }
-    // (Started on their own: the children of the system's systemd, of a session's, or of none here.)
-    // (systemd itself, the system's or a session's, not listed: what it started is.)
-    const isRoot = (p) => p.name !== "systemd" && (!byPid.has(p.ppid) || byPid.get(p.ppid)?.name === "systemd");
-    const sums = new Map();
-    const total = (p) => {
-      if (sums.has(p.pid)) return sums.get(p.pid);
-      const t = { cpu: p.cpu, rss: p.rss, gpuMem: p.gpuMem ?? 0, gpu: p.gpu ?? 0, count: 0 };
-      sums.set(p.pid, t);
-      for (const c of kids.get(p.pid) ?? []) {
-        if (c.pid === p.pid) continue;
+    const described = new Map((s.services ?? []).map((v) => [`${v.user ? "u" : "s"}:${v.unit}`, v]));
+    const svcNode = (k) => {
+      const [scope, unit] = [k[0], k.slice(2)];
+      const ps = svcProcs.get(k) ?? [];
+      return { key: `svc:${k}`, kind: "service", unit, user: scope === "u", description: described.get(k)?.description ?? "", children: () => ps.filter((p) => unitKey(byPid.get(p.ppid) ?? {}) !== k).map(procNode) };
+    };
+    const svcKeys = [...new Set([...svcProcs.keys()])];
+    const group = (user) => ({ key: user ? "grp:user" : "grp:system", kind: "group", user, children: () => svcKeys.filter((k) => (k[0] === "u") === user).map(svcNode) });
+    // (Started on their own: the children of systemd, the system's or a session's, or of none
+    // listed; not a service's. systemd itself not listed: what it started is.)
+    const isRoot = (p) => p.name !== "systemd" && !p.unit && (!byPid.has(p.ppid) || byPid.get(p.ppid)?.name === "systemd");
+    const roots = () => [...s.procs.filter(isRoot).map(procNode), group(false), group(true)];
+
+    // Numbers: a process's own; a node's with its children's (now, and the last minute's averages).
+    const mean = (a) => (a?.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
+    const totals = new Map(), avgs = new Map(), kidsOf = new Map();
+    const childrenOf = (n) => kidsOf.get(n.key) ?? kidsOf.set(n.key, n.children()).get(n.key);
+    const own = (n) => (n.kind === "proc" ? { cpu: n.p.cpu, rss: n.p.rss, gpuMem: n.p.gpuMem ?? 0, gpu: n.p.gpu ?? 0, count: 1 } : { cpu: 0, rss: 0, gpuMem: 0, gpu: 0, count: 0 });
+    const total = (n) => {
+      if (totals.has(n.key)) return totals.get(n.key);
+      const t = own(n);
+      totals.set(n.key, t);
+      for (const c of childrenOf(n)) {
         const ct = total(c);
-        t.cpu += ct.cpu, t.rss += ct.rss, t.gpuMem += ct.gpuMem, t.gpu += ct.gpu, t.count += 1 + ct.count;
+        t.cpu += ct.cpu, t.rss += ct.rss, t.gpuMem += ct.gpuMem, t.gpu += ct.gpu, t.count += ct.count;
       }
       return t;
     };
-    // (Sorted by the last minute's averages, each with its children's: GPU, its memory, CPU; memory
-    // as it is, it changing slowly.)
-    const mean = (a) => (a?.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
-    const avgs = new Map();
-    const avg = (p) => {
-      const k = `${p.pid}:${p.start}`;
-      if (avgs.has(k)) return avgs.get(k);
-      const h = recent.get(k);
-      const v = { gpu: mean(h?.gpu), gpuMem: mean(h?.gpuMem), cpu: mean(h?.cpu), rss: p.rss };
-      avgs.set(k, v);
-      for (const c of kids.get(p.pid) ?? []) {
-        if (c.pid === p.pid) continue;
+    const avg = (n) => {
+      if (avgs.has(n.key)) return avgs.get(n.key);
+      const h = n.kind === "proc" ? recent.get(n.key) : null;
+      const v = { gpu: mean(h?.gpu), gpuMem: mean(h?.gpuMem), cpu: mean(h?.cpu), rss: n.kind === "proc" ? n.p.rss : 0 };
+      avgs.set(n.key, v);
+      for (const c of childrenOf(n)) {
         const cv = avg(c);
         v.gpu += cv.gpu, v.gpuMem += cv.gpuMem, v.cpu += cv.cpu, v.rss += cv.rss;
       }
       return v;
     };
-    const key = (p) => {
-      const v = avg(p);
+    const key = (n) => {
+      const v = avg(n);
       return sortBy === "gpu" ? v.gpu * 1e12 + v.gpuMem / MB * 1e3 + v.cpu : sortBy === "gpuMem" ? v.gpuMem * 1e3 + v.gpu : sortBy === "cpu" ? v.cpu : v.rss;
     };
-    const sorted = (list) => list.sort((a, b) => key(b) - key(a) || a.pid - b.pid);
-    // What's listed: the tree (an opened one's details, then its children, under it), or the
-    // processes found (opened: their details). Each by its pid and start: the same process.
-    const id = (p) => `${p.pid}:${p.start}`;
+    const sorted = (list) => list.sort((a, b) => key(b) - key(a) || a.key.localeCompare(b.key));
+
+    // What's listed: the tree (an opened node's details, then its children, under it), or what's
+    // found (processes and services; opened: their details).
     const out = [];
     if (filter) {
-      for (const p of sorted(s.procs.filter((p) => p.name !== "systemd" && `${p.name} ${p.display ?? ""} ${p.args} ${p.pid} ${p.note?.title ?? ""}`.toLowerCase().includes(filter)))) {
-        out.push({ p, depth: 0, leaf: true, open: opened.has(id(p)) });
-        if (opened.has(id(p))) out.push({ p, depth: 1, detail: true });
+      const found = [
+        ...s.procs.filter((p) => p.name !== "systemd" && `${p.name} ${p.display ?? ""} ${p.args} ${p.pid} ${p.note?.title ?? ""} ${p.unit ?? ""}`.toLowerCase().includes(filter)).map(procNode),
+        ...svcKeys.map(svcNode).filter((n) => `${n.unit} ${n.description}`.toLowerCase().includes(filter)),
+      ];
+      for (const n of sorted(found)) {
+        out.push({ n, depth: 0, leaf: n.kind === "proc", open: opened.has(n.key) });
+        if (opened.has(n.key)) out.push({ n, depth: 1, detail: true });
       }
     } else {
-      const walk = (p, depth) => {
-        const children = (kids.get(p.pid) ?? []).filter((c) => c.pid !== p.pid);
-        const open = opened.has(id(p));
-        out.push({ p, depth, open, children: children.length });
+      const walk = (n, depth) => {
+        const children = childrenOf(n);
+        const open = opened.has(n.key);
+        if (n.kind === "group" && !children.length) return;
+        out.push({ n, depth, open, children: children.length });
         if (!open) return;
-        out.push({ p, depth: depth + 1, detail: true });
+        if (n.kind !== "group") out.push({ n, depth: depth + 1, detail: true });
         for (const c of sorted(children)) walk(c, depth + 1);
       };
-      for (const p of sorted(s.procs.filter(isRoot))) walk(p, 0);
+      for (const n of sorted(roots())) walk(n, 0);
     }
     const list = $(".prows");
     const seen = new Set();
-    const most = { gpu: 100, cpu: Math.max(100, ...out.map(({ p, open }) => (open ? p.cpu : total(p).cpu))) };
+    const most = { gpu: 100, cpu: Math.max(100, ...out.map(({ n, open }) => (open ? own(n).cpu : total(n).cpu))) };
     out.forEach((item, i) => {
-      const { p, depth, open, children, leaf } = item;
-      const k = item.detail ? `d${id(p)}` : id(p);
+      const { n, depth, open, children, leaf } = item;
+      const k = item.detail ? `d${n.key}` : n.key;
       seen.add(k);
       if (item.detail) {
         let d = rows.get(k);
-        if (!d) rows.set(k, (d = detailPanel(p)));
+        if (!d) rows.set(k, (d = n.kind === "proc" ? detailPanel(n.p) : servicePanel(n)));
         if (list.children[i] !== d) list.insertBefore(d, list.children[i] ?? null);
         d.style.setProperty("--depth", String(depth));
-        d.update(p);
+        d.update(n.kind === "proc" ? n.p : n);
         return;
       }
       let row = rows.get(k);
       if (!row) {
         row = document.createElement("div");
-        row.className = "prow";
+        row.className = `prow ${n.kind}`;
         row.innerHTML = `<span class="name"><button class="caret"></button><b></b><span class="what"></span><span class="args"></span><span class="n"></span></span>
           <span class="cell gpu"><i></i><em></em></span><span class="cell gpuMem"><i></i><em></em></span><span class="cell cpu"><i></i><em></em></span><span class="cell rss"><i></i><em></em></span>`;
         row.querySelector(".caret").addEventListener("click", (e) => {
@@ -272,29 +319,188 @@ export function loadPage(page, { api }) {
         rows.set(k, row);
       }
       if (list.children[i] !== row) list.insertBefore(row, list.children[i] ?? null);
-      const v = open || leaf || !children ? { cpu: p.cpu, rss: p.rss, gpuMem: p.gpuMem, gpu: p.gpu } : total(p);
+      const whole = !open && !leaf && children;
+      const v = whole ? total(n) : own(n);
       row.style.setProperty("--depth", String(depth));
       row.classList.toggle("open", !!open);
-      row.classList.toggle("group", !open && !!children && !leaf);
+      row.classList.toggle("group", !!whole);
       row.classList.toggle("on-gpu", (v.gpuMem ?? 0) > 0 || (v.gpu ?? 0) > 0);
       row.querySelector(".caret").textContent = open ? "▾" : "▸";
-      // (Its name as listed: what it serves or is, where its program's says little; then what it is,
-      // or its program's name: processes.js.)
-      const shown = p.display || p.name;
-      row.querySelector("b").textContent = shown;
-      const what = row.querySelector(".what");
-      what.textContent = p.note?.title && p.note.title !== shown ? p.note.title : shown !== p.name ? p.name : "";
-      what.dataset.source = p.note?.source ?? "";
-      row.querySelector(".args").textContent = p.args === p.name ? "" : p.args;
-      row.querySelector(".n").textContent = children && !open && !leaf ? `+${total(p).count}` : "";
-      row.title = `${p.note?.text ? `${p.note.text}\n\n` : ""}pid ${p.pid}${p.user ? ` · ${p.user}` : ""} · ${p.threads} threads${children && !open && !leaf ? `\nWith its ${total(p).count} children's shares (open it: each's, and its details)` : "\nOpen it: its details"}`;
+      const what = row.querySelector(".what"), b = row.querySelector("b"), args = row.querySelector(".args");
+      if (n.kind === "proc") {
+        // (Its name as listed: what it serves or is, where its program's says little; then what it
+        // is, or its program's name: processes.js.)
+        const p = n.p, shown = p.display || p.name;
+        b.textContent = shown;
+        what.textContent = p.note?.title && p.note.title !== shown ? p.note.title : shown !== p.name ? p.name : "";
+        what.dataset.source = p.note?.source ?? "";
+        args.textContent = p.args === p.name ? "" : p.args;
+        row.title = `${p.note?.text ? `${p.note.text}\n\n` : ""}pid ${p.pid}${p.user ? ` · ${p.user}` : ""} · ${p.threads} threads${whole ? `\nWith its ${total(n).count - 1} children's shares (open it: each's, and its details)` : "\nOpen it: its details"}`;
+      } else if (n.kind === "service") {
+        b.textContent = n.description || n.unit;
+        what.textContent = n.user ? "your service" : "service";
+        what.dataset.source = "service";
+        args.textContent = n.unit;
+        row.title = `${n.unit}${n.user ? " (yours: systemctl --user)" : ""}\nOpen it: what it is, its log, stop, restart, disable, uninstall`;
+      } else {
+        const count = children;
+        b.textContent = n.user ? "Your services" : "System services";
+        what.textContent = "systemd";
+        what.dataset.source = "service";
+        args.textContent = `${count} service${count === 1 ? "" : "s"} running${n.user ? " (yours: your session's)" : ""}`;
+        row.title = n.user ? "Services of yours (systemctl --user): your session's" : "The system's services (systemctl)";
+      }
+      row.querySelector(".n").textContent = whole ? `+${total(n).count - (n.kind === "proc" ? 1 : 0)}` : "";
       cell(row, "gpu", v.gpu == null || (!v.gpu && !v.gpuMem) ? "" : pct(v.gpu), (v.gpu ?? 0) / most.gpu);
       cell(row, "gpuMem", v.gpuMem ? bytes(v.gpuMem) : "", last?.gpu?.memTotal ? (v.gpuMem ?? 0) / last.gpu.memTotal : 0);
       cell(row, "cpu", v.cpu >= 0.05 ? `${v.cpu.toFixed(1)}%` : "", v.cpu / most.cpu);
-      cell(row, "rss", bytes(v.rss), s.mem.total ? v.rss / s.mem.total : 0);
+      cell(row, "rss", v.rss ? bytes(v.rss) : "", s.mem.total ? v.rss / s.mem.total : 0);
     });
     for (const [k, row] of rows) if (!seen.has(k)) (row.remove(), rows.delete(k));
-    for (const k of opened) if (!byPid.has(Number(k.split(":")[0])) || id(byPid.get(Number(k.split(":")[0]))) !== k) opened.delete(k); // (gone)
+    for (const k of opened) if (/^\d+:/.test(k) && byPid.get(Number(k.split(":")[0])) && id(byPid.get(Number(k.split(":")[0]))) !== k) opened.delete(k); // (another process at its pid)
+  }
+
+  // ---------------------------------------------------------------- a service's details
+
+  // A service, opened: what it is (systemctl show), its package, its actions (the system's: as
+  // root, sudo's password asked for by the password box when it wants it), its log.
+  function servicePanel(n0) {
+    let n = n0, info = null, asked = 0;
+    const d = document.createElement("div");
+    d.className = "pdetail svc";
+    d.innerHTML = `<div class="about"><div class="head"><b class="t"></b><span class="src"></span><span class="grow"></span></div>
+        <div class="actions"></div><div class="confirm" hidden></div><div class="msg" hidden></div></div>
+      <dl class="facts"></dl><div class="log" hidden><div class="argh">Log <span class="lh"></span><button class="refresh">Again</button><button class="hide">Hide</button></div><pre></pre></div>`;
+    const q = (sel) => d.querySelector(sel);
+    const say = (text, bad = false) => {
+      const m = q(".msg");
+      m.hidden = !text;
+      m.textContent = text ?? "";
+      m.classList.toggle("bad", bad);
+    };
+    // (Done as root if it's to be: the password asked for, the action tried again.)
+    async function withRoot(action, ok) {
+      for (;;) {
+        try {
+          return await action();
+        } catch (err) {
+          if (err.status !== 401) throw err;
+          let message = err.message;
+          for (;;) {
+            const password = await askPassword(message, { ok });
+            if (password === null) throw Object.assign(new Error("Cancelled"), { cancelled: true });
+            try {
+              await api("/api/sudo", { method: "POST", body: JSON.stringify({ password, why: err.message.split("\n")[0] }) });
+              break;
+            } catch (wrong) {
+              if (wrong.status !== 401) throw wrong;
+              message = wrong.message;
+            }
+          }
+        }
+      }
+    }
+    const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body) });
+    async function act(action, label) {
+      say(`${label}…`);
+      try {
+        await withRoot(() => post("/api/load/service", { unit: n.unit, user: n.user, action }), label);
+        say(`${label}: done.`);
+      } catch (err) {
+        say(err.cancelled ? "" : err.message, !err.cancelled);
+      }
+      ask();
+      tick();
+    }
+    // (Asked first: what it'd do, Yes or No, in the panel.)
+    function confirm(text, yes, run) {
+      const c = q(".confirm");
+      c.hidden = false;
+      c.innerHTML = `<span></span><button class="danger yes"></button><button class="no">Cancel</button>`;
+      c.querySelector("span").textContent = text;
+      c.querySelector(".yes").textContent = yes;
+      c.querySelector(".no").onclick = () => (c.hidden = true);
+      c.querySelector(".yes").onclick = () => ((c.hidden = true), run());
+    }
+    async function showLog() {
+      const box = q(".log");
+      box.hidden = false;
+      q(".lh").textContent = "· its last 300 lines";
+      q(".log pre").textContent = "…";
+      try {
+        const { text } = await withRoot(() => api(`/api/load/service-log?unit=${encodeURIComponent(n.unit)}&user=${n.user ? 1 : 0}`), "Show");
+        const pre = q(".log pre");
+        pre.textContent = text || "(nothing in its log)";
+        pre.scrollTop = pre.scrollHeight;
+      } catch (err) {
+        q(".log pre").textContent = err.cancelled ? "" : err.message;
+      }
+    }
+    q(".refresh").addEventListener("click", showLog);
+    q(".hide").addEventListener("click", () => (q(".log").hidden = true));
+    async function uninstall() {
+      const pkg = info?.package;
+      if (!pkg) return;
+      say("What would go…");
+      try {
+        const { packages } = await post("/api/load/uninstall", { package: pkg });
+        say("");
+        confirm(`Uninstall ${packages.length} package${packages.length === 1 ? "" : "s"}: ${packages.join(", ")}? (pacman -Rns: what only they needed goes too)`, "Uninstall", async () => {
+          say(`Uninstalling ${pkg}…`);
+          try {
+            await withRoot(() => post("/api/load/uninstall", { package: pkg, go: true }), "Uninstall");
+            say(`${pkg} uninstalled.`);
+          } catch (err) {
+            say(err.cancelled ? "" : err.message, !err.cancelled);
+          }
+          ask();
+          tick();
+        });
+      } catch (err) {
+        say(err.message, true);
+      }
+    }
+    function actions() {
+      const box = q(".actions");
+      const running = info?.active === "active";
+      const enabled = /^enabled/.test(info?.enabled ?? "");
+      const buttons = [
+        running ? ["Stop", () => confirm(`Stop ${n.unit}? (It starts again at the next boot${enabled ? "" : " only if something starts it"}.)`, "Stop", () => act("stop", "Stop"))] : ["Start", () => act("start", "Start")],
+        ["Restart", () => act("restart", "Restart")],
+        ["Log", showLog],
+        enabled ? ["Disable", () => confirm(`Disable ${n.unit}? It won't start at boot (stopping it now: Stop).`, "Disable", () => act("disable", "Disable"))] : /^(disabled|enabled-runtime)/.test(info?.enabled ?? "") ? ["Enable", () => act("enable", "Enable")] : null,
+        info?.package ? [`Uninstall ${info.package}`, uninstall] : null,
+      ].filter(Boolean);
+      const sig = buttons.map((b) => b[0]).join("|");
+      if (box.dataset.sig === sig) return;
+      box.dataset.sig = sig;
+      box.replaceChildren(...buttons.map(([label, fn]) => {
+        const b = Object.assign(document.createElement("button"), { textContent: label });
+        if (/^(Stop|Disable|Uninstall)/.test(label)) b.classList.add("danger-ish");
+        b.addEventListener("click", fn);
+        return b;
+      }));
+    }
+    async function ask() {
+      asked = Date.now();
+      info = await api(`/api/load/service?unit=${encodeURIComponent(n.unit)}&user=${n.user ? 1 : 0}`).catch((err) => (say(`What it is couldn't be asked: ${err.message}`, true), null));
+      if (!info) return;
+      q(".t").textContent = info.description || n.unit;
+      q(".src").textContent = `${n.unit} · ${info.user ? "yours (systemctl --user)" : "the system's"} · ${info.active}${info.sub ? ` (${info.sub})` : ""} · ${info.enabled || "?"} at boot`;
+      const rows = [
+        ["Running since", info.since], ["Main process", info.mainPid || ""], ["Tasks", info.tasks ?? ""], ["Memory", info.memory ? bytes(info.memory) : ""],
+        ["CPU time", info.cpuSeconds != null ? `${info.cpuSeconds.toFixed(1)} s` : ""], ["Restarts", info.restarts || ""], ["Package", info.package ?? "none (a file of its own)"],
+        ["Runs", info.exec, "wide mono"], ["Unit file", info.file, "wide mono"], ["Documentation", info.docs, "wide mono"],
+      ].filter(([, v]) => v !== "" && v != null);
+      q(".facts").innerHTML = rows.map(([k, v, c]) => `<div class="${c ?? ""}"><dt>${k}</dt><dd>${escapeHtml(String(v))}</dd></div>`).join("");
+      actions();
+    }
+    d.update = (now) => {
+      n = now;
+      if (!info) q(".t").textContent = n.description || n.unit;
+      if (!info || Date.now() - asked > 10000) ask();
+    };
+    return d;
   }
 
   // ---------------------------------------------------------------- a process's details
@@ -391,7 +597,7 @@ export function loadPage(page, { api }) {
       p = now;
       const n = p.note;
       q(".t").textContent = n?.title || p.name;
-      q(".src").textContent = n ? { self: "as it says itself", yours: "your note", phil: "phil's description" }[n.source] ?? "" : "nothing known of it: note it";
+      q(".src").textContent = n ? { self: "as it says itself", yours: "your note", phil: "phil's description", described: "described as it was started", within: "part of a described process" }[n.source] ?? "" : "nothing known of it: note it";
       q(".x").textContent = n?.text ?? "";
       q(".x").hidden = !n?.text;
       const pages = q(".pages");
@@ -411,6 +617,7 @@ export function loadPage(page, { api }) {
 
   return () => {
     stopped = true;
+    removeEventListener("keydown", slash);
     clearInterval(timer);
     resize.disconnect();
   };

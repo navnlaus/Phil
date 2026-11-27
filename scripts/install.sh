@@ -31,6 +31,8 @@ if commit=$(git rev-parse --short HEAD 2>/dev/null); then
 fi
 deno task compile
 install -Dm755 phil-engine "$engine"
+# described: a command run with a note of what it is, for the System load page (scripts/described).
+install -Dm755 scripts/described "$bindir/described"
 # phil's mpv plugin for salir (native/salir-mpv): video under the page, through libmpv.
 # Without libmpv's headers, none: videoplayer then plays what Chromium can.
 libdir=${PHIL_LIBDIR:-$HOME/.local/lib/phil}

@@ -152,11 +152,44 @@ const PAGE = 4096;
 
 async function readProc() {
   const out = await new Deno.Command("sh", {
-    args: ["-c", "cat /proc/stat /proc/meminfo /proc/loadavg; echo @@@; cat /proc/[0-9]*/stat 2>/dev/null; echo @@@; ps -eo pid=,user=,args= -ww"],
+    args: ["-c", "cat /proc/stat /proc/meminfo /proc/loadavg; echo @@@; cat /proc/[0-9]*/stat 2>/dev/null; echo @@@; ps -eo pid=,user=,args= -ww; echo @@@; grep -H '' /proc/[0-9]*/cgroup 2>/dev/null"],
     stdin: "null", stdout: "piped", stderr: "null",
   }).output();
-  const [sys, stats, ps] = new TextDecoder().decode(out.stdout).split("@@@\n");
-  return { sys: sys ?? "", stats: stats ?? "", ps: ps ?? "" };
+  const [sys, stats, ps, cgroups] = new TextDecoder().decode(out.stdout).split("@@@\n");
+  return { sys: sys ?? "", stats: stats ?? "", ps: ps ?? "", cgroups: cgroups ?? "" };
+}
+
+// Each process's systemd service (its cgroup's last part, a .service: "NetworkManager.service"),
+// and whether it's a user's (under user@<uid>.service): pid -> {unit, user}. Daemons only.
+function parseCgroups(text) {
+  const units = new Map();
+  for (const line of text.split("\n")) {
+    const m = /^\/proc\/(\d+)\/cgroup:0::(.*)$/.exec(line);
+    if (!m) continue;
+    const last = m[2].split("/").pop();
+    // (Not apps launched (app.slice: uwsm's, their own units), nor the desktop session's own
+    // service (wayland-wm@: Hyprland, and all it started): those stay in the tree as processes.)
+    if (!last.endsWith(".service") || m[2].includes("/app.slice/") || last.startsWith("wayland-wm@")) continue;
+    units.set(Number(m[1]), { unit: last, user: m[2].includes("/user@") });
+  }
+  return units;
+}
+
+// The services running, and what they say they are (systemctl's list, the system's and the
+// user's; again every 5 s at most).
+let services = { at: 0, list: [] };
+async function runningServices() {
+  if (Date.now() - services.at < 5000) return services.list;
+  const list = [];
+  for (const user of [false, true]) {
+    const out = await new Deno.Command("systemctl", { args: [...(user ? ["--user"] : []), "list-units", "--type=service", "--state=running", "--no-legend", "--plain"], stdin: "null", stdout: "piped", stderr: "null" }).output().catch(() => null);
+    for (const line of new TextDecoder().decode(out?.stdout ?? new Uint8Array()).split("\n")) {
+      const m = /^(\S+\.service)\s+\S+\s+\S+\s+\S+\s*(.*)$/.exec(line);
+      if (m) list.push({ unit: m[1], user, description: m[2] });
+    }
+  }
+  services = { at: Date.now(), list };
+  return list;
 }
 
 function parseSys(text) {
@@ -198,7 +231,8 @@ export function createLoad() {
 
   async function take() {
     const at = performance.now();
-    const [{ sys, stats, ps }, gpu] = await Promise.all([readProc(), Promise.resolve().then(gpuSample).catch(() => null)]);
+    const [{ sys, stats, ps, cgroups }, gpu, running] = await Promise.all([readProc(), Promise.resolve().then(gpuSample).catch(() => null), runningServices()]);
+    const units = parseCgroups(cgroups);
     const { cpus, mem, load } = parseSys(sys);
     const procs = parseStats(stats);
     const secs = before ? (at - before.at) / 1000 : 0;
@@ -223,7 +257,7 @@ export function createLoad() {
       const u = users.get(p.pid);
       const share = gpu?.shares.get(p.pid);
       list.push({
-        pid: p.pid, ppid: p.ppid, start: p.start, name: p.name, args: u?.args ?? p.name, user: u?.user ?? "", threads: p.threads,
+        pid: p.pid, ppid: p.ppid, start: p.start, name: p.name, unit: units.get(p.pid)?.unit ?? null, unitUser: units.get(p.pid)?.user ?? false, args: u?.args ?? p.name, user: u?.user ?? "", threads: p.threads,
         cpu: Math.round(cpu * 10) / 10, rss: p.rss,
         gpuMem: gpu?.processes.get(p.pid) ?? null, gpu: share ? share.sm : null, gpuEnc: share?.enc ?? null, gpuDec: share?.dec ?? null,
       });
@@ -239,6 +273,7 @@ export function createLoad() {
         swapTotal: mem.SwapTotal ?? 0, swapUsed: (mem.SwapTotal ?? 0) - (mem.SwapFree ?? 0),
       },
       gpu: gpu ? card : null,
+      services: running,
       procs: list,
     };
   }

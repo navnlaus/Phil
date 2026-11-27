@@ -7,7 +7,7 @@
 //
 // Over a web view, the pointer is its; while something of the browser's is shown over it
 // (a menu, the suggestions, a dialog), the browser's (pointer(): its {input: false}).
-import { clipboardKey, closeWindow, copyText, fieldMenuItems, pasteText, ready, tooltips } from "../engine/ui/kit.js";
+import { askPassword, clipboardKey, closeWindow, copyText, fieldMenuItems, pasteText, ready, tooltips } from "../engine/ui/kit.js";
 import { loadPage } from "./load.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -18,7 +18,7 @@ const WINDOW_ID = Math.random().toString(36).slice(2);
 const q = PRIVATE ? "?private=1" : "";
 const api = async (path, opts = {}) => {
   const res = await fetch(path + (path.includes("?") ? q.replace("?", "&") : q), { ...opts, headers: { "content-type": "application/json" } });
-  if (!res.ok) throw new Error((await res.text()) || res.statusText);
+  if (!res.ok) throw Object.assign(new Error((await res.text()) || res.statusText), { status: res.status }); // (401: sudo's password wanted)
   return res.json();
 };
 const post = (path, body, method = "POST") => api(path, { method, body: JSON.stringify(body) });
@@ -1810,7 +1810,7 @@ const keepsPlaylist = () => !PRIVATE && !state.incognito;
 // The system's load (load.js): its numbers asked for every second while it's shown.
 function systemLoadPage() {
   leavePage?.();
-  leavePage = loadPage(page, { api });
+  leavePage = loadPage(page, { api, askPassword });
 }
 
 function renderPage(tab) {

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# described: a process noted with what it is, for whoever lists processes (phil's System load
+# page): a process note, $XDG_RUNTIME_DIR/process-notes/<pid>.json (engine/notes.js has its form),
+# its process's start time in it, so it describes that process only, never another given its pid.
+#
+#   described "Title" ["What it does, why"] -- command [args...]
+#       runs the command, noted: this script notes itself and becomes the command (exec: the same
+#       process, its pid and start), so the note is the command's. What it starts is listed under it.
+#   described --pid PID "Title" ["What it does, why"]
+#       notes a process already running.
+#   described --forget PID
+#       takes a process's note away.
+set -euo pipefail
+
+dir="${XDG_RUNTIME_DIR:-/tmp}/process-notes"
+usage() {
+  sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+# A process's start (its /proc stat's 22nd field: clock ticks since boot).
+start_of() {
+  local stat rest
+  stat=$(<"/proc/$1/stat") || return 1
+  rest=${stat##*) }
+  read -ra f <<<"$rest"
+  echo "${f[19]}"
+}
+
+note() { # pid title text
+  local start tmp
+  start=$(start_of "$1") || { echo "described: no process $1" >&2; exit 1; }
+  mkdir -p "$dir"
+  tmp="$dir/.$1.json.tmp"
+  jq -cn --argjson pid "$1" --argjson start "$start" --arg title "$2" --arg text "${3:-}" --arg cwd "$PWD" \
+    '{pid: $pid, start: $start, by: "described", title: $title, text: $text, cwd: $cwd}' >"$tmp"
+  mv "$tmp" "$dir/$1.json"
+}
+
+[[ $# -ge 1 ]] || usage
+case "$1" in
+  --pid)
+    [[ $# -ge 3 && $2 =~ ^[0-9]+$ ]] || usage
+    note "$2" "$3" "${4:-}"
+    ;;
+  --forget)
+    [[ $# -eq 2 && $2 =~ ^[0-9]+$ ]] || usage
+    rm -f "$dir/$2.json"
+    ;;
+  -h | --help) usage ;;
+  *)
+    title=$1 text=""
+    shift
+    if [[ $# -ge 1 && $1 != "--" ]]; then text=$1; shift; fi
+    [[ $# -ge 2 && $1 == "--" ]] || usage
+    shift
+    note "$$" "$title" "$text"
+    exec "$@"
+    ;;
+esac

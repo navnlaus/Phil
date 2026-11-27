@@ -8,6 +8,8 @@
 //   - yours: $XDG_CONFIG_HOME/phil/process-notes.json, [{match: {exe, name, args}, title, text}]
 //     (the page's "Note it" writes them): a process matches by its program (exe: its path),
 //     its name, and its arguments containing `args`, whichever are given; never by a pid;
+//   - the `described` command's (scripts/described: a command run noted, or one running): its own
+//     note, as the first; what it starts, and theirs, listed as its ("within");
 //   - phil's own, below: by name, by Chromium's --type=, by a forked process's threads (a
 //     zygote's children keep its command line: their threads say what they are).
 //
@@ -192,7 +194,7 @@ export function createDescriber() {
         p.exe = exes.get(`${p.pid}:${p.start}`) ?? "";
         const o = own.get(p.pid);
         if (o) {
-          p.note = { title: o.title, text: o.text, source: "self", ...(o.pages ? { pages: o.pages } : {}) };
+          p.note = { title: o.title, text: o.text, source: o.by === "described" ? "described" : "self", ...(o.pages ? { pages: o.pages } : {}) };
           continue;
         }
         const i = yours.findIndex((n) => n?.match && (!n.match.exe || n.match.exe === p.exe) && (!n.match.name || n.match.name === p.name) && (!n.match.args || p.args.includes(n.match.args)) && (n.match.exe || n.match.name || n.match.args));
@@ -202,6 +204,15 @@ export function createDescriber() {
         }
         const b = builtin(p, byPid, (q) => threadNames.get(`${q.pid}:${q.start}`) ?? null);
         if (b) p.note = { title: b[0], text: b[1], source: "phil" };
+      }
+      // (What a described process started, and theirs: its, unless noted themselves.)
+      for (const p of list) {
+        if (p.note && p.note.source !== "phil") continue;
+        for (let q = byPid.get(p.ppid), hops = 0; q && hops < 64; q = byPid.get(q.ppid), hops++) {
+          if (q.note?.source !== "described") continue;
+          p.note = { title: q.note.title, text: `Started by “${q.note.title}” (pid ${q.pid}, described: ${q.note.text || "no more said"}).`, source: "within" };
+          break;
+        }
       }
       named(list, byPid, own);
     },
