@@ -238,6 +238,9 @@ async function serve({ profile = {}, request = null, browser = false, standalone
   });
 
   const { urls, control } = await serverReady;
+  // (Its socket's file, as it made it: on exit, taken away only if it's still that one: a newer
+  // engine, started as this one was ending (a restart's, a launch's then), may have it now.)
+  const socketInode = instance && control === "listening" ? (await Deno.lstat(instance).catch(() => null))?.ino ?? null : null;
   // (Its note again, with its apps' addresses: whoever lists processes can tell which app's page a
   // renderer of salir's runs: the System load page.)
   if (control !== "in-use") {
@@ -313,8 +316,14 @@ async function serve({ profile = {}, request = null, browser = false, standalone
   await windows.run();
   trace("exiting");
   cleanUp();
-  // A retired engine already gave up the socket, and a newer one may own the path now.
-  if (instance && !retired) Deno.removeSync(instance);
+  // A retired engine already gave up the socket, and a newer one may own the path now: taken away
+  // only if it's still this one's (it took a newer engine's, which then couldn't be reached:
+  // `browser --quit`, "not running"; a launch, another engine).
+  if (instance && !retired && socketInode !== null) {
+    try {
+      if (Deno.lstatSync(instance).ino === socketInode) Deno.removeSync(instance);
+    } catch { /* gone already */ }
+  }
   if (restart) {
     server.terminate(); // (its ports given up for the new one's)
     await startEngine({ profile, request: restart }, instance);
