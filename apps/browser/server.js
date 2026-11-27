@@ -3,7 +3,7 @@
 // Runs in the engine's server worker (engine/server.js). A private window's page says
 // so (?private=1 on what it asks): nothing it does is kept.
 //
-//   GET    /api/state               {settings, engines, bookmarks, zoom, adblock: {filters, cosmetic}, incognito}
+//   GET    /api/state               {settings, engines, bookmarks, zoom, adblock: {filters, cosmetic}, unblocked: {file, hosts}, incognito}
 //   PUT    /api/settings            {key: value}: changed; the settings
 //   POST   /api/visit               {url, title, typed}: a page visited
 //   POST   /api/title               {url, title}: its title, as it came
@@ -13,6 +13,8 @@
 //   GET    /api/top                 {sites}: the most visited (a new tab's)
 //   POST   /api/bookmarks           {parent, title, url, folder}: {id}; PUT ?id= changed; DELETE ?id=
 //   PUT    /api/zoom                {host, level}: a site's zoom
+//   POST   /api/unblocked           {host, on}: the site left as it is (the shield off: nothing blocked, none of
+//                                    salir's scripts in its pages), or not; every window told ({unblocked: hosts})
 //   POST   /api/download            a web view's download message: kept, and shown in phil's Transfers
 //   GET    /api/downloads           {downloads}; DELETE: the finished ones forgotten
 //   POST   /api/open                {path}: a file, in its program; {path, folder: true}: its folder, in phil
@@ -68,6 +70,15 @@ export function createServer({ profile = {} }) {
   // version fetched weekly; till then the last one known.
   let identity = chromeIdentity(KNOWN_CHROME);
   latestChrome(cacheDir()).then((v) => (identity = chromeIdentity(v))).catch(() => {});
+  // The sites left as they are (the shield turned off), for salir: a file of their hosts.
+  const unblockedFile = join(dirname(adblock.cosmetic), "unblocked.json");
+  const writeUnblocked = () => Deno.mkdir(dirname(unblockedFile), { recursive: true }).then(() => Deno.writeTextFile(unblockedFile, JSON.stringify(store.unblockedSites())));
+  try {
+    Deno.mkdirSync(dirname(unblockedFile), { recursive: true });
+    Deno.writeTextFileSync(unblockedFile, JSON.stringify(store.unblockedSites()));
+  } catch (err) {
+    console.error(`browser: ${unblockedFile}: ${err.message}`);
+  }
   refreshAdblock(cacheDir()).catch((err) => console.error(`browser: ad blocking's lists weren't fetched (${err.message})`));
 
   // Windows listening for addresses to open (server-sent events), and the one last used.
@@ -107,7 +118,7 @@ export function createServer({ profile = {} }) {
       switch (route) {
         case "GET /api/state":
           return json({
-            settings: store.settings(), engines: SEARCH_ENGINES, notifications: priv ? {} : store.notificationDecisions(), bookmarks: store.bookmarks(), zoom: store.zoomLevels(),
+            settings: store.settings(), engines: SEARCH_ENGINES, unblocked: { file: unblockedFile, hosts: store.unblockedSites() }, notifications: priv ? {} : store.notificationDecisions(), bookmarks: store.bookmarks(), zoom: store.zoomLevels(),
             adblock: await exists(adblock.filters) && await exists(adblock.cosmetic) ? adblock : null, identity, incognito, kept, tools: await tools,
             downloadsDir: await Deno.mkdir(join(home(), "Downloads"), { recursive: true }).then(() => join(home(), "Downloads"), () => join(home(), "Downloads")), // (phil's download manager's, too)
           });
@@ -315,6 +326,16 @@ export function createServer({ profile = {} }) {
           if (priv || !/^https?:\/\//.test(origin ?? "")) return json({ ok: false });
           store.setNotifications(String(origin), typeof allowed === "boolean" ? allowed : null);
           for (const w of windows.values()) if (!w.private) w.send({ notifications: { [origin]: typeof allowed === "boolean" ? allowed : null } });
+          return json({ ok: true });
+        }
+        case "POST /api/unblocked": {
+          // {host, on}: the site left as it is (nothing blocked, nothing put in its pages), or not;
+          // every window told (its views: salir reads the file again).
+          const { host, on } = await body();
+          if (!/^[\w.-]+$/.test(host ?? "")) return json({ ok: false });
+          store.setUnblocked(String(host).toLowerCase(), !!on);
+          await writeUnblocked();
+          for (const w of windows.values()) w.send({ unblocked: store.unblockedSites() });
           return json({ ok: true });
         }
         case "POST /api/notify": {

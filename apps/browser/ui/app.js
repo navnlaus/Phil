@@ -41,7 +41,7 @@ const ZOOMS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2
 const level = (factor) => Math.log(factor) / Math.log(1.2); // (Chromium's zoom level: each step ×1.2)
 
 const state = {
-  tabs: [], here: null, closed: [], settings: {}, engines: {}, bookmarks: [], zoom: {}, adblock: null, identity: null, incognito: false,
+  tabs: [], here: null, closed: [], settings: {}, engines: {}, bookmarks: [], zoom: {}, adblock: null, unblocked: null, identity: null, incognito: false,
   downloads: new Map(), // id -> its last message, and `ui`: what's been asked and not yet done ("canceling"...)
   starting: new Map(), // address -> {key, url, name, at}: a download asked for, not yet begun
   overlays: 0,
@@ -135,6 +135,7 @@ function makeView(tab, how) {
     // (Video Chromium can't play here, H.264 and HLS's: mpv's, in the page's own <video>.)
     video: "mpv",
     handOff: true, // (its downloads, and magnet: links, phil's: handOff() below)
+    ...(state.unblocked ? { unblocked: state.unblocked.file } : {}), // (sites left as they are: the shield, unblock())
     notifications: state.notifications, // (the sites' notifications allowed or blocked: askNotifications() below)
     // (What it says it is: the most common browser, Chrome's latest on Windows; server.js.)
     ...(state.identity ? { identity: state.identity } : {}),
@@ -404,7 +405,13 @@ function updateToolbar() {
   $("#zoom-badge").textContent = `${z}%`;
   progress(tab.loading ? 0.1 : 1, tab.loading);
   $("#btn-home").hidden = !state.settings.home;
-  $("#blocked").hidden = !(state.settings.blockAds && state.adblock);
+  // The shield: ads blocked and salir's scripts in this site's pages, or (clicked) left as it is.
+  const site = tab.view && /^https?:/.test(tab.url) ? hostOf(tab.url) : "";
+  const off = !!site && !!state.unblocked?.hosts.includes(site);
+  $("#blocked").hidden = !site || !state.unblocked || (!off && !(state.settings.blockAds && state.adblock));
+  $("#blocked").classList.toggle("off", off);
+  $("#blocked").innerHTML = `<svg><use href="#i-${off ? "shield-off" : "shield-check"}"/></svg>`;
+  $("#blocked").title = off ? `Nothing blocked on ${site}, nothing put in its pages: click to block its ads again` : `Ads and trackers blocked on ${site}: click to leave the site as it is (nothing blocked, nothing put in its pages)`;
 }
 
 function go(text, { tab = state.here, typed = false } = {}) {
@@ -494,6 +501,7 @@ $("#btn-newtab").addEventListener("click", () => newTab(""));
 $("#btn-star").addEventListener("click", () => bookmarkPage());
 $("#zoom-badge").addEventListener("click", () => zoom(0));
 $("#btn-downloads").addEventListener("click", () => openInternal("downloads"));
+$("#blocked").addEventListener("click", unblock);
 $("#btn-menu").addEventListener("click", (e) => {
   const r = e.currentTarget.getBoundingClientRect();
   mainMenu(r.right, r.bottom + 4);
@@ -1095,6 +1103,26 @@ function askNotifications(tab, origin) {
   const decide = (allowed) => post("/api/notifications", { origin, allowed }).catch(() => answer(allowed));
   notice(`${host} wants to show notifications`, [["Allow", () => decide(true)], ["Block", () => decide(false)]], { onDismiss: () => answer(null) });
 }
+// ---------------------------------------------------------------- the shield
+
+// The site shown left as it is (nothing blocked, none of salir's scripts in its pages), or not:
+// every window told; this tab loaded again, so it takes.
+async function unblock() {
+  const tab = state.here, site = tab?.view ? hostOf(tab.url) : "";
+  if (!site || !state.unblocked) return;
+  const on = !state.unblocked.hosts.includes(site);
+  await post("/api/unblocked", { host: site, on });
+  unblockedChanged(on ? [...state.unblocked.hosts, site] : state.unblocked.hosts.filter((h) => h !== site));
+  tab.view?.send({ reload: false });
+}
+
+// The sites left as they are, changed (this window or another): every view's salir reads them again.
+function unblockedChanged(hosts) {
+  state.unblocked.hosts = hosts;
+  for (const t of state.tabs) t.view?.send({ unblocked: state.unblocked.file });
+  updateToolbar();
+}
+
 // A decision (this window's, or another's): kept, every view told.
 function notificationsDecided(d) {
   for (const [origin, allowed] of Object.entries(d)) {
@@ -1960,7 +1988,7 @@ globalThis.salir?.on((m) => m?.openUrl && newTab(m.openUrl.url, { background: m.
 
 async function start() {
   const s = await api("/api/state");
-  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, adblock: s.adblock, identity: s.identity, incognito: s.incognito, kept: s.kept, tools: s.tools ?? {}, downloadsDir: s.downloadsDir, notifications: s.notifications ?? {} });
+  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, adblock: s.adblock, unblocked: s.unblocked ?? null, identity: s.identity, incognito: s.incognito, kept: s.kept, tools: s.tools ?? {}, downloadsDir: s.downloadsDir, notifications: s.notifications ?? {} });
   document.body.classList.toggle("private", PRIVATE || s.incognito);
   $("#private-badge").hidden = !(PRIVATE || s.incognito);
   renderBar();
@@ -1986,6 +2014,7 @@ async function start() {
     const m = JSON.parse(e.data);
     for (const u of m.open ?? []) newTab(addressFor(u) ?? "");
     if (m.notifications) notificationsDecided(m.notifications);
+    if (m.unblocked && state.unblocked) unblockedChanged(m.unblocked);
     if (m.notificationClick) notificationClicked(m.notificationClick);
     if (m.notificationClosed) state.tabs.find((t) => t.id === m.notificationClosed.tab)?.view?.send({ notificationEvent: { id: m.notificationClosed.id, type: "close" } });
     if (m.job) onDownload({ ...m.job, id: `job:${m.job.id}`, jobId: m.job.id, job: true });

@@ -40,6 +40,7 @@ export class BrowserStore {
       ALTER TABLE playlist ADD COLUMN IF NOT EXISTS watched BIGINT;
       ALTER TABLE playlist ADD COLUMN IF NOT EXISTS position DOUBLE;
       CREATE TABLE IF NOT EXISTS permissions (origin VARCHAR PRIMARY KEY, notifications BOOLEAN);
+      CREATE TABLE IF NOT EXISTS unblocked (host VARCHAR PRIMARY KEY, since BIGINT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions (win VARCHAR PRIMARY KEY, tabs VARCHAR NOT NULL, here INTEGER NOT NULL DEFAULT 0, updated BIGINT NOT NULL);
     `);
     if (!this.db.get("SELECT 1 AS x FROM bookmarks WHERE id = 1")) {
@@ -246,6 +247,17 @@ export class BrowserStore {
   setNotifications(origin, allowed) {
     if (allowed === null) this.db.run("DELETE FROM permissions WHERE origin = ?", origin);
     else this.db.run("INSERT INTO permissions VALUES (?, ?) ON CONFLICT (origin) DO UPDATE SET notifications = excluded.notifications", origin, allowed);
+  }
+
+  /** The sites left as they are (the shield turned off): nothing blocked or put in their pages. */
+  unblockedSites() {
+    return this.db.all("SELECT host FROM unblocked ORDER BY host").map((r) => r.host);
+  }
+
+  /** `host` left as it is (true), or ads blocked there again (false). */
+  setUnblocked(host, on) {
+    if (on) this.db.run("INSERT INTO unblocked VALUES (?, ?) ON CONFLICT (host) DO NOTHING", host, Date.now());
+    else this.db.run("DELETE FROM unblocked WHERE host = ?", host);
   }
 
   /** Where `video` was left (s; 0 or null: from its start), wherever it's in the playlist. */

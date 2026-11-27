@@ -57,8 +57,9 @@ body.private #toolbar { background: color-mix(in srgb, #a970ff 9%, var(--bg)); }
 #zoom-badge { padding: 1px 7px; border-radius: 9px; background: var(--accent-bg); color: var(--accent); font-size: 11px; font-weight: 600; cursor: pointer; }
 #progress { position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px; border-radius: 1px; background: var(--accent); transform-origin: left; transform: scaleX(0); opacity: 0; transition: transform 0.2s ease, opacity 0.3s ease; pointer-events: none; }
 #progress.on { opacity: 1; }
-#blocked { display: inline-flex; align-items: center; gap: 3px; padding: 0 4px; font-size: 11px; color: var(--good); }
-#blocked svg { width: 14px; height: 14px; }
+#blocked { color: var(--good); }
+#blocked svg { width: 15px; height: 15px; }
+#blocked.off { color: var(--text-dim); }
 #btn-downloads { position: relative; }
 #btn-downloads .ring { position: absolute; inset: 3px; border-radius: 50%; pointer-events: none; }
 #btn-downloads.active { color: var(--accent); }

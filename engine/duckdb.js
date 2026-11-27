@@ -84,7 +84,7 @@ export function openDuckDB(path) {
 class Database {
   #db;
   #conn;
-  #statements = new Map(); // SQL -> its prepared statement (a slot holding it)
+  #statements = new Map(); // SQL -> its prepared statement (a slot holding it): writes' only
 
   constructor(dbSlot, connSlot) {
     this.#db = dbSlot;
@@ -142,9 +142,13 @@ class Database {
     return handleOf(this.#conn);
   }
 
+  // Its prepared statement (a slot holding it), and whether it's kept for the next time. A query's
+  // isn't: DuckDB plans it by the tables' statistics as they are then, and a plan kept past their
+  // change reads them wrong (a string column sorted, planned while its table was empty: its
+  // strings read back cut short, as numbers: "127.0.0.1" as "9").
   #prepared(sql) {
     let slot = this.#statements.get(sql);
-    if (slot) return handleOf(slot);
+    if (slot) return { slot, kept: true };
     const d = library();
     slot = new Uint8Array(8);
     if (d.duckdb_prepare(this.#connection(), cstr(sql), slot) !== 0) {
@@ -152,21 +156,27 @@ class Database {
       d.duckdb_destroy_prepare(slot);
       throw new DuckDBError(message || `DuckDB couldn't prepare: ${sql}`);
     }
-    this.#statements.set(sql, slot);
-    return handleOf(slot);
+    const kept = !/^\s*(SELECT|WITH|FROM|VALUES|DESCRIBE|SHOW|SUMMARIZE|PRAGMA|EXPLAIN|\()/i.test(sql);
+    if (kept) this.#statements.set(sql, slot);
+    return { slot, kept };
   }
 
   #execute(sql, params, take) {
     const d = library();
-    const stmt = this.#prepared(sql);
-    params.forEach((v, i) => bind(stmt, i + 1, v));
-    const result = new Uint8Array(RESULT_SIZE);
-    const state = d.duckdb_execute_prepared(stmt, result);
+    const { slot, kept } = this.#prepared(sql);
     try {
-      if (state !== 0) throw new DuckDBError(read(d.duckdb_result_error(result)) || "DuckDB: the statement failed");
-      return take(result);
+      const stmt = handleOf(slot);
+      params.forEach((v, i) => bind(stmt, i + 1, v));
+      const result = new Uint8Array(RESULT_SIZE);
+      const state = d.duckdb_execute_prepared(stmt, result);
+      try {
+        if (state !== 0) throw new DuckDBError(read(d.duckdb_result_error(result)) || "DuckDB: the statement failed");
+        return take(result);
+      } finally {
+        d.duckdb_destroy_result(result);
+      }
     } finally {
-      d.duckdb_destroy_result(result);
+      if (!kept) d.duckdb_destroy_prepare(slot);
     }
   }
 }
