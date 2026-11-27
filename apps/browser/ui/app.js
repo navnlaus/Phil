@@ -164,7 +164,7 @@ function select(tab, { focusPage = true } = {}) {
   updateToolbar();
   closeFind();
   if (focusPage) {
-    if (tab.view) tab.view.send({ focus: true });
+    if (tab.view) keyboardToView(tab);
     else focusAddressOrSearch(tab);
   }
 }
@@ -596,6 +596,11 @@ function onView(tab, m) {
   if (m.closed) close(tab);
   if (m.focused !== undefined) tab.focusedWeb = m.focused;
   if (m.focused && here && editing()) doneEditing(), updateToolbar(); // (the page has the keyboard: what's typed is left)
+  // (The page has the keyboard, clicked into: the address bar left, not drawn selected.)
+  if (m.focused && here) {
+    if (document.activeElement === address) address.blur();
+    address.setSelectionRange(address.value.length, address.value.length);
+  }
   if (m.pointerdown !== undefined) closePopovers();
   if (m.key) CLIPBOARD_KEYS[m.key] ? webClipboard(tab, CLIPBOARD_KEYS[m.key]) : runKey(m.key);
   if (m.copied) copyText(m.copied);
@@ -667,10 +672,19 @@ function go(text, { tab = state.here, typed = false } = {}) {
   }
   tab.url = url;
   updateToolbar();
-  tab.view.send({ focus: true });
+  keyboardToView(tab);
 }
 
 // The keyboard to the browser's page (from whichever web view has it: salir's to know).
+// The keyboard to `tab`'s web page: the address bar left (blurred, its selection gone: it isn't
+// drawn selected while the page has the keys; focused again, all of it selected).
+function keyboardToView(tab) {
+  if (!tab?.view) return;
+  if (document.activeElement === address) address.blur();
+  address.setSelectionRange(address.value.length, address.value.length);
+  tab.view.send({ focus: true });
+}
+
 function keyboardToPage() {
   for (const t of state.tabs) if (t.focusedWeb || t.view) t.view?.send({ focus: false }); // (whichever had it)
 }
@@ -691,7 +705,7 @@ function focusAddressOrSearch(tab) {
   focusAddress();
 }
 
-address.addEventListener("focus", () => setTimeout(() => address.select()));
+address.addEventListener("focus", () => setTimeout(() => document.activeElement === address && address.select())); // (all of it: the address to type over)
 // Typed in, not gone to yet: the address bar's own till Enter, Escape, or the keyboard elsewhere.
 function editing() {
   return document.activeElement === address && address.dataset.editing === "1";
@@ -717,7 +731,7 @@ address.addEventListener("keydown", (e) => {
     if (!$("#suggest").hidden) return closeSuggest();
     doneEditing();
     address.value = shown(state.here?.url ?? "");
-    state.here?.view?.send({ focus: true });
+    keyboardToView(state.here);
   } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     moveSuggestion(e.key === "ArrowDown" ? 1 : -1);
@@ -808,7 +822,7 @@ function overlay(open) {
   if (open) keyboardToPage();
   else if (!state.overlays) {
     setTimeout(() => {
-      if (!state.overlays && !document.activeElement?.closest?.("input, textarea, select")) state.here?.view?.send({ focus: true });
+      if (!state.overlays && !document.activeElement?.closest?.("input, textarea, select")) keyboardToView(state.here);
     });
   }
 }
@@ -1012,7 +1026,7 @@ function nextDialog() {
   dialog.onclose = () => {
     overlay(false);
     tab.view?.send({ dialog: { id: d.id, ok: dialog.returnValue === "ok", text: input.value } });
-    tab.view?.send({ focus: true });
+    keyboardToView(tab);
     nextDialog();
   };
 }
@@ -1040,7 +1054,7 @@ function closeFind() {
   if ($("#findbar").hidden) return;
   $("#findbar").hidden = true;
   state.here?.view?.send({ findStop: true });
-  state.here?.view?.send({ focus: true });
+  keyboardToView(state.here);
 }
 
 function runFind(forward = true, next = true) {
@@ -1578,7 +1592,7 @@ async function bookmarkPage() {
     closeMenu();
     renderBar();
     updateToolbar();
-    tab.view?.send({ focus: true });
+    keyboardToView(tab);
   };
   name.addEventListener("keydown", (e) => e.key === "Enter" && done());
   $(".ok", form).addEventListener("click", done);
