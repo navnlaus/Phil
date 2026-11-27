@@ -16,6 +16,7 @@
 //   POST   /api/unblocked           {host, on}: the site left as it is (the shield off: nothing blocked, none of
 //                                    salir's scripts in its pages), or not; every window told ({unblocked: hosts})
 //   POST   /api/download            a web view's download message: kept, and shown in phil's Transfers
+//   GET    /api/load                {at, cpu, mem, gpu, procs}: the system's load (load.js), each rate since the last asked
 //   GET    /api/downloads           {downloads}; DELETE: the finished ones forgotten
 //   POST   /api/open                {path}: a file, in its program; {path, folder: true}: its folder, in phil
 //   POST   /api/choose              {mode: open | multiple | folder | save, name}: {paths} (phil's chooser)
@@ -44,6 +45,7 @@ import { have, saveStream, saveWithYtdlp, stop } from "./videosave.js";
 import { fullInfo, quickInfo, today, youtubeVideo } from "./playlist.js";
 import { BrowserStore, SEARCH_ENGINES } from "./store.js";
 import { createNotifier, raiseWindow } from "./notifications.js";
+import { createLoad } from "./load.js";
 
 export const UI_DIR = new URL("./ui/", import.meta.url);
 
@@ -84,6 +86,7 @@ export function createServer({ profile = {} }) {
   // Windows listening for addresses to open (server-sent events), and the one last used.
   const windows = new Map(); // id -> {send, focused}
   // A change to the playlist, to every window.
+  const load = createLoad();
   const notifier = createNotifier({ cacheDir: cacheDir() });
   const toldPlaylist = (m) => {
     for (const w of windows.values()) w.send({ playlist: m });
@@ -262,6 +265,8 @@ export function createServer({ profile = {} }) {
           store.removeFromPlaylist(url.searchParams.get("day") ?? "", url.searchParams.get("video") ?? "");
           toldPlaylist({ day: url.searchParams.get("day") });
           return json({ ok: true });
+        case "GET /api/load": // the system's load now (load.js): the GPU's, the CPU's, memory, each process's
+          return json(await load.sample());
         case "GET /api/downloads":
           return json({ downloads: store.downloads() });
         case "DELETE /api/downloads":

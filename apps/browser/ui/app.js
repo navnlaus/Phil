@@ -8,6 +8,7 @@
 // Over a web view, the pointer is its; while something of the browser's is shown over it
 // (a menu, the suggestions, a dialog), the browser's (pointer(): its {input: false}).
 import { clipboardKey, closeWindow, copyText, fieldMenuItems, pasteText, ready, tooltips } from "../engine/ui/kit.js";
+import { loadPage } from "./load.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -50,7 +51,7 @@ const state = {
 
 // ---------------------------------------------------------------- addresses
 
-const INTERNAL = { newtab: "", history: "browser:history", bookmarks: "browser:bookmarks", downloads: "browser:downloads", settings: "browser:settings", playlist: "browser:playlist" };
+const INTERNAL = { newtab: "", history: "browser:history", bookmarks: "browser:bookmarks", downloads: "browser:downloads", settings: "browser:settings", playlist: "browser:playlist", load: "browser:load" };
 const internalOf = (url) => (url === "" ? "newtab" : Object.entries(INTERNAL).find(([, v]) => v && v === url)?.[0] ?? null);
 
 /** What's typed, as an address (a search's if it isn't one). */
@@ -373,8 +374,8 @@ function renderTabs() {
 // when another tab's shown: the playlist's player as it's left; Settings' pinnedPages, the
 // playlist's and Downloads' at first); the others' only while open: closed when another tab's
 // shown. Any pinned or unpinned from its button's menu.
-const PAGES = ["history", "bookmarks", "settings", "playlist", "downloads"]; // (the buttons' order)
-const PAGE_ICONS = { history: "clock", bookmarks: "bookmark", settings: "settings", playlist: "list-video", downloads: "download" };
+const PAGES = ["history", "bookmarks", "settings", "load", "playlist", "downloads"]; // (the buttons' order)
+const PAGE_ICONS = { history: "clock", bookmarks: "bookmark", settings: "settings", load: "activity", playlist: "list-video", downloads: "download" };
 const pinned = (name) => (state.settings.pinnedPages ?? ["playlist", "downloads"]).includes(name);
 function pin(name, on) {
   const now = (state.settings.pinnedPages ?? ["playlist", "downloads"]).filter((n) => n !== name);
@@ -435,7 +436,7 @@ function pageButton(b) {
 
 function updateTabElement(tab, el = tab.el) {
   const ic = $(".ic", el);
-  const own = { newtab: "plus", history: "clock", bookmarks: "bookmark", downloads: "download", settings: "settings", playlist: "list-video" }[internalOf(tab.url)] ?? "globe";
+  const own = { newtab: "plus", ...PAGE_ICONS }[internalOf(tab.url)] ?? "globe";
   ic.replaceChildren(tab.loading ? Object.assign(document.createElement("span"), { className: "spinner" }) : tab.view ? favicon(tab.url, tab.icon) : document.createRange().createContextualFragment(icon(own)));
   const title = tab.title || (tab.view ? shown(tab.url) : pageTitle(tab)) || "New tab";
   $(".title", el).textContent = title;
@@ -457,7 +458,7 @@ function updateTabElement(tab, el = tab.el) {
   }
 }
 
-const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downloads: "Downloads", settings: "Settings", playlist: "Playlist" })[internalOf(tab.url)] ?? "New tab";
+const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downloads: "Downloads", settings: "Settings", playlist: "Playlist", load: "System load" })[internalOf(tab.url)] ?? "New tab";
 
 // ---------------------------------------------------------------- what the web views tell
 
@@ -836,6 +837,7 @@ function mainMenu(x, y) {
     { label: "Bookmarks", key: "Ctrl+Shift+O", icon: "bookmark", run: () => openInternal("bookmarks") },
     { label: "Downloads", key: "Ctrl+J", icon: "download", run: () => openInternal("downloads") },
     ...(keepsPlaylist() ? [{ label: "Playlist", icon: "list-video", run: () => openInternal("playlist") }] : []),
+    { label: "System load", icon: "activity", run: () => openInternal("load") },
     null,
     { element: zoomRow },
     { label: "Find in page", key: "Ctrl+F", icon: "search", run: openFind, disabled: !tab?.view },
@@ -1805,10 +1807,16 @@ function playInPlaylist(video, from, at = 0) {
 // YouTube video middle-clicked opens as any link does).
 const keepsPlaylist = () => !PRIVATE && !state.incognito;
 
+// The system's load (load.js): its numbers asked for every second while it's shown.
+function systemLoadPage() {
+  leavePage?.();
+  leavePage = loadPage(page, { api });
+}
+
 function renderPage(tab) {
   const name = internalOf(tab.url) ?? "newtab";
   page.dataset.page = name;
-  ({ newtab: newTabPage, history: historyPage, bookmarks: bookmarksPage, downloads: downloadsPage, settings: settingsPage, playlist: playlistPage })[name](tab);
+  ({ newtab: newTabPage, history: historyPage, bookmarks: bookmarksPage, downloads: downloadsPage, settings: settingsPage, playlist: playlistPage, load: systemLoadPage })[name](tab);
 }
 
 // A new tab: the playlist's three latest not watched yet (if this window keeps one), what phil's
@@ -2184,7 +2192,8 @@ async function start() {
       updateTabElement(tab);
     });
   }
-  if (urls.length) urls.forEach((u, i) => newTab(addressFor(u) ?? "", { background: i > 0 }));
+  // (One of the browser's pages, `browser browser:load`: its button's, as if clicked.)
+  if (urls.length) urls.forEach((u, i) => (internalOf(addressFor(u) ?? "") ? openInternal(internalOf(addressFor(u))) : newTab(addressFor(u) ?? "", { background: i > 0 })));
   else if (!kept?.tabs?.length) newTab("");
   keepSession();
   music();
@@ -2193,7 +2202,8 @@ async function start() {
   const events = new EventSource(`/api/events?id=${WINDOW_ID}${PRIVATE ? "&private=1" : ""}`);
   events.onmessage = (e) => {
     const m = JSON.parse(e.data);
-    for (const u of m.open ?? []) newTab(addressFor(u) ?? "");
+    // (One of the browser's pages, `browser browser:load`: its button's, as if clicked.)
+    for (const u of m.open ?? []) internalOf(addressFor(u) ?? "") ? openInternal(internalOf(addressFor(u))) : newTab(addressFor(u) ?? "");
     if (m.notifications) notificationsDecided(m.notifications);
     if (m.unblocked && state.unblocked) unblockedChanged(m.unblocked);
     if (m.notificationClick) notificationClicked(m.notificationClick);

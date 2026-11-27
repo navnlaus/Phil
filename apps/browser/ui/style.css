@@ -303,3 +303,83 @@ body.private #toolbar { background: color-mix(in srgb, #a970ff 9%, var(--bg)); }
 #notice .msg { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #notice .actions { display: flex; gap: 6px; }
 #notice button:not(.icon) { height: 26px; }
+
+/* ---------------------------------------------------------------- the load page (load.js) */
+
+.load {
+  --c-gpu: var(--accent); --c-vram: var(--s-keyword); --c-cpu: var(--s-number); --c-mem: var(--s-string);
+  --grid: color-mix(in srgb, var(--text-dim) 14%, transparent);
+  max-width: 1180px; margin: 0 auto; padding: 24px 24px 60px; display: flex; flex-direction: column; gap: 16px;
+}
+.load h1 { margin: 0; font-size: 22px; font-weight: 600; display: flex; align-items: baseline; gap: 12px; }
+.load h1 .sub { font-size: 13px; font-weight: 400; color: var(--text-dim); }
+.load .card { background: var(--bg-raised); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+.load .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
+.load .hero { display: flex; gap: 18px; align-items: stretch; }
+.load .chart-box { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.load .plot { position: relative; flex: 1; min-height: 100px; border-radius: 8px; background: color-mix(in srgb, var(--bg) 60%, transparent); }
+.load canvas.chart { position: absolute; inset: 0; width: 100%; height: 100%; } /* (its pixels the box's: never sizing it) */
+.load .ring .arc.none { opacity: 0; }
+.load .legend { display: flex; gap: 14px; font-size: 12px; color: var(--text-dim); }
+.load .legend .k::before { content: ""; display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; background: var(--c); }
+.load .legend .gpu { --c: var(--c-gpu); } .load .legend .vram { --c: var(--c-vram); } .load .legend .cpu { --c: var(--c-cpu); } .load .legend .mem { --c: var(--c-mem); }
+.load .legend .ago, .load .legend .loadavg { margin-left: auto; }
+
+/* A ring: its share (--v, 0..1) round it. */
+.load .ring { position: relative; width: 132px; height: 132px; flex: none; }
+.load .gpu .ring { width: 160px; height: 160px; }
+.load .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.load .ring circle { fill: none; stroke-width: 10; }
+.load .ring .track { stroke: var(--grid); }
+.load .ring .arc { stroke: var(--c); stroke-linecap: round; stroke-dasharray: calc(var(--v, 0) * 100) 100; transition: stroke-dasharray 0.6s ease; }
+.load .ring.gpu { --c: var(--c-gpu); } .load .ring.cpu { --c: var(--c-cpu); } .load .ring.mem { --c: var(--c-mem); }
+.load .ring .in { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.load .ring .v { font-size: 30px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.load .gpu .ring .v { font-size: 38px; }
+.load .ring .l { font-size: 12px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.08em; }
+
+.load .gtiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin-top: 16px; }
+.load .gtile { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 9px; background: color-mix(in srgb, var(--bg) 55%, transparent); }
+.load .gtile .l { font-size: 11.5px; color: var(--text-dim); }
+.load .gtile .v { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.load .gtile .v small { font-size: 12px; font-weight: 400; color: var(--text-dim); }
+.load .gtile .bar { display: block; height: 4px; border-radius: 2px; background: var(--grid); overflow: hidden; }
+.load .gtile .bar i { display: block; height: 100%; background: var(--c-gpu); border-radius: 2px; transition: width 0.6s ease; }
+.load .gtile.vram .bar i { background: var(--c-vram); }
+.load .gtile[data-level=warm] .v { color: var(--s-number); } .load .gtile[data-level=warm] .bar i { background: var(--s-number); }
+.load .gtile[data-level=hot] .v { color: var(--danger); } .load .gtile[data-level=hot] .bar i { background: var(--danger); }
+.load .gtile.pcie .bar { visibility: hidden; }
+.load .no-gpu { color: var(--text-dim); }
+
+.load .cores { display: flex; gap: 3px; height: 46px; margin-top: 12px; align-items: flex-end; }
+.load .core { flex: 1; height: 100%; border-radius: 3px; background: var(--grid); display: flex; align-items: flex-end; overflow: hidden; }
+.load .core i { display: block; width: 100%; background: var(--c-cpu); transition: height 0.6s ease; }
+.load .memline { margin-top: 12px; font-size: 13px; color: var(--text-dim); }
+.load .memline b { color: var(--text); }
+
+/* The processes: a tree, each row its shares, bars under the numbers. */
+.load .procs { padding: 12px 8px 8px; }
+.load .ptools { display: flex; align-items: center; gap: 10px; padding: 0 8px 8px; }
+.load .ptools h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.load .ptools .grow { flex: 1; }
+.load .ptools input { width: 240px; height: 28px; }
+.load .phead, .load .prow { display: grid; grid-template-columns: minmax(0, 1fr) 90px 110px 90px 100px; gap: 6px; align-items: center; padding: 0 8px; }
+.load .phead { font-size: 12px; color: var(--text-dim); height: 28px; border-bottom: 1px solid var(--border); }
+.load .phead button { border: 0; background: none; padding: 2px 4px; font-size: 12px; color: inherit; text-align: right; justify-self: end; cursor: pointer; }
+.load .phead button.on { color: var(--accent); font-weight: 600; }
+.load .phead button.on::after { content: " ▾"; }
+.load .prow { height: 30px; border-radius: 6px; font-size: 13px; }
+.load .prow:hover { background: var(--bg-hover); }
+.load .prow .name { display: flex; align-items: center; gap: 6px; min-width: 0; padding-left: calc(var(--depth, 0) * 18px); }
+.load .prow .caret { width: 18px; height: 18px; padding: 0; border: 0; background: none; color: var(--text-dim); flex: none; font-size: 14px; line-height: 1; cursor: pointer; }
+.load .prow .caret.none { visibility: hidden; pointer-events: none; }
+.load .prow b { font-weight: 550; flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.load .prow .args { color: var(--text-dim); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.load .prow .n { flex: none; font-size: 11px; color: var(--text-dim); background: var(--grid); border-radius: 8px; padding: 0 6px; }
+.load .prow .n:empty { display: none; }
+.load .prow.on-gpu b { color: var(--c-gpu); }
+.load .cell { position: relative; height: 22px; display: flex; align-items: center; justify-content: flex-end; font-variant-numeric: tabular-nums; font-size: 12.5px; }
+.load .cell i { position: absolute; left: 0; top: 3px; bottom: 3px; border-radius: 4px; opacity: 0.22; transition: width 0.6s ease; }
+.load .cell em { position: relative; font-style: normal; padding-right: 4px; }
+.load .cell.gpu i { background: var(--c-gpu); } .load .cell.gpuMem i { background: var(--c-vram); }
+.load .cell.cpu i { background: var(--c-cpu); } .load .cell.rss i { background: var(--c-mem); }
