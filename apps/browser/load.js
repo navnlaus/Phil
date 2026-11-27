@@ -4,7 +4,9 @@
 // since the sample before.
 //
 // /proc is read by `cat` (one for all of it): the installed engine may not read it itself (its
-// permissions: not all of them).
+// permissions: not all of them). What each process is: processes.js.
+
+import { createDescriber } from "./processes.js";
 
 // ---------------------------------------------------------------- NVML
 
@@ -191,6 +193,7 @@ function parseStats(text) {
 
 export function createLoad() {
   let before = null; // {at, cpus, procs}
+  const describer = createDescriber();
   let last = null, pending = null;
 
   async function take() {
@@ -220,12 +223,13 @@ export function createLoad() {
       const u = users.get(p.pid);
       const share = gpu?.shares.get(p.pid);
       list.push({
-        pid: p.pid, ppid: p.ppid, name: p.name, args: u?.args ?? p.name, user: u?.user ?? "", threads: p.threads,
+        pid: p.pid, ppid: p.ppid, start: p.start, name: p.name, args: u?.args ?? p.name, user: u?.user ?? "", threads: p.threads,
         cpu: Math.round(cpu * 10) / 10, rss: p.rss,
         gpuMem: gpu?.processes.get(p.pid) ?? null, gpu: share ? share.sm : null, gpuEnc: share?.enc ?? null, gpuDec: share?.dec ?? null,
       });
     }
     before = { at, cpus, procs };
+    await describer.describe(list);
     const { processes: _p, shares: _s, ...card } = gpu ?? {};
     return {
       at: Date.now(),

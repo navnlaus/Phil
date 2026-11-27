@@ -20,6 +20,7 @@
 import { join } from "@std/path";
 import { APPS } from "./apps.js";
 import { ask, engineCommand, socketDir, socketPath } from "./instance.js";
+import { noteSelf } from "./notes.js";
 import { localCertificate } from "./tls.js";
 
 const NAME = "phil-engine";
@@ -52,8 +53,13 @@ const trace = Deno.env.get("PHIL_TRACE")
   : () => {};
 trace("main.js running");
 
-if (Deno.args[0] === "--serve") await serve(JSON.parse(Deno.args[1]));
-else if (Deno.args[0] === "--term-host") await (await import("./termhost.js")).termHost(JSON.parse(Deno.args[1]));
+if (Deno.args[0] === "--serve") {
+  noteSelf("phil's engine", "Runs phil's apps (phil, the browser, the editors, the viewers...): each one's server, and their windows (salir, one for them all, its own processes under it). Started by the first window opened; ends with its last, or stays for those in the background (music, downloads).");
+  await serve(JSON.parse(Deno.args[1]));
+} else if (Deno.args[0] === "--term-host") {
+  noteSelf("A terminal's host", "Keeps one of phil's terminals going (its shell, and what's running in it) apart from the engine, so it outlives phil's windows and the engine's restarts; the window shows it again when it's opened.");
+  await (await import("./termhost.js")).termHost(JSON.parse(Deno.args[1]));
+}
 else if (Deno.args[0] === "--vu") await (await import("./vu.js")).vu(Deno.args.slice(1));
 else await launch(Deno.args);
 

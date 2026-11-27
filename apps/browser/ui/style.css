@@ -383,3 +383,56 @@ body.private #toolbar { background: color-mix(in srgb, #a970ff 9%, var(--bg)); }
 .load .cell em { position: relative; font-style: normal; padding-right: 4px; }
 .load .cell.gpu i { background: var(--c-gpu); } .load .cell.gpuMem i { background: var(--c-vram); }
 .load .cell.cpu i { background: var(--c-cpu); } .load .cell.rss i { background: var(--c-mem); }
+
+/* A process's details, opened: what it is, its numbers, its command line. */
+.load .prow .what { flex: none; font-size: 11.5px; padding: 1px 7px; border-radius: 9px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); white-space: nowrap; }
+.load .prow .what:empty { display: none; }
+.load .prow .what[data-source=yours] { background: color-mix(in srgb, var(--s-string) 18%, transparent); color: var(--s-string); }
+.load .prow.open { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.load .pdetail {
+  margin: 2px 8px 10px calc(8px + var(--depth, 1) * 18px); padding: 12px 14px; border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 70%, transparent); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 12px; font-size: 13px;
+}
+.load .pdetail .head { display: flex; align-items: baseline; gap: 10px; }
+.load .pdetail .head .t { font-size: 14px; }
+.load .pdetail .head .src { font-size: 11.5px; color: var(--text-dim); }
+.load .pdetail .head .grow { flex: 1; }
+.load .pdetail .head button { font-size: 12px; height: 24px; }
+.load .pdetail .x { margin: 6px 0 0; color: var(--text); line-height: 1.45; max-width: 80ch; }
+.load .pdetail .pages { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
+.load .pdetail .pages:empty { display: none; }
+.load .pdetail .pages li { font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.load .pdetail .pages .kind { font-family: inherit; font-size: 11px; color: var(--text-dim); margin-right: 6px; }
+.load .note-form { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; max-width: 720px; }
+.load .note-form textarea { resize: vertical; font: inherit; }
+.load .note-form .applies { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 12.5px; color: var(--text-dim); }
+.load .note-form .applies label { display: inline-flex; align-items: center; gap: 6px; }
+.load .note-form .applies code { color: var(--text); }
+.load .note-form .m-argtext { width: 260px; height: 26px; font-family: var(--mono); font-size: 12px; }
+.load .note-form .actions { display: flex; gap: 8px; align-items: center; }
+.load .note-form .where { font-size: 11.5px; color: var(--text-dim); margin-left: auto; }
+.load .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 16px; margin: 0; }
+.load .facts > div { min-width: 0; }
+.load .facts .wide { grid-column: 1 / -1; }
+.load .facts dt { font-size: 11px; color: var(--text-dim); }
+.load .facts dd { margin: 1px 0 0; overflow-wrap: anywhere; }
+.load .facts .mono dd { font-family: var(--mono); font-size: 12px; }
+.load .argv { display: flex; flex-direction: column; gap: 2px; }
+.load .argv .loading { color: var(--text-dim); }
+.load .argv .argh { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+.load .argv .argh span { font-weight: 400; color: var(--text-dim); }
+.load .arg { display: grid; grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); gap: 12px; padding: 3px 6px; border-radius: 5px; align-items: start; }
+.load .arg:hover { background: var(--bg-hover); }
+.load .arg .k { font-family: var(--mono); font-size: 12px; color: var(--s-attr, var(--accent)); white-space: nowrap; }
+.load .arg .k.pos { color: var(--text-dim); }
+.load .arg.prog .k { color: var(--text-dim); }
+.load .arg .v { min-width: 0; font-size: 12px; }
+.load .arg .v code { font-family: var(--mono); overflow-wrap: anywhere; }
+.load .arg .items { display: flex; flex-wrap: wrap; gap: 4px; }
+.load .arg .items code { padding: 0 6px; border-radius: 4px; background: var(--grid); }
+.load pre.json { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--bg); font-family: var(--mono); font-size: 12px; line-height: 1.45; overflow-x: auto; white-space: pre; }
+.load pre.json .hljs-attr { color: var(--s-attr, var(--accent)); }
+.load pre.json .hljs-string { color: var(--s-string); }
+.load pre.json .hljs-number { color: var(--s-number); }
+.load pre.json .hljs-literal { color: var(--s-literal, var(--s-keyword)); }
+.load pre.json .hljs-punctuation { color: var(--text-dim); }

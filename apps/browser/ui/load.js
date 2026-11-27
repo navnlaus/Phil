@@ -52,7 +52,7 @@ export function loadPage(page, { api }) {
   for (const b of page.querySelectorAll(".phead button")) {
     b.addEventListener("click", () => ((sortBy = b.dataset.sort), last && procs(last)));
   }
-  const rows = new Map(); // pid -> its row
+  const rows = new Map(); // "pid:start" -> its row; "dpid:start" -> its details
   let last = null, stopped = false;
 
   async function tick() {
@@ -190,16 +190,23 @@ export function loadPage(page, { api }) {
       return sortBy === "gpu" ? v.gpu * 1e12 + v.gpuMem / MB * 1e3 + v.cpu : sortBy === "gpuMem" ? v.gpuMem * 1e3 + v.gpu : sortBy === "cpu" ? v.cpu : v.rss;
     };
     const sorted = (list) => list.sort((a, b) => key(b, false) - key(a, false) || a.pid - b.pid);
-    // What's listed: the tree (each opened one's children under it), or the processes found.
+    // What's listed: the tree (an opened one's details, then its children, under it), or the
+    // processes found (opened: their details). Each by its pid and start: the same process.
+    const id = (p) => `${p.pid}:${p.start}`;
     const out = [];
     if (filter) {
-      for (const p of sorted(s.procs.filter((p) => p.name !== "systemd" && `${p.name} ${p.args} ${p.pid}`.toLowerCase().includes(filter)))) out.push({ p, depth: 0, leaf: true });
+      for (const p of sorted(s.procs.filter((p) => p.name !== "systemd" && `${p.name} ${p.args} ${p.pid} ${p.note?.title ?? ""}`.toLowerCase().includes(filter)))) {
+        out.push({ p, depth: 0, leaf: true, open: opened.has(id(p)) });
+        if (opened.has(id(p))) out.push({ p, depth: 1, detail: true });
+      }
     } else {
       const walk = (p, depth) => {
         const children = (kids.get(p.pid) ?? []).filter((c) => c.pid !== p.pid);
-        const open = opened.has(p.pid) && children.length > 0;
+        const open = opened.has(id(p));
         out.push({ p, depth, open, children: children.length });
-        if (open) for (const c of sorted(children)) walk(c, depth + 1);
+        if (!open) return;
+        out.push({ p, depth: depth + 1, detail: true });
+        for (const c of sorted(children)) walk(c, depth + 1);
       };
       for (const p of sorted(s.procs.filter(isRoot))) walk(p, 0);
     }
@@ -208,42 +215,157 @@ export function loadPage(page, { api }) {
     const most = { gpu: 100, cpu: Math.max(100, ...out.map(({ p, open }) => (open ? p.cpu : total(p).cpu))) };
     out.forEach((item, i) => {
       const { p, depth, open, children, leaf } = item;
-      seen.add(p.pid);
-      let row = rows.get(p.pid);
+      const k = item.detail ? `d${id(p)}` : id(p);
+      seen.add(k);
+      if (item.detail) {
+        let d = rows.get(k);
+        if (!d) rows.set(k, (d = detailPanel(p)));
+        if (list.children[i] !== d) list.insertBefore(d, list.children[i] ?? null);
+        d.style.setProperty("--depth", String(depth));
+        d.update(p);
+        return;
+      }
+      let row = rows.get(k);
       if (!row) {
         row = document.createElement("div");
         row.className = "prow";
-        row.innerHTML = `<span class="name"><button class="caret"></button><b></b><span class="args"></span><span class="n"></span></span>
+        row.innerHTML = `<span class="name"><button class="caret"></button><b></b><span class="what"></span><span class="args"></span><span class="n"></span></span>
           <span class="cell gpu"><i></i><em></em></span><span class="cell gpuMem"><i></i><em></em></span><span class="cell cpu"><i></i><em></em></span><span class="cell rss"><i></i><em></em></span>`;
         row.querySelector(".caret").addEventListener("click", (e) => {
           e.stopPropagation();
-          const pid = Number(row.dataset.pid);
-          opened.has(pid) ? opened.delete(pid) : opened.add(pid);
+          opened.has(k) ? opened.delete(k) : opened.add(k);
           last && procs(last);
         });
         row.addEventListener("dblclick", () => row.querySelector(".caret").click());
-        rows.set(p.pid, row);
+        rows.set(k, row);
       }
       if (list.children[i] !== row) list.insertBefore(row, list.children[i] ?? null);
-      row.dataset.pid = String(p.pid);
       const v = open || leaf || !children ? { cpu: p.cpu, rss: p.rss, gpuMem: p.gpuMem, gpu: p.gpu } : total(p);
       row.style.setProperty("--depth", String(depth));
       row.classList.toggle("open", !!open);
       row.classList.toggle("group", !open && !!children && !leaf);
       row.classList.toggle("on-gpu", (v.gpuMem ?? 0) > 0 || (v.gpu ?? 0) > 0);
-      const caret = row.querySelector(".caret");
-      caret.classList.toggle("none", !children || !!leaf);
-      caret.textContent = open ? "▾" : "▸";
+      row.querySelector(".caret").textContent = open ? "▾" : "▸";
       row.querySelector("b").textContent = p.name;
+      const what = row.querySelector(".what");
+      what.textContent = p.note?.title && p.note.title !== p.name ? p.note.title : "";
+      what.dataset.source = p.note?.source ?? "";
       row.querySelector(".args").textContent = p.args === p.name ? "" : p.args;
       row.querySelector(".n").textContent = children && !open && !leaf ? `+${total(p).count}` : "";
-      row.title = `${p.args}\npid ${p.pid}${p.user ? ` · ${p.user}` : ""} · ${p.threads} threads${children && !open && !leaf ? `\nWith its ${total(p).count} children's shares (open it: each's)` : ""}`;
+      row.title = `${p.note?.text ? `${p.note.text}\n\n` : ""}pid ${p.pid}${p.user ? ` · ${p.user}` : ""} · ${p.threads} threads${children && !open && !leaf ? `\nWith its ${total(p).count} children's shares (open it: each's, and its details)` : "\nOpen it: its details"}`;
       cell(row, "gpu", v.gpu == null || (!v.gpu && !v.gpuMem) ? "" : pct(v.gpu), (v.gpu ?? 0) / most.gpu);
       cell(row, "gpuMem", v.gpuMem ? bytes(v.gpuMem) : "", last?.gpu?.memTotal ? (v.gpuMem ?? 0) / last.gpu.memTotal : 0);
       cell(row, "cpu", v.cpu >= 0.05 ? `${v.cpu.toFixed(1)}%` : "", v.cpu / most.cpu);
       cell(row, "rss", bytes(v.rss), s.mem.total ? v.rss / s.mem.total : 0);
     });
-    for (const [pid, row] of rows) if (!seen.has(pid)) (row.remove(), rows.delete(pid));
+    for (const [k, row] of rows) if (!seen.has(k)) (row.remove(), rows.delete(k));
+    for (const k of opened) if (!byPid.has(Number(k.split(":")[0])) || id(byPid.get(Number(k.split(":")[0]))) !== k) opened.delete(k); // (gone)
+  }
+
+  // ---------------------------------------------------------------- a process's details
+
+  // Its details, under its row: what it is (its note: its own, yours, phil's; yours written
+  // here), its numbers, its program and folder, its command line an argument a line (--key=value
+  // split; JSON shown indented, coloured; a list of names, one each).
+  function detailPanel(p0) {
+    const d = document.createElement("div");
+    d.className = "pdetail";
+    d.innerHTML = `<div class="about"><div class="head"><b class="t"></b><span class="src"></span><span class="grow"></span><button class="note-btn"></button></div>
+        <p class="x"></p><ul class="pages"></ul>
+        <form class="note-form" hidden>
+          <input class="nt" placeholder="What it is (a few words)" spellcheck="false">
+          <textarea class="nx" rows="3" placeholder="What it does, why it's there"></textarea>
+          <div class="applies">Applies to: <label><input type="checkbox" class="m-exe" checked> the program <code class="exe"></code></label>
+            <label><input type="checkbox" class="m-args"> with arguments containing <input class="m-argtext" spellcheck="false"></label></div>
+          <div class="actions"><button type="submit" class="primary">Save</button><button type="button" class="remove">Remove my note</button><button type="button" class="cancel">Cancel</button>
+            <span class="where"></span></div>
+        </form></div>
+      <dl class="facts"></dl><div class="argv"><span class="loading">…</span></div>`;
+    const q = (sel) => d.querySelector(sel);
+    let p = p0, info = null;
+    const form = q(".note-form");
+    q(".note-btn").addEventListener("click", () => {
+      form.hidden = !form.hidden;
+      if (form.hidden) return;
+      const yours = p.note?.source === "yours";
+      q(".nt").value = yours ? p.note.title : "";
+      q(".nx").value = yours ? p.note.text : "";
+      q(".exe").textContent = p.exe || p.name;
+      const distinct = /(?:^|\s)(--(?:type|utility-sub-type)=[\w.-]+|--serve|--term-host)/.exec(p.args)?.[1] ?? "";
+      q(".m-argtext").value = distinct;
+      q(".m-args").checked = !!distinct;
+      q(".remove").hidden = !yours;
+      q(".where").textContent = "Kept in ~/.config/phil/process-notes.json";
+      q(".nt").focus();
+    });
+    q(".cancel").addEventListener("click", () => (form.hidden = true));
+    const save = async (remove = false) => {
+      const match = { ...(q(".m-exe").checked ? (p.exe ? { exe: p.exe } : { name: p.name }) : { name: p.name }), ...(q(".m-args").checked && q(".m-argtext").value.trim() ? { args: q(".m-argtext").value.trim() } : {}) };
+      await api("/api/load/note", { method: "POST", body: JSON.stringify({ match, title: remove ? "" : q(".nt").value.trim(), text: remove ? "" : q(".nx").value.trim(), ...(p.note?.source === "yours" ? { index: p.note.index } : {}) }) }).catch(() => {});
+      form.hidden = true;
+      tick();
+    };
+    form.addEventListener("submit", (e) => (e.preventDefault(), save()));
+    q(".remove").addEventListener("click", () => save(true));
+
+    // (Its facts: asked for as it's opened, and again every 5 s while it's open.)
+    let asked = 0;
+    async function ask() {
+      asked = Date.now();
+      info = await api(`/api/load/process?pid=${p.pid}`).catch(() => null);
+      if (info && info.start !== p.start) info = null; // (another process at its pid now)
+      facts();
+    }
+    function facts() {
+      const f = q(".facts");
+      if (!info) return void (q(".argv").innerHTML = `<span class="loading">It's gone, or not to be read (another user's).</span>`);
+      const ago = info.started ? since(Date.now() - info.started) : "";
+      const rows = [
+        ["PID", `${info.pid}`], ["Parent", `${info.ppid}`], ["User", info.user], ["Started", info.started ? `${when(info.started)} · ${ago} ago` : ""],
+        ["Threads", info.threads ?? ""], ["Open files", info.files ?? ""], ["Memory at most", bytes(info.peak)], ["In swap", info.swap ? bytes(info.swap) : ""],
+        ["Program", info.exe, "wide mono"], ["Folder", info.cwd, "wide mono"],
+      ].filter(([, v]) => v !== "" && v != null);
+      f.innerHTML = rows.map(([k, v, c]) => `<div class="${c ?? ""}"><dt>${k}</dt><dd>${escapeHtml(String(v))}</dd></div>`).join("");
+      argv(info.args);
+    }
+    async function argv(args) {
+      const box = q(".argv");
+      const { highlightLines } = await syntax();
+      const json = (text) => {
+        const t = text.trim();
+        if (!/^[[{]/.test(t)) return null;
+        try {
+          return `<pre class="json">${highlightLines(JSON.stringify(JSON.parse(t), null, 2), "json").join("\n")}</pre>`;
+        } catch {
+          return null;
+        }
+      };
+      const value = (v) => json(v) ?? (/^[^\s,]+(,[^\s,]+){3,}$/.test(v) ? `<span class="items">${v.split(",").map((x) => `<code>${escapeHtml(x)}</code>`).join("")}</span>` : `<code>${escapeHtml(v)}</code>`);
+      const out = [`<div class="arg prog"><span class="k">program</span><span class="v"><code>${escapeHtml(args[0] ?? "")}</code></span></div>`];
+      for (let i = 1; i < args.length; i++) {
+        const a = args[i], m = /^(--?[^=\s]+)=([\s\S]*)$/.exec(a);
+        if (m) out.push(`<div class="arg"><span class="k">${escapeHtml(m[1])}</span><span class="v">${value(m[2])}</span></div>`);
+        else if (/^--?[\w-]+$/.test(a) && i + 1 < args.length && !/^-/.test(args[i + 1]) && /^--/.test(a)) {
+          out.push(`<div class="arg"><span class="k">${escapeHtml(a)}</span><span class="v">${value(args[++i])}</span></div>`);
+        } else if (/^-/.test(a)) out.push(`<div class="arg"><span class="k">${escapeHtml(a)}</span><span class="v"></span></div>`);
+        else out.push(`<div class="arg"><span class="k pos">${i}</span><span class="v">${value(a)}</span></div>`);
+      }
+      box.innerHTML = `<div class="argh">Command line <span>· ${args.length - 1} argument${args.length === 2 ? "" : "s"}</span></div>${out.join("")}`;
+    }
+    d.update = (now) => {
+      p = now;
+      const n = p.note;
+      q(".t").textContent = n?.title || p.name;
+      q(".src").textContent = n ? { self: "as it says itself", yours: "your note", phil: "phil's description" }[n.source] ?? "" : "nothing known of it: note it";
+      q(".x").textContent = n?.text ?? "";
+      q(".x").hidden = !n?.text;
+      const pages = q(".pages");
+      const html = (n?.pages ?? []).map((pg) => `<li><span class="kind">${pg.web ? "web page" : "the window's own page"}</span> ${escapeHtml(pg.url)}</li>`).join("");
+      if (pages.dataset.html !== html) (pages.innerHTML = html), (pages.dataset.html = html);
+      q(".note-btn").textContent = n?.source === "yours" ? "Edit my note" : "Note it";
+      if (!info || Date.now() - asked > 5000) ask();
+    };
+    return d;
   }
 
   function cell(row, k, text, frac) {
@@ -258,6 +380,16 @@ export function loadPage(page, { api }) {
     resize.disconnect();
   };
 }
+
+let syntaxModule = null; // (phil's highlighter: loaded when a command line's first shown)
+const syntax = () => (syntaxModule ??= import("../engine/ui/syntax.js"));
+const escapeHtml = (t) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+// (Today's: its time; another day's: its date too.)
+const when = (t) => (new Date(t).toDateString() === new Date().toDateString() ? new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : new Date(t).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
+const since = (ms) => {
+  const m = Math.floor(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  return d ? `${d} d ${h % 24} h` : h ? `${h} h ${m % 60} min` : m ? `${m} min` : `${Math.floor(ms / 1000)} s`;
+};
 
 const ring = (k, label) => `<div class="ring ${k}"><svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="50"/><circle class="arc" cx="60" cy="60" r="50" pathLength="100"/></svg><div class="in"><span class="v">—</span><span class="l">${label}</span></div></div>`;
 const tile = (k, label) => `<div class="gtile ${k}"><span class="l">${label}</span><span class="v">—</span><span class="bar"><i></i></span></div>`;

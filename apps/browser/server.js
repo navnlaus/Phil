@@ -17,6 +17,7 @@
 //                                    salir's scripts in its pages), or not; every window told ({unblocked: hosts})
 //   POST   /api/download            a web view's download message: kept, and shown in phil's Transfers
 //   GET    /api/load                {at, cpu, mem, gpu, procs}: the system's load (load.js), each rate since the last asked
+//   GET    /api/load/process?pid=   one process in full; POST /api/load/note {match, title, text, index?}: your note on one (processes.js)
 //   GET    /api/downloads           {downloads}; DELETE: the finished ones forgotten
 //   POST   /api/open                {path}: a file, in its program; {path, folder: true}: its folder, in phil
 //   POST   /api/choose              {mode: open | multiple | folder | save, name}: {paths} (phil's chooser)
@@ -46,6 +47,7 @@ import { fullInfo, quickInfo, today, youtubeVideo } from "./playlist.js";
 import { BrowserStore, SEARCH_ENGINES } from "./store.js";
 import { createNotifier, raiseWindow } from "./notifications.js";
 import { createLoad } from "./load.js";
+import { processDetails, saveYourNotes, yourNotes } from "./processes.js";
 
 export const UI_DIR = new URL("./ui/", import.meta.url);
 
@@ -267,6 +269,21 @@ export function createServer({ profile = {} }) {
           return json({ ok: true });
         case "GET /api/load": // the system's load now (load.js): the GPU's, the CPU's, memory, each process's
           return json(await load.sample());
+        case "GET /api/load/process": // one process in full (its arguments as given, program, folder...)
+          return json(await processDetails(Number(url.searchParams.get("pid"))));
+        case "POST /api/load/note": {
+          // {match: {exe, name, args}, title, text, index?}: your note on what a process is (a new
+          // one, or `index`'s changed; no title nor text: it gone): processes.js.
+          const { match, title = "", text = "", index } = await body();
+          const list = await yourNotes();
+          const note = { match: { ...(match?.exe ? { exe: String(match.exe) } : {}), ...(match?.name ? { name: String(match.name) } : {}), ...(match?.args ? { args: String(match.args) } : {}) }, title: String(title), text: String(text) };
+          if (Number.isInteger(index) && list[index]) {
+            if (!note.title && !note.text) list.splice(index, 1);
+            else list[index] = note;
+          } else if (note.title || note.text) list.push(note);
+          await saveYourNotes(list);
+          return json({ ok: true });
+        }
         case "GET /api/downloads":
           return json({ downloads: store.downloads() });
         case "DELETE /api/downloads":
