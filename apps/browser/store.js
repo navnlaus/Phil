@@ -16,7 +16,7 @@ export const SEARCH_ENGINES = {
   kagi: { name: "Kagi", url: "https://kagi.com/search?q=%s" },
 };
 
-const DEFAULTS = { search: "duckduckgo", home: "", blockAds: true, bookmarksBar: "always", suggest: true, imported: false, pinnedPages: ["playlist", "downloads"], userscriptsOff: [], userscriptsSeeded: {}, youtubeList: null }; // (bookmarksBar: always, newtab, never; pinnedPages: the browser's pages whose buttons are always in the toolbar; userscriptsOff: the scripts switched off, by file; userscriptsSeeded: phil's put in the folder, name -> its fingerprint, userscripts.js)
+const DEFAULTS = { search: "duckduckgo", home: "", blockAds: true, bookmarksBar: "always", suggest: true, imported: false, pinnedPages: ["playlist", "downloads"], userscriptsOff: [], userscriptsSeeded: {}, youtubeList: null, youtubeOrdered: false }; // (bookmarksBar: always, newtab, never; pinnedPages: the browser's pages whose buttons are always in the toolbar; userscriptsOff: the scripts switched off, by file; userscriptsSeeded: phil's put in the folder, name -> its fingerprint, userscripts.js)
 
 /** Where it is: $XDG_DATA_HOME/phil/browser.duckdb. */
 export function storePath() {
@@ -289,6 +289,10 @@ export class BrowserStore {
       HAVING NOT bool_or(coalesce(youtube, false)) ORDER BY min(added)`).map((r) => r.video);
     const remove = this.db.all("SELECT video FROM youtube_remove").map((r) => r.video);
     return { add, remove };
+  }
+  /** Its videos, each once, the newest added first (YouTube's playlist in this order). */
+  youtubeOrder() {
+    return this.db.all("SELECT video FROM playlist GROUP BY video ORDER BY max(added) DESC").map((r) => r.video);
   }
   /** `video` added to YouTube's playlist (`on`), or (false) not there: all again (another list). */
   setOnYouTube(video, on) {

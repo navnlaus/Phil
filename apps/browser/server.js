@@ -362,7 +362,8 @@ export function createServer({ profile = {}, open = null, float = null }) {
           // page of a window's): its id, what's to add and take away there; ?claim=<window>: that
           // window's to do it (one at a time: {busy} for another's, a minute at most).
           const claim = url.searchParams.get("claim");
-          const p = { list: store.settings().youtubeList ?? null, ...store.youtubePending(), error: youtubeError };
+          const st = store.settings();
+          const p = { list: st.youtubeList ?? null, ...store.youtubePending(), ordered: !!st.youtubeOrdered, order: st.youtubeOrdered ? [] : store.youtubeOrder(), error: youtubeError };
           if (claim) {
             if (youtubeClaim && youtubeClaim.window !== claim && Date.now() - youtubeClaim.at < 60_000) return json({ ...p, busy: true });
             youtubeClaim = { window: claim, at: Date.now() };
@@ -374,7 +375,8 @@ export function createServer({ profile = {}, open = null, float = null }) {
           // {missing: true} (the list gone: a new one, all again), {error}.
           const b = await body();
           if (b.release) return (youtubeClaim = null), json({ ok: true }); // (nothing to do: the claim given back, unsaid)
-          if (b.missing) (store.forgetYouTube(), store.setSettings({ youtubeList: null }));
+          if (b.missing) (store.forgetYouTube(), store.setSettings({ youtubeList: null, youtubeOrdered: false }));
+          if (b.ordered) store.setSettings({ youtubeOrdered: true });
           if (typeof b.list === "string" && b.list) store.setSettings({ youtubeList: b.list });
           for (const v of Array.isArray(b.added) ? b.added : []) store.setOnYouTube(String(v), true);
           for (const v of Array.isArray(b.removed) ? b.removed : []) store.removedFromYouTube(String(v));

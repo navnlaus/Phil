@@ -1,17 +1,20 @@
 // The playlist on YouTube: a playlist of yours there, "Watch" (private), kept as phil's playlist is
-// (store.js: each video once, the first added first: YouTube lists them as they're added). Done
+// (store.js: each video once, the newest added at its top, as phil's lists them: YouTube puts them
+// at its end, each moved to the top). Done
 // in a youtube.com page of a window's (its DevTools' Runtime.evaluate, salir's cdp), as YouTube's
 // own page does it: its InnerTube API, signed in as you are there (SAPISIDHASH: its cookie's
 // hash, the page's origin; the page's context and session).
 
 /** The expression that, evaluated in a youtube.com page, finds or makes the list (`list`: its id,
- *  if known), adds `add` to it, takes `remove` off it: {list, added, removed, missing?, error?}. */
-export function youtubeSyncExpression({ list = null, add = [], remove = [], title = "Watch" }) {
-  return `(${sync.toString()})(${JSON.stringify(list)}, ${JSON.stringify(add)}, ${JSON.stringify(remove)}, ${JSON.stringify(title)})`;
+ *  if known), adds `add` to it (the first added first), each at its top, takes `remove` off it; not
+ *  `ordered` yet, puts all of it in `order` (newest first) once: {list, added, removed, ordered,
+ *  missing?, error?}. */
+export function youtubeSyncExpression({ list = null, add = [], remove = [], ordered = false, order = [], title = "Watch" }) {
+  return `(${sync.toString()})(${[list, add, remove, title, ordered, order].map((a) => JSON.stringify(a)).join(", ")})`;
 }
 
 // (Run in the page: nothing of phil's there.)
-async function sync(list, add, remove, title) {
+async function sync(list, add, remove, title, ordered, order) {
   const cfg = globalThis.ytcfg?.data_ ?? {};
   const context = cfg.INNERTUBE_CONTEXT;
   if (!context) return { error: "the YouTube page isn't ready yet" };
@@ -84,5 +87,38 @@ async function sync(list, add, remove, title) {
     if (how !== "ok") return { ...out, error: `${how} (taking away)` };
     out.removed.push(v);
   }
-  return out;
+
+  // Its order: newest at the top. Its items as YouTube has them ({video, set}: where it is in it,
+  // its setVideoId), each moved before the one at the top: those added now, the first added first
+  // (they're at its end); not ordered yet, all of it so once, oldest first.
+  if (!out.added.length && ordered) return { ...out, ordered: true };
+  const items = [];
+  let page = await call("browse", { browseId: `VL${out.list}` });
+  for (let n = 0; n < 100 && page.ok; n++) {
+    let next = null;
+    const walk = (o) => {
+      if (!o || typeof o !== "object") return;
+      if (typeof o.setVideoId === "string" && typeof o.videoId === "string" && !items.some((i) => i.set === o.setVideoId)) items.push({ video: o.videoId, set: o.setVideoId });
+      if (o.continuationItemRenderer) next ??= o.continuationItemRenderer.continuationEndpoint?.continuationCommand?.token;
+      for (const v of Object.values(o)) walk(v);
+    };
+    walk(page.json);
+    if (!next) break;
+    page = await call("browse", { continuation: next });
+  }
+  if (!items.length) return { ...out, error: "YouTube didn't list the playlist (to order it)" };
+  const set = new Map(items.map((i) => [i.video, i.set]));
+  const moving = ordered ? out.added : [...order].reverse().filter((v) => set.has(v));
+  const fresh = new Set(ordered ? out.added : []);
+  let top = items.find((i) => !fresh.has(i.video))?.set ?? null;
+  for (const v of moving) {
+    const s = set.get(v);
+    if (!s) continue;
+    if (top && s !== top) {
+      const how = await edit([{ action: "ACTION_MOVE_VIDEO_BEFORE", setVideoId: s, movedSetVideoIdSuccessor: top }]);
+      if (how !== "ok") return { ...out, error: `${how} (ordering)` };
+    }
+    top = s;
+  }
+  return { ...out, ordered: true };
 }
