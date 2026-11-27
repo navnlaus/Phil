@@ -2194,8 +2194,8 @@ async function versionRow() {
 function aiMessages(text) {
   const out = [];
   let role = null, lines = [];
-  const flush = () => {
-    const content = lines.join("\n").trim();
+  const flush = (last = false) => {
+    const joined = lines.join("\n"), content = last && role === "assistant" ? joined.replace(/^\s+/, "") : joined.trim(); // (the last's end as it is: it's gone on from)
     if (role && content) out.push({ role, content });
     lines = [];
   };
@@ -2205,7 +2205,7 @@ function aiMessages(text) {
     if (r !== role) (flush(), (role = r));
     lines.push(mine ? line.replace(/^> ?/, "") : line);
   }
-  flush();
+  flush(true);
   if (out[0]?.role === "assistant") out[0].role = "system";
   return out;
 }
@@ -2219,7 +2219,7 @@ async function aiPage(tab) {
       <label title="Chat: lines beginning “> ” yours, the text between them its answers, sent as a conversation (the model's own format). Raw: the text as it is, the model going on from it">Mode
         <select class="o-mode"><option value="chat">Chat</option><option value="raw">Raw</option></select></label>
       <label title="The model thinks first (its thinking shown below, not in the context); a model that can"><input type="checkbox" class="o-think"> Thinking</label>
-      <label title="Chat, nothing said: this said to it, unseen (empty: nothing: the model's chat may answer again)">Continue with <input class="o-cont" spellcheck="false"></label>
+      <label title="Nothing said: this put at the context's end before the model goes on (\\n: a new line, \\t: a tab)">Prefix <input class="o-prefix" spellcheck="false"></label>
       <label title="How random (empty: the model's own)">Temperature <input class="o-temp" type="number" step="0.1" min="0" max="2"></label>
       <label title="How much of the context it reads, in tokens (empty: the model's own)">Context <input class="o-ctx" type="number" step="1024" min="512"></label>
       <label title="The text's font (the context's, what you say); empty: monospace">Font <select class="o-font"><option value="">Monospace</option><option value="sans-serif">Sans-serif</option><option value="serif">Serif</option></select></label>
@@ -2234,7 +2234,7 @@ async function aiPage(tab) {
   const o = (state.ai.options ??= {});
   o.mode ??= "chat";
   o.think ??= false;
-  o.cont ??= "Continue exactly where you left off.";
+  o.prefix ??= "\\n";
   const opt = (sel, key, read, write) => {
     const el = $(sel, page);
     write(el, o[key]);
@@ -2242,7 +2242,7 @@ async function aiPage(tab) {
   };
   opt(".o-mode", "mode", (el) => el.value, (el, v) => (el.value = v));
   opt(".o-think", "think", (el) => el.checked, (el, v) => (el.checked = !!v));
-  opt(".o-cont", "cont", (el) => el.value, (el, v) => (el.value = v ?? ""));
+  opt(".o-prefix", "prefix", (el) => el.value, (el, v) => (el.value = v ?? ""));
   opt(".o-temp", "temperature", (el) => (el.value === "" ? null : Number(el.value)), (el, v) => (el.value = v ?? ""));
   opt(".o-ctx", "numCtx", (el) => (el.value === "" ? null : Number(el.value)), (el, v) => (el.value = v ?? ""));
   // (Its text's font and size: the context's and what you say's, as they're changed.)
@@ -2293,6 +2293,10 @@ async function aiPage(tab) {
   };
   sel.addEventListener("change", defaults);
   defaults();
+  // (Scrolled to its end: kept there, as the text grows (as long as it's not scrolled up from it).)
+  let stick = true;
+  ctx.addEventListener("scroll", () => (stick = ctx.scrollTop + ctx.clientHeight >= ctx.scrollHeight - 4));
+  new ResizeObserver(() => stick && (ctx.scrollTop = ctx.scrollHeight)).observe(ctx);
   let running = null;
   stop.addEventListener("click", () => running?.abort());
   // (What's loaded, and how much GPU memory it takes: Unload, all of them freed.)
@@ -2325,16 +2329,16 @@ async function aiPage(tab) {
     if (text) ctx.value += `${ctx.value && !ctx.value.endsWith("\n") ? "\n" : ""}${text.split("\n").map((l) => `> ${l}`).join("\n")}\n`; // (each line of it)
     say.value = "";
     keep();
-    // (Chat, its own last: told to go on with it (Continue with: a model's chat doesn't go on by
-    // itself), unseen; what it writes on a line of its own. Raw: the text as it is.)
+    // (Nothing said: the prefix put at its end (\n, \t: a new line, a tab), the model going on
+    // from there: chat, its own last answer, unfinished (Ollama: the model writes on in it).)
+    if (!text && o.prefix) ctx.value += o.prefix.replace(/\\(n|t|\\)/g, (_, c) => ({ n: "\n", t: "\t", "\\": "\\" })[c]);
+    keep();
+    stick = true;
+    ctx.scrollTop = ctx.scrollHeight;
     const request = { model: sel.value, mode: o.mode, think: !!o.think, options: { ...(o.temperature != null ? { temperature: o.temperature } : {}), ...(o.numCtx ? { num_ctx: o.numCtx } : {}) } };
     if (o.mode === "raw") request.prompt = ctx.value;
     else {
       request.messages = aiMessages(ctx.value);
-      if (request.messages.at(-1)?.role !== "user" && o.cont) {
-        request.messages.push({ role: "user", content: o.cont });
-        if (ctx.value && !/\s$/.test(ctx.value)) ctx.value += "\n";
-      }
     }
     think.hidden = !o.think;
     thought.textContent = "";
@@ -2360,9 +2364,8 @@ async function aiPage(tab) {
           const m = JSON.parse(p);
           if (m.thinking) (thought.textContent += m.thinking), (think.open ||= true);
           if (m.text) {
-            const atEnd = ctx.scrollTop + ctx.clientHeight >= ctx.scrollHeight - 30;
             ctx.value += m.text;
-            if (atEnd) ctx.scrollTop = ctx.scrollHeight;
+            if (stick) ctx.scrollTop = ctx.scrollHeight;
           }
         }
       }
