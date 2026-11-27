@@ -139,7 +139,6 @@ function makeView(tab, how) {
     ...(state.unblocked ? { unblocked: state.unblocked.file } : {}), // (sites left as they are: the shield, unblock())
     notifications: state.notifications, // (the sites' notifications allowed or blocked: askNotifications() below)
     // (What it says it is: the most common browser, Chrome's latest on Windows; server.js.)
-    ...(state.identity ? { identity: state.identity } : {}),
   });
   tab.view.on((m) => onView(tab, m));
   if (tab === state.here) show(tab);
@@ -1102,7 +1101,7 @@ function fullscreen(on, tab = state.here) {
 function saveVideo(tab, url, frame = "", stream = true) {
   if (!stream) return startDownload(tab, url);
   notice("Saving the video…");
-  post("/api/save-video", { url, referrer: frame || tab.url, title: tab.title, window: WINDOW_ID }).catch((err) => notice(`The video couldn't be saved: ${err.message}`));
+  post("/api/save-video", { url, referrer: frame || tab.url, title: tab.title, window: WINDOW_ID, userAgent: navigator.userAgent }).catch((err) => notice(`The video couldn't be saved: ${err.message}`));
 }
 
 // What plays on the page, saved by yt-dlp (its best video and sound in one file; logged in as the browser is).

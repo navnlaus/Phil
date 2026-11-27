@@ -87,10 +87,11 @@ export function createServer({ profile = {}, open = null }) {
   }
   // Ad blocking's lists and scriptlets (adblock.js), fetched again weekly, in the background.
   const adblock = adblockPaths(cacheDir());
-  // What web pages are told the browser is: Chrome's latest on Windows (the most common), its
-  // version fetched weekly; till then the last one known.
-  let identity = chromeIdentity(KNOWN_CHROME);
-  latestChrome(cacheDir()).then((v) => (identity = chromeIdentity(v))).catch(() => {});
+  // (What web pages are told the browser is: what it is, Chromium on Linux, salir's own, the same
+  // in every frame, worker and request. Not another's: DevTools' override reached a tab's own
+  // page only, its frames of other sites (a captcha's, Cloudflare's) saying otherwise, and a
+  // browser that says two things is a bot to them; nor could the rest say it: its fonts, GPU,
+  // codecs are Linux's.)
   // The sites left as they are (the shield turned off), for salir: a file of their hosts.
   const unblockedFile = join(dirname(adblock.cosmetic), "unblocked.json");
   const writeUnblocked = () => Deno.mkdir(dirname(unblockedFile), { recursive: true }).then(() => Deno.writeTextFile(unblockedFile, JSON.stringify(store.unblockedSites())));
@@ -141,7 +142,7 @@ export function createServer({ profile = {}, open = null }) {
         case "GET /api/state":
           return json({
             settings: store.settings(), engines: SEARCH_ENGINES, unblocked: { file: unblockedFile, hosts: store.unblockedSites() }, notifications: priv ? {} : store.notificationDecisions(), bookmarks: store.bookmarks(), zoom: store.zoomLevels(),
-            adblock: await exists(adblock.filters) && await exists(adblock.cosmetic) ? adblock : null, identity, incognito, kept, tools: await tools,
+            adblock: await exists(adblock.filters) && await exists(adblock.cosmetic) ? adblock : null, incognito, kept, tools: await tools,
             downloadsDir: await Deno.mkdir(join(home(), "Downloads"), { recursive: true }).then(() => join(home(), "Downloads"), () => join(home(), "Downloads")), // (phil's download manager's, too)
           });
         case "PUT /api/settings":
@@ -197,16 +198,16 @@ export function createServer({ profile = {}, open = null }) {
           return json({ ok: true });
         }
         case "POST /api/save-video": {
-          const { url: video, referrer, title, window } = await body();
+          const { url: video, referrer, title, window, userAgent } = await body();
           const t = await tools;
           if (!t.ytdlp && !t.ffmpeg) throw httpError(501, "neither yt-dlp nor ffmpeg is installed (pacman -S yt-dlp)");
           // (yt-dlp: the best quality of a stream's, its pieces whatever they're named; asked for
           // as the page's player asks: its frame the referrer, the browser's agent, languages, cookies.)
-          const languages = identity.acceptLanguage.split(",").map((l, i) => (i ? `${l};q=${(1 - i / 10).toFixed(1)}` : l)).join(",");
+          const languages = "en-US,en;q=0.9"; // (as the browser asks: salir's)
           const cookies = priv || !(await exists(join(cookiesDir, "Cookies"))) ? null : cookiesDir;
           const j = t.ytdlp
-            ? await saveWithYtdlp(String(video), { cookies, referrer, userAgent: identity.userAgent, languages, title, onChange: jobChanged(window, priv) })
-            : await saveStream(String(video), { title, referrer, userAgent: identity.userAgent, onChange: jobChanged(window, priv) });
+            ? await saveWithYtdlp(String(video), { cookies, referrer, userAgent: userAgent ? String(userAgent) : undefined, languages, title, onChange: jobChanged(window, priv) })
+            : await saveStream(String(video), { title, referrer, userAgent: userAgent ? String(userAgent) : undefined, onChange: jobChanged(window, priv) });
           jobs.set(j.id, j);
           return json({ id: j.id });
         }
@@ -429,57 +430,6 @@ export function createServer({ profile = {}, open = null }) {
       if (!last) return { ok: false };
       last.send({ open: message.open });
       return { ok: true };
-    },
-  };
-}
-
-// ---------------------------------------------------------------- what web pages are told
-
-const KNOWN_CHROME = "159.0.8154.34"; // (Chrome's stable on Windows, 2026-11-26: till the newest is fetched)
-
-// Chrome's stable version on Windows now (Google's version history), kept a week in `dir`.
-async function latestChrome(dir) {
-  const file = join(dir, "chrome-version.json");
-  const st = await Deno.stat(file).catch(() => null);
-  const kept = await Deno.readTextFile(file).then((t) => JSON.parse(t).version).catch(() => null);
-  if (kept && st?.mtime && Date.now() - st.mtime.getTime() < 7 * 86_400_000) return kept;
-  try {
-    const res = await fetch("https://versionhistory.googleapis.com/v1/chrome/platforms/win/channels/stable/versions?pageSize=1", { signal: AbortSignal.timeout(20_000) });
-    const version = (await res.json()).versions?.[0]?.version;
-    if (!/^\d+\.\d+\.\d+\.\d+$/.test(version ?? "")) throw new Error("no version");
-    await Deno.mkdir(dir, { recursive: true });
-    await Deno.writeTextFile(file, JSON.stringify({ version }));
-    return version;
-  } catch {
-    return kept ?? KNOWN_CHROME;
-  }
-}
-
-/**
- * Chrome `version` on Windows 11 (x64, English): salir's identity for web views (DevTools'
- * Emulation.setUserAgentOverride: the User-Agent header and navigator.userAgent, the client
- * hints' headers and navigator.userAgentData, navigator.platform, Accept-Language). Its brand
- * list as Chrome makes it for that version (its "GREASE" brand and order: the major's).
- */
-export function chromeIdentity(version) {
-  const major = Number(version.split(".")[0]);
-  const chars = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"];
-  const grease = { brand: `Not${chars[major % chars.length]}A${chars[(major + 1) % chars.length]}Brand`, version: ["8", "99", "24"][major % 3] };
-  const order = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]][major % 6];
-  const list = (full) => {
-    const out = [];
-    out[order[0]] = { brand: grease.brand, version: full ? `${grease.version}.0.0.0` : grease.version };
-    out[order[1]] = { brand: "Chromium", version: full ? version : String(major) };
-    out[order[2]] = { brand: "Google Chrome", version: full ? version : String(major) };
-    return out;
-  };
-  return {
-    userAgent: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`,
-    acceptLanguage: "en-US,en", // (Chrome weighs them itself: "en-US,en;q=0.9")
-    platform: "Win32",
-    userAgentMetadata: {
-      brands: list(false), fullVersionList: list(true), fullVersion: version,
-      platform: "Windows", platformVersion: "19.0.0", architecture: "x86", model: "", mobile: false, bitness: "64", wow64: false,
     },
   };
 }
