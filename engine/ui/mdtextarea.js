@@ -20,6 +20,10 @@ const STYLE = `
 .phil-md-preview > :last-child { margin-bottom: 0; }
 `;
 
+// (The textareas made editors: kept here, not marked on them: a page that copies its form (4chan's
+// quick reply, its post form's copy) copies a mark, its textarea left without its editor's keys.)
+const attached = new WeakSet();
+
 const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /**
@@ -27,8 +31,14 @@ const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace
  * preview (none: no preview). Its toolbar's put before it. {detach}: as it was.
  */
 export function markdownTextarea(textarea, { render = null } = {}) {
-  if (textarea.dataset.philMd) return { detach() {} };
-  textarea.dataset.philMd = "1";
+  if (attached.has(textarea)) return { detach() {} };
+  attached.add(textarea);
+  // (A toolbar copied with it (its form copied): none of its buttons do anything: taken away.)
+  if (textarea.previousElementSibling?.classList.contains("phil-md")) textarea.previousElementSibling.remove();
+  if (textarea.style.display === "none" && textarea.nextElementSibling?.classList.contains("phil-md-preview")) {
+    textarea.nextElementSibling.remove();
+    textarea.style.display = textarea.dataset.philMdDisplay ?? "";
+  }
   const doc = textarea.ownerDocument;
   if (!doc.getElementById("phil-md-style")) {
     const style = doc.createElement("style");
@@ -177,7 +187,7 @@ export function markdownTextarea(textarea, { render = null } = {}) {
       textarea.removeEventListener("keydown", onKey);
       if (preview) togglePreview();
       box.remove();
-      delete textarea.dataset.philMd;
+      attached.delete(textarea);
     },
   };
 }

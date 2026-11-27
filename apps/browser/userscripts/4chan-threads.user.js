@@ -82,7 +82,7 @@ blockquote.postMessage.markdown > :last-child { margin-bottom: 0; }
 #quickReply input::placeholder, #quickReply textarea::placeholder { color: var(--text-dim) !important; }
 #quickReply input:focus, #quickReply textarea:focus { outline: none !important; border-color: var(--accent) !important; }
 #quickReply textarea { min-height: 120px; resize: vertical; }
-#quickReply button, #quickReply input[type=submit], #quickReply input[type=button] {
+#quickReply button:not(.phil-md-bar button), #quickReply input[type=submit], #quickReply input[type=button] {
   background: var(--bg-hover) !important; color: var(--text) !important; border: 1px solid var(--border) !important; border-radius: 6px !important;
   padding: 5px 12px !important; font: inherit !important; cursor: pointer; }
 #quickReply input[type=submit] { background: var(--accent) !important; border-color: var(--accent) !important; color: #fff !important; font-weight: 600 !important; }
