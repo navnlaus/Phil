@@ -13,7 +13,6 @@
 //   GET    /api/top                 {sites}: the most visited (a new tab's)
 //   POST   /api/bookmarks           {parent, title, url, folder}: {id}; PUT ?id= changed; DELETE ?id=
 //   PUT    /api/zoom                {host, level}: a site's zoom
-//   POST   /api/autoplay            {host, on}: the site's pages may play sound at once (as if clicked), or not; every window told
 //   POST   /api/unblocked           {host, on}: the site left as it is (the shield off: nothing blocked, none of
 //                                    salir's scripts in its pages), or not; every window told ({unblocked: hosts})
 //   POST   /api/download            a web view's download message: kept, and shown in phil's Transfers
@@ -95,14 +94,10 @@ export function createServer({ profile = {}, open = null }) {
   // codecs are Linux's.)
   // The sites left as they are (the shield turned off), for salir: a file of their hosts.
   const unblockedFile = join(dirname(adblock.cosmetic), "unblocked.json");
-  // The sites whose pages may play sound at once, for salir: a file of their hosts (as the shield's).
-  const autoplayFile = join(dirname(adblock.cosmetic), "autoplay.json");
-  const writeAutoplay = () => Deno.writeTextFile(autoplayFile, JSON.stringify(store.autoplaySites()));
   const writeUnblocked = () => Deno.mkdir(dirname(unblockedFile), { recursive: true }).then(() => Deno.writeTextFile(unblockedFile, JSON.stringify(store.unblockedSites())));
   try {
     Deno.mkdirSync(dirname(unblockedFile), { recursive: true });
     Deno.writeTextFileSync(unblockedFile, JSON.stringify(store.unblockedSites()));
-    Deno.writeTextFileSync(autoplayFile, JSON.stringify(store.autoplaySites()));
   } catch (err) {
     console.error(`browser: ${unblockedFile}: ${err.message}`);
   }
@@ -146,7 +141,7 @@ export function createServer({ profile = {}, open = null }) {
       switch (route) {
         case "GET /api/state":
           return json({
-            settings: store.settings(), engines: SEARCH_ENGINES, unblocked: { file: unblockedFile, hosts: store.unblockedSites() }, autoplay: { file: autoplayFile, hosts: store.autoplaySites() }, notifications: priv ? {} : store.notificationDecisions(), bookmarks: store.bookmarks(), zoom: store.zoomLevels(),
+            settings: store.settings(), engines: SEARCH_ENGINES, unblocked: { file: unblockedFile, hosts: store.unblockedSites() }, notifications: priv ? {} : store.notificationDecisions(), bookmarks: store.bookmarks(), zoom: store.zoomLevels(),
             adblock: await exists(adblock.filters) && await exists(adblock.cosmetic) ? adblock : null, incognito, kept, tools: await tools,
             downloadsDir: await Deno.mkdir(join(home(), "Downloads"), { recursive: true }).then(() => join(home(), "Downloads"), () => join(home(), "Downloads")), // (phil's download manager's, too)
           });
@@ -391,16 +386,6 @@ export function createServer({ profile = {}, open = null }) {
           if (priv || !/^https?:\/\//.test(origin ?? "")) return json({ ok: false });
           store.setNotifications(String(origin), typeof allowed === "boolean" ? allowed : null);
           for (const w of windows.values()) if (!w.private) w.send({ notifications: { [origin]: typeof allowed === "boolean" ? allowed : null } });
-          return json({ ok: true });
-        }
-        case "POST /api/autoplay": {
-          // {host, on}: the site's pages may play sound at once, or not (salir: each, as it starts,
-          // as if clicked: Chromium's rule); every window told ({autoplay: hosts}).
-          const { host, on } = await body();
-          if (!/^[\w.-]+$/.test(host ?? "")) return json({ ok: false });
-          store.setAutoplay(String(host).toLowerCase(), !!on);
-          await writeAutoplay();
-          for (const w of windows.values()) w.send({ autoplay: store.autoplaySites() });
           return json({ ok: true });
         }
         case "POST /api/unblocked": {

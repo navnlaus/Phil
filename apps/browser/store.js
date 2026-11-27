@@ -41,7 +41,6 @@ export class BrowserStore {
       ALTER TABLE playlist ADD COLUMN IF NOT EXISTS position DOUBLE;
       CREATE TABLE IF NOT EXISTS permissions (origin VARCHAR PRIMARY KEY, notifications BOOLEAN);
       CREATE TABLE IF NOT EXISTS unblocked (host VARCHAR PRIMARY KEY, since BIGINT NOT NULL);
-      CREATE TABLE IF NOT EXISTS autoplay (host VARCHAR PRIMARY KEY, since BIGINT NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions (win VARCHAR PRIMARY KEY, tabs VARCHAR NOT NULL, here INTEGER NOT NULL DEFAULT 0, updated BIGINT NOT NULL);
     `);
     if (!this.db.get("SELECT 1 AS x FROM bookmarks WHERE id = 1")) {
@@ -253,16 +252,6 @@ export class BrowserStore {
   /** The sites left as they are (the shield turned off): nothing blocked or put in their pages. */
   unblockedSites() {
     return this.db.all("SELECT host FROM unblocked ORDER BY host").map((r) => r.host);
-  }
-
-  /** The sites whose pages may play sound at once (not first asked for a click: Chromium's rule). */
-  autoplaySites() {
-    return this.db.all("SELECT host FROM autoplay ORDER BY host").map((r) => r.host);
-  }
-
-  setAutoplay(host, on) {
-    if (on) this.db.run("INSERT INTO autoplay VALUES (?, ?) ON CONFLICT (host) DO NOTHING", host, Date.now());
-    else this.db.run("DELETE FROM autoplay WHERE host = ?", host);
   }
 
   /** `host` left as it is (true), or ads blocked there again (false). */
