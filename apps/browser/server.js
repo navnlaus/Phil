@@ -415,16 +415,16 @@ export function createServer({ profile = {}, open = null, float = null, restart 
           const installed = await Deno.stat(Deno.execPath()).then((s) => s.mtime?.getTime() ?? 0, () => 0);
           const compiled = !/\/deno$/.test(Deno.execPath());
           // (This engine's salir: its child running --control; its build: its program's folder.)
+          // (Through ps and readlink: Deno reads /proc only with every permission, which phil's
+          // compiled engine hasn't.)
+          const run = async (cmd, ...args) => {
+            const out = await new Deno.Command(cmd, { args, stdin: "null", stdout: "piped", stderr: "null" }).output().catch(() => null);
+            return out?.success ? new TextDecoder().decode(out.stdout) : "";
+          };
           let running = null;
-          for await (const e of Deno.readDir("/proc")) {
-            if (!/^\d+$/.test(e.name)) continue;
-            const stat = await Deno.readTextFile(`/proc/${e.name}/stat`).catch(() => "");
-            if (Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]) !== Deno.pid) continue;
-            const cmd = await Deno.readTextFile(`/proc/${e.name}/cmdline`).catch(() => "");
-            if (!cmd.includes("--control")) continue;
-            running = (await Deno.readLink(`/proc/${e.name}/exe`).catch(() => "")).replace(/\/salir$/, "");
-            break;
-          }
+          const child = (await run("ps", "--ppid", String(Deno.pid), "-o", "pid=,args=")).split("\n").find((l) => / --control( |$)/.test(l));
+          const pid = child?.trim().split(/\s+/)[0];
+          if (pid) running = (await run("readlink", `/proc/${pid}/exe`)).trim().replace(/\/salir$/, "") || null;
           const lib = join(Deno.env.get("HOME") ?? "/", ".local", "lib", "salir");
           const current = await Deno.realPath(lib).catch(() => null);
           const name = (p) => p?.split("/").pop() ?? null;
