@@ -2219,7 +2219,7 @@ async function aiPage(tab) {
       <label title="Chat: lines beginning “> ” yours, the text between them its answers, sent as a conversation (the model's own format). Raw: the text as it is, the model going on from it">Mode
         <select class="o-mode"><option value="chat">Chat</option><option value="raw">Raw</option></select></label>
       <label title="The model thinks first (its thinking shown below, not in the context); a model that can"><input type="checkbox" class="o-think"> Thinking</label>
-      <label title="Nothing said: this put at the context's end before the model goes on (\\n: a new line, \\t: a tab)">Prefix <input class="o-prefix" spellcheck="false"></label>
+      <label title="Put at the context's end (shown in it) before the model writes, after what you say or, nothing said, after its own last (\\n: a new line, \\t: a tab)">Prefix <input class="o-prefix" spellcheck="false"></label>
       <label title="How random (empty: the model's own)">Temperature <input class="o-temp" type="number" step="0.1" min="0" max="2"></label>
       <label title="How much of the context it reads, in tokens (empty: the model's own)">Context <input class="o-ctx" type="number" step="1024" min="512"></label>
       <label title="The text's font (the context's, what you say); empty: monospace">Font <select class="o-font"><option value="">Monospace</option><option value="sans-serif">Sans-serif</option><option value="serif">Serif</option></select></label>
@@ -2329,9 +2329,10 @@ async function aiPage(tab) {
     if (text) ctx.value += `${ctx.value && !ctx.value.endsWith("\n") ? "\n" : ""}${text.split("\n").map((l) => `> ${l}`).join("\n")}\n`; // (each line of it)
     say.value = "";
     keep();
-    // (Nothing said: the prefix put at its end (\n, \t: a new line, a tab), the model going on
-    // from there: chat, its own last answer, unfinished (Ollama: the model writes on in it).)
-    if (!text && o.prefix) ctx.value += o.prefix.replace(/\\(n|t|\\)/g, (_, c) => ({ n: "\n", t: "\t", "\\": "\\" })[c]);
+    // (The prefix put at its end, in it (\n, \t: a new line, a tab), the model going on from there:
+    // after something said, its answer begun so; nothing said, its own last answer, unfinished
+    // (chat: Ollama has the model write on in it).)
+    if (o.prefix) ctx.value += o.prefix.replace(/\\(n|t|\\)/g, (_, c) => ({ n: "\n", t: "\t", "\\": "\\" })[c]);
     keep();
     stick = true;
     ctx.scrollTop = ctx.scrollHeight;
