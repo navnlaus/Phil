@@ -147,7 +147,8 @@ export function createServer({ profile = {}, open = null, float = null }) {
   // Userscripts (userscripts.js): the ones switched on put together for salir; a change, every window told.
   const userscripts = createUserscripts({
     settings: () => store.settings(), setSettings: (c) => store.setSettings(c), cacheDir: dirname(adblock.cosmetic),
-    onChange: () => windows.forEach((w) => w.send({ userscripts: true })),
+    // (reload: the changed scripts' patterns: their pages loaded again, with them as they are now)
+    onChange: (changed = []) => windows.forEach((w) => w.send({ userscripts: true, reload: changed })),
   });
   const toldPlaylist = (m) => {
     for (const w of windows.values()) w.send({ playlist: m });

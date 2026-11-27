@@ -125,12 +125,16 @@ export function createUserscripts({ settings, setSettings, cacheDir, onChange })
     return out.sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  // The ones switched on, put together for salir.
+  // The ones switched on, put together for salir. Its answer: the patterns of the scripts changed
+  // since the last time (edited, added, gone, switched; as they were and are now): their pages
+  // to load again, with them as they are now.
+  let before = null; // file -> {text, enabled, matches}
   async function build() {
-    const scripts = [];
+    const scripts = [], now = new Map();
     for (const s of await list()) {
-      if (!s.enabled || !s.matches.length) continue;
       const text = await Deno.readTextFile(s.file).catch(() => "");
+      now.set(s.file, { text, enabled: s.enabled, matches: s.matches });
+      if (!s.enabled || !s.matches.length) continue;
       const requires = (await Promise.all(s.requires.map(requirement))).join("\n");
       const code = `(() => {${PRELUDE}\n${requires}\nconst run = () => {\n${text}\n};\n${WHEN[s.runAt] ?? WHEN["document-end"]}\n})();\n//# sourceURL=userscript:${encodeURIComponent(basename(s.file))}`;
       scripts.push({ name: s.name, matches: s.matches, frames: s.frames, code });
@@ -139,13 +143,23 @@ export function createUserscripts({ settings, setSettings, cacheDir, onChange })
     const tmp = `${file}.tmp`;
     await Deno.writeTextFile(tmp, JSON.stringify(scripts));
     await Deno.rename(tmp, file);
+    const changed = new Set();
+    if (before) {
+      for (const f of new Set([...before.keys(), ...now.keys()])) {
+        const [a, b] = [before.get(f), now.get(f)];
+        if (a?.text === b?.text && a?.enabled === b?.enabled) continue;
+        for (const x of [a, b]) if (x?.enabled) x.matches.forEach((m) => changed.add(m));
+      }
+    }
+    before = now;
+    return [...changed];
   }
 
   // (The folder watched: a script edited, added or gone, the file again; the windows told.)
   let timer = 0;
   const changed = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => build().then(onChange).catch((err) => console.error(`browser: userscripts: ${err.message}`)), 300);
+    timer = setTimeout(() => build().then((changed) => changed.length && onChange(changed)).catch((err) => console.error(`browser: userscripts: ${err.message}`)), 300);
   };
   const ready = seed().then(build).then(() => {
     (async () => {
@@ -163,8 +177,7 @@ export function createUserscripts({ settings, setSettings, cacheDir, onChange })
       const off = new Set(settings().userscriptsOff ?? []);
       on ? off.delete(name) : off.add(name);
       setSettings({ userscriptsOff: [...off] });
-      await build();
-      onChange();
+      onChange(await build());
     },
     /** A new script, its header filled in: its path. */
     async create(name) {

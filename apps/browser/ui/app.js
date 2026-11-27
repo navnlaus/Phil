@@ -354,6 +354,13 @@ function takeCookies(cookies) {
 }
 
 // Loaded again: a web page, or an internal page drawn again (the playlist's player as it is).
+// Whether `url` matches a userscript's pattern: "*" anything (none too), the rest as it is
+// (salir's userscripts.rs, which runs them).
+function matchesPattern(pattern, url) {
+  const re = new RegExp(`^${pattern.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
+  return re.test(url ?? "");
+}
+
 function reloadTab(tab) {
   if (tab.view) tab.view.send({ reload: false });
   else if (tab === state.here) renderPage(tab);
@@ -2520,6 +2527,8 @@ async function start() {
     // on; the page of them drawn again.)
     if (m.userscripts) {
       for (const t of state.tabs) if (state.userscripts) t.view?.send({ userscripts: state.userscripts });
+      // (A script saved, switched: the pages it applies to loaded again, it as it is now.)
+      for (const t of state.tabs) if (t.view && (m.reload ?? []).some((p) => matchesPattern(p, t.url))) reloadTab(t);
       if (state.here && internalOf(state.here.url) === "userscripts") userscriptsPage();
     }
     if (Array.isArray(m.setCookies)) takeCookies(m.setCookies);
