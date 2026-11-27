@@ -51,7 +51,7 @@ const state = {
 
 // ---------------------------------------------------------------- addresses
 
-const INTERNAL = { newtab: "", history: "browser:history", bookmarks: "browser:bookmarks", downloads: "browser:downloads", settings: "browser:settings", playlist: "browser:playlist", load: "browser:load" };
+const INTERNAL = { newtab: "", history: "browser:history", bookmarks: "browser:bookmarks", downloads: "browser:downloads", settings: "browser:settings", playlist: "browser:playlist", load: "browser:load", userscripts: "browser:userscripts" };
 const internalOf = (url) => (url === "" ? "newtab" : Object.entries(INTERNAL).find(([, v]) => v && v === url)?.[0] ?? null);
 
 /** What's typed, as an address (a search's if it isn't one). */
@@ -137,6 +137,7 @@ function makeView(tab, how) {
     video: "mpv",
     handOff: true, // (its downloads, and magnet: links, phil's: handOff() below)
     ...(state.unblocked ? { unblocked: state.unblocked.file } : {}), // (sites left as they are: the shield, unblock())
+    ...(state.userscripts ? { userscripts: state.userscripts } : {}), // (the userscripts switched on: their file, userscripts.js)
     notifications: state.notifications, // (the sites' notifications allowed or blocked: askNotifications() below)
     // (What it says it is: the most common browser, Chrome's latest on Windows; server.js.)
   });
@@ -438,8 +439,8 @@ function renderTabs() {
 // when another tab's shown: the playlist's player as it's left; Settings' pinnedPages, the
 // playlist's and Downloads' at first); the others' only while open: closed when another tab's
 // shown. Any pinned or unpinned from its button's menu.
-const PAGES = ["history", "bookmarks", "settings", "load", "playlist", "downloads"]; // (the buttons' order)
-const PAGE_ICONS = { history: "clock", bookmarks: "bookmark", settings: "settings", load: "activity", playlist: "list-video", downloads: "download" };
+const PAGES = ["history", "bookmarks", "settings", "userscripts", "load", "playlist", "downloads"]; // (the buttons' order)
+const PAGE_ICONS = { history: "clock", bookmarks: "bookmark", settings: "settings", userscripts: "code", load: "activity", playlist: "list-video", downloads: "download" };
 const pinned = (name) => (state.settings.pinnedPages ?? ["playlist", "downloads"]).includes(name);
 function pin(name, on) {
   const now = (state.settings.pinnedPages ?? ["playlist", "downloads"]).filter((n) => n !== name);
@@ -524,7 +525,7 @@ function updateTabElement(tab, el = tab.el) {
   mark.title = quiet ? (tab.muted ? "Muted: click to unmute" : `Volume ${tab.volume}%: click for full volume (the wheel over the tab: up, down)`) : "";
 }
 
-const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downloads: "Downloads", settings: "Settings", playlist: "Playlist", load: "System load" })[internalOf(tab.url)] ?? "New tab";
+const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downloads: "Downloads", settings: "Settings", playlist: "Playlist", load: "System load", userscripts: "Userscripts" })[internalOf(tab.url)] ?? "New tab";
 
 // ---------------------------------------------------------------- what the web views tell
 
@@ -921,6 +922,7 @@ function mainMenu(x, y) {
     { label: "Downloads", key: "Ctrl+J", icon: "download", run: () => openInternal("downloads") },
     ...(keepsPlaylist() ? [{ label: "Playlist", icon: "list-video", run: () => openInternal("playlist") }] : []),
     { label: "System load", icon: "activity", run: () => openInternal("load") },
+    { label: "Userscripts", icon: "code", run: () => openInternal("userscripts") },
     null,
     { element: zoomRow },
     { label: "Find in page", key: "Ctrl+F", icon: "search", run: openFind, disabled: !tab?.view },
@@ -1985,6 +1987,45 @@ function playInPlaylist(video, from, at = 0) {
 // YouTube video middle-clicked opens as any link does).
 const keepsPlaylist = () => !PRIVATE && !state.incognito;
 
+// ---------------------------------------------------------------- userscripts
+
+// The userscripts (userscripts.js: ~/.config/phil/userscripts): each switched on or off, edited
+// (textedit), a new one; a page loaded again takes a change. Its rows by file, changed in place.
+async function userscriptsPage() {
+  if (!$(".userscripts", page)) {
+    page.innerHTML = `<div class="bp userscripts"><h1>Userscripts <span class="grow"></span><button class="folder">Open the folder</button><button class="new">New userscript</button></h1>
+      <p class="about">Scripts of yours run in the pages they match, before the page's own (a <code>.user.js</code> file each, the usual header: <code>@match</code>, <code>@run-at</code>; phil's look and Markdown with <code>@require phil:style</code>, <code>@require phil:markdown</code>). A change takes as a page is loaded again.</p>
+      <div class="us-list"></div></div>`;
+    // (A new one: made, opened in textedit; its name, its @name.)
+    $(".userscripts .new", page).addEventListener("click", () => post("/api/userscripts", { create: "New userscript" }).catch((err) => notice(`It couldn't be made: ${err.message}`)));
+    $(".userscripts .folder", page).addEventListener("click", () => post("/api/userscripts", { folder: true }));
+  }
+  const { scripts } = await api("/api/userscripts").catch(() => ({ scripts: [] }));
+  const list = $(".us-list", page);
+  if (!list) return;
+  const seen = new Set();
+  scripts.forEach((s, i) => {
+    seen.add(s.file);
+    let row = [...list.children].find((r) => r.dataset.file === s.file);
+    if (!row) {
+      row = document.createElement("div");
+      row.className = "us-row";
+      row.dataset.file = s.file;
+      row.innerHTML = `<label class="switch"><input type="checkbox"><span></span></label><div class="us-text"><div class="us-name"></div><div class="us-desc"></div><div class="us-matches"></div></div><button class="edit">Edit</button>`;
+      $("input", row).addEventListener("change", (e) => post("/api/userscripts", { file: s.file, enabled: e.target.checked }));
+      $(".edit", row).addEventListener("click", () => post("/api/userscripts", { edit: s.file }));
+    }
+    if (list.children[i] !== row) list.insertBefore(row, list.children[i] ?? null);
+    $("input", row).checked = s.enabled;
+    row.classList.toggle("off", !s.enabled);
+    $(".us-name", row).textContent = s.name;
+    $(".us-desc", row).textContent = s.description;
+    $(".us-matches", row).innerHTML = [...s.matches.map((m) => `<code>${esc(m)}</code>`), ...s.requires.map((r) => `<span class="req">${esc(r)}</span>`), `<span class="req">${esc(s.runAt)}</span>`].join("");
+  });
+  for (const r of [...list.children]) if (!seen.has(r.dataset.file)) r.remove();
+  if (!scripts.length) list.innerHTML = `<p class="about">None yet: New userscript.</p>`;
+}
+
 // The system's load (load.js): its numbers asked for every second while it's shown.
 function systemLoadPage() {
   leavePage?.();
@@ -1994,7 +2035,7 @@ function systemLoadPage() {
 function renderPage(tab) {
   const name = internalOf(tab.url) ?? "newtab";
   page.dataset.page = name;
-  ({ newtab: newTabPage, history: historyPage, bookmarks: bookmarksPage, downloads: downloadsPage, settings: settingsPage, playlist: playlistPage, load: systemLoadPage })[name](tab);
+  ({ newtab: newTabPage, history: historyPage, bookmarks: bookmarksPage, downloads: downloadsPage, settings: settingsPage, playlist: playlistPage, load: systemLoadPage, userscripts: userscriptsPage })[name](tab);
 }
 
 // A new tab: the playlist's three latest not watched yet (if this window keeps one), what phil's
@@ -2355,7 +2396,7 @@ globalThis.salir?.on((m) => m?.openUrl && newTab(m.openUrl.url, { background: m.
 
 async function start() {
   const s = await api("/api/state");
-  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, adblock: s.adblock, unblocked: s.unblocked ?? null, identity: s.identity, incognito: s.incognito, kept: s.kept, tools: s.tools ?? {}, downloadsDir: s.downloadsDir, notifications: s.notifications ?? {} });
+  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, adblock: s.adblock, unblocked: s.unblocked ?? null, userscripts: s.userscripts ?? null, identity: s.identity, incognito: s.incognito, kept: s.kept, tools: s.tools ?? {}, downloadsDir: s.downloadsDir, notifications: s.notifications ?? {} });
   document.body.classList.toggle("private", PRIVATE || s.incognito);
   $("#private-badge").hidden = !(PRIVATE || s.incognito);
   renderBar();
@@ -2384,6 +2425,12 @@ async function start() {
     for (const u of m.open ?? []) internalOf(addressFor(u) ?? "") ? openInternal(internalOf(addressFor(u))) : newTab(addressFor(u) ?? "");
     if (m.notifications) notificationsDecided(m.notifications);
     if (m.unblocked && state.unblocked) unblockedChanged(m.unblocked);
+    // (A userscript changed or switched: the views read them again, their pages loaded from then
+    // on; the page of them drawn again.)
+    if (m.userscripts) {
+      for (const t of state.tabs) if (state.userscripts) t.view?.send({ userscripts: state.userscripts });
+      if (state.here && internalOf(state.here.url) === "userscripts") userscriptsPage();
+    }
     if (Array.isArray(m.setCookies)) takeCookies(m.setCookies);
     // (The browser's store free again, this engine's now (another engine had it): what's in it.)
     if (m.storeBack) {

@@ -13,6 +13,7 @@
 //   GET    /api/top                 {sites}: the most visited (a new tab's)
 //   POST   /api/bookmarks           {parent, title, url, folder}: {id}; PUT ?id= changed; DELETE ?id=
 //   PUT    /api/zoom                {host, level}: a site's zoom
+//   GET    /api/userscripts         {dir, scripts}; POST {file, enabled} | {create: name} | {edit: file} | {folder: true} (userscripts.js)
 //   POST   /api/unblocked           {host, on}: the site left as it is (the shield off: nothing blocked, none of
 //                                    salir's scripts in its pages), or not; every window told ({unblocked: hosts})
 //   POST   /api/download            a web view's download message: kept, and shown in phil's Transfers
@@ -49,6 +50,7 @@ import { fullInfo, quickInfo, today, youtubeVideo } from "./playlist.js";
 import { BrowserStore, SEARCH_ENGINES } from "./store.js";
 import { createNotifier, raiseWindow } from "./notifications.js";
 import { createLoad } from "./load.js";
+import { createUserscripts } from "./userscripts.js";
 import { processDetails, saveYourNotes, yourNotes } from "./processes.js";
 import { serviceAction, serviceInfo, serviceLog, uninstallPackage } from "./services.js";
 import { sudoPassword } from "../phil/sudo.js";
@@ -108,6 +110,11 @@ export function createServer({ profile = {}, open = null }) {
   // A change to the playlist, to every window.
   const load = createLoad();
   const notifier = createNotifier({ cacheDir: cacheDir() });
+  // Userscripts (userscripts.js): the ones switched on put together for salir; a change, every window told.
+  const userscripts = createUserscripts({
+    settings: () => store.settings(), setSettings: (c) => store.setSettings(c), cacheDir: dirname(adblock.cosmetic),
+    onChange: () => windows.forEach((w) => w.send({ userscripts: true })),
+  });
   const toldPlaylist = (m) => {
     for (const w of windows.values()) w.send({ playlist: m });
   };
@@ -141,7 +148,7 @@ export function createServer({ profile = {}, open = null }) {
       switch (route) {
         case "GET /api/state":
           return json({
-            settings: store.settings(), engines: SEARCH_ENGINES, unblocked: { file: unblockedFile, hosts: store.unblockedSites() }, notifications: priv ? {} : store.notificationDecisions(), bookmarks: store.bookmarks(), zoom: store.zoomLevels(),
+            settings: store.settings(), engines: SEARCH_ENGINES, unblocked: { file: unblockedFile, hosts: store.unblockedSites() }, userscripts: await userscripts.ready.then(() => userscripts.file), notifications: priv ? {} : store.notificationDecisions(), bookmarks: store.bookmarks(), zoom: store.zoomLevels(),
             adblock: await exists(adblock.filters) && await exists(adblock.cosmetic) ? adblock : null, incognito, kept, tools: await tools,
             downloadsDir: await Deno.mkdir(join(home(), "Downloads"), { recursive: true }).then(() => join(home(), "Downloads"), () => join(home(), "Downloads")), // (phil's download manager's, too)
           });
@@ -386,6 +393,30 @@ export function createServer({ profile = {}, open = null }) {
           if (priv || !/^https?:\/\//.test(origin ?? "")) return json({ ok: false });
           store.setNotifications(String(origin), typeof allowed === "boolean" ? allowed : null);
           for (const w of windows.values()) if (!w.private) w.send({ notifications: { [origin]: typeof allowed === "boolean" ? allowed : null } });
+          return json({ ok: true });
+        }
+        case "GET /api/userscripts": // {dir, scripts}: the userscripts (userscripts.js)
+          await userscripts.ready;
+          return json({ dir: userscripts.dir, scripts: await userscripts.list() });
+        case "POST /api/userscripts": { // {file, enabled}: one switched on or off; {create: name}: a new one, opened in textedit; {edit: file}: opened in it
+          const b = await body();
+          if (b.create !== undefined) {
+            const path = await userscripts.create(String(b.create));
+            spawn(engineCommand()[0], [...engineCommand().slice(1), "textedit", path]);
+            return json({ ok: true, file: path });
+          }
+          const own = (f) => typeof f === "string" && dirname(f) === userscripts.dir && f.endsWith(".user.js");
+          if (b.edit !== undefined) {
+            if (!own(b.edit)) return json({ ok: false });
+            spawn(engineCommand()[0], [...engineCommand().slice(1), "textedit", b.edit]);
+            return json({ ok: true });
+          }
+          if (b.folder) {
+            spawn(engineCommand()[0], [...engineCommand().slice(1), "phil", userscripts.dir]);
+            return json({ ok: true });
+          }
+          if (!own(b.file)) return json({ ok: false });
+          await userscripts.enable(b.file.split("/").pop(), !!b.enabled);
           return json({ ok: true });
         }
         case "POST /api/unblocked": {

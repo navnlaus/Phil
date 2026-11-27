@@ -464,3 +464,21 @@ body.private #toolbar { background: color-mix(in srgb, #a970ff 9%, var(--bg)); }
 .load .pdetail .log .argh .refresh { margin-left: auto; }
 .load .pdetail .log pre { margin: 4px 0 0; max-height: 360px; overflow: auto; padding: 8px 10px; border-radius: 6px; background: var(--bg); font-family: var(--mono); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 .load .prow .what[data-source=described], .load .prow .what[data-source=within] { background: color-mix(in srgb, var(--s-number) 18%, transparent); color: var(--s-number); }
+
+/* The userscripts page: a row each, switched on or off, edited. */
+.userscripts .about { color: var(--text-dim); font-size: 13px; line-height: 1.5; max-width: 80ch; }
+.userscripts .about code, .us-matches code { font: 12px var(--mono); padding: 1px 5px; border-radius: 4px; background: var(--bg-raised); }
+.us-list { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.us-row { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-raised); }
+.us-row.off .us-text { opacity: 0.55; }
+.us-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.us-name { font-weight: 600; }
+.us-desc { color: var(--text-dim); font-size: 13px; }
+.us-matches { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px; }
+.us-matches .req { font-size: 11.5px; padding: 1px 7px; border-radius: 9px; background: var(--accent-bg); color: var(--accent); }
+.switch { position: relative; width: 34px; height: 20px; flex: none; }
+.switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+.switch span { position: absolute; inset: 0; border-radius: 10px; background: var(--border); transition: background 0.15s; cursor: pointer; }
+.switch span::after { content: ""; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--text); transition: transform 0.15s; }
+.switch input:checked + span { background: var(--accent); }
+.switch input:checked + span::after { transform: translateX(14px); }
