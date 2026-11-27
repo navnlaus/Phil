@@ -68,9 +68,22 @@ export function createServer({ profile = {}, open = null }) {
   try {
     store = new BrowserStore(undefined, { memory: incognito });
   } catch (err) {
-    console.error(`browser: ${err.message}; history and bookmarks aren't kept in this engine`);
+    console.error(`browser: ${err.message}; history and bookmarks aren't kept in this engine till it's free`);
     store = new BrowserStore(undefined, { memory: true });
     kept = false;
+    // (Tried again every 5 s: the other engine gone (an older one, its last window closed), this
+    // one has it: its playlist, history, bookmarks, its windows' tabs from then on.)
+    const retry = setInterval(() => {
+      try {
+        const real = new BrowserStore();
+        clearInterval(retry);
+        store.close?.();
+        store = real;
+        kept = true;
+        console.error("browser: its store is free now: kept again");
+        for (const w of windows.values()) w.send({ storeBack: true });
+      } catch { /* still another's */ }
+    }, 5000);
   }
   // Ad blocking's lists and scriptlets (adblock.js), fetched again weekly, in the background.
   const adblock = adblockPaths(cacheDir());

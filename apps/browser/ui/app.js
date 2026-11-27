@@ -2206,6 +2206,16 @@ async function start() {
     for (const u of m.open ?? []) internalOf(addressFor(u) ?? "") ? openInternal(internalOf(addressFor(u))) : newTab(addressFor(u) ?? "");
     if (m.notifications) notificationsDecided(m.notifications);
     if (m.unblocked && state.unblocked) unblockedChanged(m.unblocked);
+    // (The browser's store free again, this engine's now (another engine had it): what's in it.)
+    if (m.storeBack) {
+      api("/api/state").then((s) => {
+        Object.assign(state, { settings: s.settings, bookmarks: s.bookmarks, zoom: s.zoom, kept: s.kept, notifications: s.notifications ?? {} });
+        renderBar();
+        if (state.here && !state.here.view) renderPage(state.here);
+        // (Its tabs into it now, not only at their next change.)
+        if (!PRIVATE && !state.incognito) post("/api/session", { window: WINDOW_ID, tabs: state.tabs.map((t) => ({ url: t.url, title: t.title })), here: Math.max(0, state.tabs.indexOf(state.here)) }).catch(() => {});
+      }).catch(() => {});
+    }
     if (m.notificationClick) notificationClicked(m.notificationClick);
     if (m.notificationClosed) state.tabs.find((t) => t.id === m.notificationClosed.tab)?.view?.send({ notificationEvent: { id: m.notificationClosed.id, type: "close" } });
     if (m.job) onDownload({ ...m.job, id: `job:${m.job.id}`, jobId: m.job.id, job: true });
