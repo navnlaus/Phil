@@ -233,6 +233,12 @@ function tabElement(tab) {
     dragTab(tab, e);
   });
   el.addEventListener("auxclick", (e) => e.button === 1 && close(tab));
+  // (The wheel over it: its volume, up or down 5%.)
+  el.addEventListener("wheel", (e) => {
+    if (!sounds(tab) || !e.deltaY) return;
+    e.preventDefault();
+    setTabVolume(tab, Math.max(0, Math.min(100, Math.round(((tab.volume ?? 100) + (e.deltaY < 0 ? 5 : -5)) / 5) * 5)));
+  }, { passive: false });
   el.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     openMenu(e.clientX, e.clientY, [
@@ -241,6 +247,7 @@ function tabElement(tab) {
       { label: "Duplicate", run: () => select(newTab(tab.url, { after: tab })), disabled: !tab.view && !internalOf(tab.url) },
       { label: tab.muted ? "Unmute" : "Mute", run: () => muteTab(tab, !tab.muted), disabled: !sounds(tab) },
       { element: volumeSlider(tab) },
+      { label: tab.showLoad ? "Show its title" : "View load", run: () => showTabLoad(tab, !tab.showLoad), disabled: !tab.view },
       null,
       { label: "Close tab", key: "Ctrl+W", run: () => close(tab) },
       { label: "Close other tabs", run: () => stripTabs().filter((t) => t !== tab).forEach(close), disabled: stripTabs().length < 2 },
@@ -289,6 +296,47 @@ function volumeSlider(tab) {
     setTabVolume(tab, Number(input.value));
   });
   return row;
+}
+
+// ---------------------------------------------------------------- a tab's load
+
+// A tab's load in place of its title (its menu's View load): its page's process's CPU and memory
+// (a renderer's: salir tells which, {"process": {pid}}; shared with its site's other tabs), and
+// the GPU process's (all the browser's pages': their pictures are drawn there). Every 2 s while one's shown.
+let loadTimer = 0;
+function showTabLoad(tab, on) {
+  tab.showLoad = on;
+  updateTabElement(tab);
+  if (on && !loadTimer) {
+    tabLoads();
+    loadTimer = setInterval(tabLoads, 2000);
+  }
+}
+async function tabLoads() {
+  const showing = state.tabs.filter((t) => t.showLoad);
+  if (!showing.length) return void (clearInterval(loadTimer), (loadTimer = 0));
+  const s = await api("/api/load").catch(() => null);
+  if (!s) return;
+  const byPid = new Map(s.procs.map((p) => [p.pid, p]));
+  const mb = (n) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : `${Math.round(n / 1024 ** 2)} MB`);
+  for (const tab of showing) {
+    const p = byPid.get(tab.pid);
+    if (!p) {
+      tab.loadText = "load: not known yet";
+      tab.loadTip = "Its page's process isn't known yet (it's told as its page loads).";
+    } else {
+      // (Its salir: up its parents; the GPU process among what that one started.)
+      let top = p;
+      while (byPid.get(top.ppid) && byPid.get(top.ppid).name === p.name) top = byPid.get(top.ppid);
+      const under = (q) => { for (let r = q; r; r = byPid.get(r.ppid)) if (r.pid === top.pid) return true; return false; };
+      const gpu = s.procs.find((q) => q.note?.title === "GPU process" && under(q));
+      const sharing = state.tabs.filter((t) => t !== tab && t.view && t.pid === p.pid).length;
+      tab.loadText = `${p.cpu.toFixed(0)}% CPU · ${mb(p.rss).replace(/ ([MG])B$/, "$1")} · GPU ${gpu?.gpu ?? 0}%`; // (short: a tab's room)
+      tab.loadTip = `Its page's process (pid ${p.pid}${sharing ? `, shared with ${sharing} other tab${sharing === 1 ? "" : "s"} of its site` : ""}): ${p.cpu.toFixed(1)}% CPU (100%: a whole core), ${mb(p.rss)} memory.`
+        + `\nGPU: the browser's GPU process, drawing all its tabs: ${gpu?.gpu ?? 0}% of the GPU${gpu?.gpuMem ? `, ${mb(gpu.gpuMem)} of its memory` : ""} (no tab's alone: Chromium draws them all in one).`;
+    }
+    updateTabElement(tab);
+  }
 }
 
 // Loaded again: a web page, or an internal page drawn again (the playlist's player as it is).
@@ -439,23 +487,25 @@ function updateTabElement(tab, el = tab.el) {
   const own = { newtab: "plus", ...PAGE_ICONS }[internalOf(tab.url)] ?? "globe";
   ic.replaceChildren(tab.loading ? Object.assign(document.createElement("span"), { className: "spinner" }) : tab.view ? favicon(tab.url, tab.icon) : document.createRange().createContextualFragment(icon(own)));
   const title = tab.title || (tab.view ? shown(tab.url) : pageTitle(tab)) || "New tab";
-  $(".title", el).textContent = title;
-  el.title = title;
+  // (Its load instead, while it's asked for: View load.)
+  $(".title", el).textContent = tab.showLoad ? tab.loadText ?? "…" : title;
+  el.classList.toggle("showing-load", !!tab.showLoad);
+  el.title = tab.showLoad ? `${title}\n${tab.loadTip ?? "Its load: asked for…"}` : title;
   // (Its sound turned off or down: marked, a click on the mark turning it on again.)
+  // (Its room kept whether it's shown or not: the tab's width the same as the volume changes.)
   const quiet = tab.muted || (tab.volume ?? 100) < 100;
   let mark = $(".audio", el);
-  if (quiet && !mark) {
+  if (!mark) {
     mark = Object.assign(document.createElement("button"), { className: "audio" });
-    mark.addEventListener("click", (e) => (e.stopPropagation(), tab.muted ? muteTab(tab, false) : setTabVolume(tab, 100)));
+    mark.addEventListener("click", (e) => (e.stopPropagation(), tab.muted ? muteTab(tab, false) : (tab.volume ?? 100) < 100 && setTabVolume(tab, 100)));
     mark.addEventListener("pointerdown", (e) => e.stopPropagation());
     $(".title", el).after(mark);
   }
-  if (mark && !quiet) mark.remove();
   if (isButtonTab(tab)) renderPageButtons();
-  if (mark && quiet) {
-    mark.innerHTML = icon(tab.muted ? "volume-x" : "volume-1");
-    mark.title = tab.muted ? "Muted: click to unmute" : `Volume ${tab.volume}%: click for full volume`;
-  }
+  mark.classList.toggle("on", quiet);
+  const markIcon = quiet ? (tab.muted ? "volume-x" : "volume-1") : "";
+  if (mark.dataset.icon !== markIcon) (mark.innerHTML = markIcon ? icon(markIcon) : ""), (mark.dataset.icon = markIcon);
+  mark.title = quiet ? (tab.muted ? "Muted: click to unmute" : `Volume ${tab.volume}%: click for full volume (the wheel over the tab: up, down)`) : "";
 }
 
 const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downloads: "Downloads", settings: "Settings", playlist: "Playlist", load: "System load" })[internalOf(tab.url)] ?? "New tab";
@@ -534,6 +584,7 @@ function onView(tab, m) {
   if (m.key) CLIPBOARD_KEYS[m.key] ? webClipboard(tab, CLIPBOARD_KEYS[m.key]) : runKey(m.key);
   if (m.copied) copyText(m.copied);
   if (m.menu) contextMenu(tab, m.menu);
+  if (m.process) tab.pid = m.process.pid; // (its page's process: View load)
   if (m.dialog) jsDialog(tab, m.dialog);
   if (m.files) chooseFiles(tab, m.files);
   if (m.download) onDownload(m.download);

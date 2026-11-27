@@ -41,6 +41,8 @@ body.fullscreen #chrome { display: none; }
 .tab.narrow { padding: 0; justify-content: center; }
 .tab.narrow .title, .tab.narrow:not(.here) .close { display: none; }
 .tab .audio { flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: none; display: grid; place-items: center; color: var(--text-dim); }
+.tab .audio:not(.on) { visibility: hidden; pointer-events: none; } /* (its room kept) */
+.tab.showing-load .title { font-variant-numeric: tabular-nums; font-size: 11.5px; color: var(--text-dim); }
 .tab .audio:hover { background: var(--bg-hover); color: var(--text); }
 .tab .audio svg { width: 14px; height: 14px; }
 .tab.narrow .audio { display: none; }
