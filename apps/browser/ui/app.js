@@ -153,6 +153,9 @@ function select(tab, { focusPage = true } = {}) {
   const was = state.here;
   if (was && was !== tab && was.box) was.box.hidden = true;
   state.here = tab;
+  if (!isButtonTab(tab)) state.lastStrip = tab;
+  // (One of the browser's pages left that has no button of its own always: closed, its button gone.)
+  if (was && was !== tab && isButtonTab(was) && !pinned(internalOf(was.url))) close(was);
   closePopovers();
   if (document.activeElement === address || document.activeElement === find) document.activeElement.blur();
   for (const t of state.tabs) t.el.classList.toggle("here", t === tab);
@@ -181,6 +184,7 @@ function show(tab) {
   if (internal) renderPage(tab);
   if (barMode() === "newtab") renderBar();
   document.title = tab.title || (internal ? pageTitle(tab) : shown(tab.url)) || "New tab";
+  renderTabs(); // (a tab become one of the browser's pages, or one of those a web page's: its place)
 }
 
 function close(tab) {
@@ -197,8 +201,12 @@ function close(tab) {
     return void (globalThis.salir ? salir.close() : globalThis.close());
   }
   if (state.here === tab) {
+    // (One of the browser's pages: back to the tab shown before it. A tab of the strip: its opener,
+    // or the one beside it; none left, a page's.)
+    const strip = stripTabs();
     const opener = state.tabs.find((t) => t.id === tab.opener);
-    select(opener ?? state.tabs[Math.min(i, state.tabs.length - 1)]);
+    const back = isButtonTab(tab) && state.tabs.includes(state.lastStrip) ? state.lastStrip : null;
+    select(back ?? opener ?? strip[Math.min(i, strip.length - 1)] ?? state.tabs.at(-1));
   }
   renderTabs();
 }
@@ -234,8 +242,8 @@ function tabElement(tab) {
       { element: volumeSlider(tab) },
       null,
       { label: "Close tab", key: "Ctrl+W", run: () => close(tab) },
-      { label: "Close other tabs", run: () => state.tabs.filter((t) => t !== tab).forEach(close), disabled: state.tabs.length < 2 },
-      { label: "Close tabs to the right", run: () => state.tabs.slice(state.tabs.indexOf(tab) + 1).forEach(close) },
+      { label: "Close other tabs", run: () => stripTabs().filter((t) => t !== tab).forEach(close), disabled: stripTabs().length < 2 },
+      { label: "Close tabs to the right", run: () => stripTabs().slice(stripTabs().indexOf(tab) + 1).forEach(close) },
       { label: "Reopen closed tab", key: "Ctrl+Shift+T", run: reopen, disabled: !state.closed.length },
     ]);
   });
@@ -342,17 +350,87 @@ function dragTab(tab, e) {
 }
 
 function renderTabs() {
-  // (In order; the elements kept, only moved.)
-  state.tabs.forEach((t, i) => {
+  // (In order; the elements kept, only moved. The browser's own pages: buttons, not in the strip.)
+  const strip = stripTabs();
+  for (const t of state.tabs) if (isButtonTab(t) && t.el.parentNode) t.el.remove();
+  strip.forEach((t, i) => {
     if (tabsEl.children[i] !== t.el) tabsEl.insertBefore(t.el, tabsEl.children[i] ?? null);
   });
+  renderPageButtons();
   // (Crowded, a tab's width each: under 110 px, the close button the shown tab's only, its room
   // the title's; under 56, no title, its icon alone.)
-  const each = tabsEl.clientWidth / Math.max(1, state.tabs.length);
-  for (const t of state.tabs) {
+  const each = tabsEl.clientWidth / Math.max(1, strip.length);
+  for (const t of strip) {
     t.el.classList.toggle("compact", each < 110);
     t.el.classList.toggle("narrow", each < 56);
   }
+}
+
+// ---------------------------------------------------------------- the browser's pages: buttons
+
+// The browser's own pages (all but a new tab's) aren't in the tab strip: each is a button in the
+// toolbar, lit while it's shown, as a tab would be. A pinned one's always there (its page kept
+// when another tab's shown: the playlist's player as it's left; Settings' pinnedPages, the
+// playlist's and Downloads' at first); the others' only while open: closed when another tab's
+// shown. Any pinned or unpinned from its button's menu.
+const PAGES = ["history", "bookmarks", "settings", "playlist", "downloads"]; // (the buttons' order)
+const PAGE_ICONS = { history: "clock", bookmarks: "bookmark", settings: "settings", playlist: "list-video", downloads: "download" };
+const pinned = (name) => (state.settings.pinnedPages ?? ["playlist", "downloads"]).includes(name);
+function pin(name, on) {
+  const now = (state.settings.pinnedPages ?? ["playlist", "downloads"]).filter((n) => n !== name);
+  state.settings.pinnedPages = on ? PAGES.filter((n) => n === name || now.includes(n)) : now;
+  put("/api/settings", { pinnedPages: state.settings.pinnedPages }).catch(() => {});
+  renderPageButtons();
+}
+const isButtonTab = (t) => !!t && !t.view && !!internalOf(t.url) && internalOf(t.url) !== "newtab";
+const stripTabs = () => state.tabs.filter((t) => !isButtonTab(t));
+const pageTab = (name) => state.tabs.find((t) => !t.view && t.url === INTERNAL[name]);
+
+// The buttons as the pages are: a pinned one's, or an open one's (each made once, kept, hidden
+// when neither); the one shown lit. (Downloads': its own, its progress ring in it.)
+function renderPageButtons() {
+  const box = $("#page-buttons");
+  for (const name of PAGES) {
+    let b = $(`[data-page="${name}"]`, box);
+    if (!b) {
+      b = Object.assign(document.createElement("button"), { className: "icon page-btn" });
+      b.dataset.page = name;
+      b.innerHTML = icon(PAGE_ICONS[name]);
+      box.insertBefore(b, $('[data-page="downloads"]', box));
+    }
+    if (!b.dataset.bound) (b.dataset.bound = "1"), pageButton(b);
+    // (Downloads' while one's under way too: its ring.)
+    b.hidden = !(pinned(name) || pageTab(name) || (name === "downloads" && b.classList.contains("active"))) || (name === "playlist" && !keepsPlaylist());
+    if (name !== "downloads") b.title = `${pageTitle({ url: INTERNAL[name] })}${name === "downloads" ? " (Ctrl+J)" : ""} · right-click: ${pinned(name) ? "unpin" : "pin"}, its menu`;
+  }
+  const shown = isButtonTab(state.here) ? internalOf(state.here.url) : null;
+  for (const b of $$(".page-btn")) b.classList.toggle("here", b.dataset.page === shown);
+  $('[data-page="playlist"]', box).classList.toggle("muted", !!pageTab("playlist")?.muted);
+}
+
+// A page's button: a click shows it (shown: back to the tab before it), a middle click closes it,
+// its menu (the playlist's sound, too).
+function pageButton(b) {
+  const name = b.dataset.page;
+  b.addEventListener("click", () => {
+    const t = pageTab(name);
+    if (t && t === state.here) return select(state.tabs.includes(state.lastStrip) ? state.lastStrip : stripTabs().at(-1) ?? t);
+    openInternal(name);
+  });
+  b.addEventListener("auxclick", (e) => e.button === 1 && pageTab(name) && close(pageTab(name)));
+  b.addEventListener("mousedown", (e) => e.button === 1 && e.preventDefault());
+  b.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    const t = pageTab(name);
+    openMenu(e.clientX, e.clientY, [
+      { label: t ? "Reload" : "Open", run: () => (t ? (select(t), reloadTab(t)) : openInternal(name)) },
+      ...(name === "playlist" && t ? [{ label: t.muted ? "Unmute" : "Mute", run: () => muteTab(t, !t.muted) }, { element: volumeSlider(t) }] : []),
+      null,
+      { label: pinned(name) ? "Unpin from the toolbar" : "Pin to the toolbar", run: () => pin(name, !pinned(name)) },
+      null,
+      { label: "Close", key: t === state.here ? "Ctrl+W" : "", run: () => t && close(t), disabled: !t },
+    ]);
+  });
 }
 
 function updateTabElement(tab, el = tab.el) {
@@ -372,6 +450,7 @@ function updateTabElement(tab, el = tab.el) {
     $(".title", el).after(mark);
   }
   if (mark && !quiet) mark.remove();
+  if (isButtonTab(tab)) renderPageButtons();
   if (mark && quiet) {
     mark.innerHTML = icon(tab.muted ? "volume-x" : "volume-1");
     mark.title = tab.muted ? "Muted: click to unmute" : `Volume ${tab.volume}%: click for full volume`;
@@ -525,7 +604,7 @@ function go(text, { tab = state.here, typed = false } = {}) {
 
 // The keyboard to the browser's page (from whichever web view has it: salir's to know).
 function keyboardToPage() {
-  state.tabs.find((t) => t.view)?.view.send({ focus: false });
+  for (const t of state.tabs) if (t.focusedWeb || t.view) t.view?.send({ focus: false }); // (whichever had it)
 }
 
 function focusAddress(select = true) {
@@ -590,7 +669,7 @@ $("#btn-home").addEventListener("click", () => go(state.settings.home));
 $("#btn-newtab").addEventListener("click", () => newTab(""));
 $("#btn-star").addEventListener("click", () => bookmarkPage());
 $("#zoom-badge").addEventListener("click", () => zoom(0));
-$("#btn-downloads").addEventListener("click", () => openInternal("downloads"));
+
 $("#blocked").addEventListener("click", unblock);
 $("#btn-menu").addEventListener("click", (e) => {
   const r = e.currentTarget.getBoundingClientRect();
@@ -1050,6 +1129,7 @@ function downloadsButton() {
   b.style.setProperty("--p", total ? got / total : 0);
   b.dataset.count = active.length + starting > 1 ? String(active.length + starting) : "";
   b.dataset.tip = active.length || starting ? `Downloads: ${active.length + starting} under way${total ? `, ${Math.round((got / total) * 100)}%` : ""} (Ctrl+J)` : "Downloads (Ctrl+J)";
+  renderPageButtons();
 }
 
 const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : n >= 1e3 ? `${Math.round(n / 1e3)} kB` : `${n || 0} B`);
@@ -1368,11 +1448,12 @@ function toggleBar() {
 function openInternal(name, arg = null) {
   const url = INTERNAL[name];
   const open = state.tabs.find((t) => t.url === url && !t.view);
-  const tab = open ?? (state.here && !state.here.view && internalOf(state.here.url) === "newtab" ? state.here : newTab(url));
+  const tab = open ?? newTab(url, { background: true });
   tab.url = url;
   tab.title = "";
   tab.arg = arg;
   updateTabElement(tab);
+  renderTabs();
   select(tab, { focusPage: false });
   keyboardToPage();
   renderPage(tab);
@@ -1456,10 +1537,10 @@ async function addToPlaylist(url) {
   } catch (err) {
     return notice(`It couldn't be added to the playlist: ${err.message}`);
   }
-  const tab = state.tabs.find((t) => t.url === INTERNAL.playlist && !t.view) ?? newTab(INTERNAL.playlist, { background: true });
+  const b = $('#page-buttons [data-page="playlist"]');
   const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
-  tab.el.getAnimations().forEach((a) => a.cancel());
-  tab.el.animate([{ backgroundColor: accent, color: "#fff" }, {}], { duration: 1600, easing: "ease-out" });
+  b.getAnimations().forEach((a) => a.cancel());
+  b.animate([{ backgroundColor: accent, color: "#fff" }, {}], { duration: 1600, easing: "ease-out" });
 }
 
 const dayLabel = (day) => {
@@ -2022,9 +2103,11 @@ function settingsPage() {
 function runKey(combo) {
   const tab = state.here;
   const view = tab?.view;
-  const tabAt = (by) => state.tabs[(state.tabs.indexOf(tab) + by + state.tabs.length) % state.tabs.length];
+  // (The strip's tabs, in turn; from one of the browser's pages, from the tab before it.)
+  const strip = stripTabs();
+  const tabAt = (by) => strip[(Math.max(0, strip.indexOf(isButtonTab(tab) ? state.lastStrip : tab)) + by + strip.length) % strip.length];
   const alt = /^Alt\+([1-9])$/.exec(combo);
-  if (alt) return select(Number(alt[1]) === 9 ? state.tabs.at(-1) : state.tabs[Number(alt[1]) - 1]), true;
+  if (alt) return select(Number(alt[1]) === 9 ? strip.at(-1) : strip[Number(alt[1]) - 1]), true;
   const actions = {
     "Ctrl+T": () => newTab(""), "Ctrl+W": () => close(tab), "Ctrl+F4": () => close(tab), "Ctrl+Shift+T": reopen,
     "Ctrl+Tab": () => select(tabAt(1)), "Ctrl+PageDown": () => select(tabAt(1)), "Ctrl+Shift+Tab": () => select(tabAt(-1)), "Ctrl+PageUp": () => select(tabAt(-1)),

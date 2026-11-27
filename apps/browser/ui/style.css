@@ -72,6 +72,10 @@ body.private #toolbar { background: color-mix(in srgb, #a970ff 9%, var(--bg)); }
 #zoom-badge { padding: 1px 7px; border-radius: 9px; background: var(--accent-bg); color: var(--accent); font-size: 11px; font-weight: 600; cursor: pointer; }
 #progress { position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px; border-radius: 1px; background: var(--accent); transform-origin: left; transform: scaleX(0); opacity: 0; transition: transform 0.2s ease, opacity 0.3s ease; pointer-events: none; }
 #progress.on { opacity: 1; }
+#page-buttons { display: contents; }
+.page-btn { position: relative; border-radius: 6px; }
+.page-btn.here { background: var(--bg-raised); border-color: var(--border); color: var(--accent); }
+.page-btn.muted::after { content: ""; position: absolute; right: 5px; bottom: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--text-dim); box-shadow: 0 0 0 1.5px var(--bg); }
 #blocked { color: var(--good); }
 #blocked svg { width: 15px; height: 15px; }
 #blocked.off { color: var(--text-dim); }
