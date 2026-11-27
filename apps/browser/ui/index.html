@@ -110,5 +110,20 @@
       </div>
     </form>
   </dialog>
+  <!-- A site's login (HTTP auth), asked in the tab, as Brave does (salir's "auth"). -->
+  <dialog id="auth-dialog">
+    <form method="dialog">
+      <p id="auth-origin" class="hint"></p>
+      <p id="auth-message"></p>
+      <input id="auth-user" type="text" autocomplete="off" placeholder="Username" list="auth-users" spellcheck="false">
+      <datalist id="auth-users"></datalist>
+      <input id="auth-pass" type="password" autocomplete="off" placeholder="Password">
+      <label id="auth-save-row"><input id="auth-save" type="checkbox" checked> Save the password</label>
+      <div class="buttons">
+        <button type="button" value="cancel" onclick="this.closest('dialog').close('cancel')">Cancel</button>
+        <button value="ok" class="primary">Log in</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

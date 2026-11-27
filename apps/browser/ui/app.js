@@ -661,6 +661,7 @@ function onView(tab, m) {
   if ("loading" in m) {
     Object.assign(tab, { loading: m.loading, back: m.back, forward: m.forward });
     if (!m.loading) for (const done of tab.loadedWaiters?.splice(0) ?? []) done(); // (loaded(): what waits for it)
+    if (!m.loading && tab.authPending) setTimeout(() => keepAuth(tab), 500); // (a site's login taken: kept)
     // (A YouTube page loaded, videos waiting to be on YouTube's playlist: in it, now.)
     if (!m.loading && state.youtube?.pending && !tab.playerOf && hostOf(tab.url) === "www.youtube.com") syncYouTube(true);
     if (!m.loading && tab.visitPending) {
@@ -717,6 +718,7 @@ function onView(tab, m) {
   if (m.menu) contextMenu(tab, m.menu);
   if (m.process) tab.pid = m.process.pid; // (its page's process: View load)
   if (m.dialog) jsDialog(tab, m.dialog);
+  if (m.auth) authDialog(tab, m.auth);
   if (m.files) chooseFiles(tab, m.files);
   if (m.download) onDownload(m.download);
   if (m.found && here) found(m.found);
@@ -1144,6 +1146,61 @@ function nextDialog() {
     keyboardToView(tab);
     nextDialog();
   };
+}
+
+// A site's login asked for (HTTP auth): asked in its tab (phil's own box, not the page's: a saved
+// login of the site's filled in at once, another picked by its username), answered; kept (asked:
+// its box ticked) in a normal window.
+async function authDialog(tab, a) {
+  const box = $("#auth-dialog");
+  if (box.open) return void tab.view?.send({ auth: { id: a.id, cancel: true } }); // (one at a time)
+  if (tab !== state.here) select(tab);
+  let origin;
+  try {
+    origin = new URL(a.origin).origin;
+  } catch {
+    origin = `https://${a.host}`;
+  }
+  // (Asked again soon after it was answered: the login given wasn't taken; not kept.)
+  a.wrong = !!tab.authAnswered && tab.authAnswered.origin === origin && Date.now() - tab.authAnswered.at < 15_000;
+  if (a.wrong) tab.authPending = null;
+  const keeps = keepsPasswords() && !a.proxy;
+  $("#auth-origin").textContent = a.proxy ? `The proxy ${a.host}` : hostOf(origin) || a.host;
+  $("#auth-message").textContent = (a.wrong ? "didn't take that username and password. " : "") + (a.realm ? `It asks you to log in (“${a.realm}”).` : "It asks you to log in.");
+  const user = $("#auth-user"), pass = $("#auth-pass");
+  user.value = pass.value = "";
+  $("#auth-save-row").hidden = !keeps;
+  const usernames = keeps ? (await api(`/api/passwords?origin=${encodeURIComponent(origin)}`).catch(() => ({ usernames: [] }))).usernames : [];
+  $("#auth-users").replaceChildren(...usernames.map((u) => Object.assign(document.createElement("option"), { value: u })));
+  const fillFor = async (u) => {
+    if (!usernames.includes(u)) return;
+    pass.value = (await post("/api/passwords/reveal", { origin, username: u }).catch(() => null))?.password ?? "";
+  };
+  user.onchange = () => fillFor(user.value);
+  if (usernames.length) (user.value = usernames[0]), await fillFor(usernames[0]);
+  overlay(true);
+  box.returnValue = "";
+  box.showModal();
+  (user.value ? pass : user).focus();
+  box.onclose = () => {
+    overlay(false);
+    const ok = box.returnValue === "ok";
+    tab.view?.send({ auth: ok ? { id: a.id, username: user.value, password: pass.value } : { id: a.id, cancel: true } });
+    tab.authAnswered = ok ? { origin, at: Date.now() } : null;
+    // (Kept once it's taken: its page loaded, not asked again (a wrong one: asked, "wrong").)
+    tab.authPending = ok && keeps && $("#auth-save").checked && pass.value ? { origin, username: user.value, password: pass.value, known: usernames.includes(user.value) } : null;
+    user.value = pass.value = "";
+    keyboardToView(tab);
+  };
+}
+
+// A site's login (authDialog) its page took: kept (asked: its box's tick), unless kept as it is.
+async function keepAuth(tab) {
+  const p = tab.authPending;
+  tab.authPending = null;
+  if (!p) return;
+  const kept = p.known ? (await post("/api/passwords/reveal", { origin: p.origin, username: p.username }).catch(() => null))?.password : null;
+  if (kept !== p.password) post("/api/passwords", { origin: p.origin, username: p.username, password: p.password }).catch((err) => notice(`It couldn't be kept: ${err.message}`));
 }
 
 async function chooseFiles(tab, f) {
