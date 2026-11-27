@@ -484,3 +484,16 @@ body.private #toolbar { background: color-mix(in srgb, #a970ff 9%, var(--bg)); }
 
 /* Where a tab dragged from another window would go: a bar between this strip's tabs. */
 .tab-drop-mark { position: fixed; width: 3px; border-radius: 2px; background: var(--accent); z-index: 50; pointer-events: none; box-shadow: 0 0 0 2px var(--accent-bg); }
+
+/* The sessions page: its save form, a row each saved session (its passphrase, Open, Delete). */
+.sessions .about { color: var(--text-dim); font-size: 13px; line-height: 1.5; max-width: 80ch; }
+.ses-save, .ses-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.ses-save input { width: 180px; }
+.ses-said { flex-basis: 100%; font-size: 12.5px; color: var(--text-dim); } /* (its own line: the buttons don't move) */
+.ses-said:empty { display: none; }
+.ses-list { display: flex; flex-direction: column; gap: 8px; margin-top: 22px; }
+.ses-row { margin: 0; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-raised); }
+.ses-row .ses-text { flex: 1; min-width: 160px; }
+.ses-row .ses-name { font-weight: 600; }
+.ses-row .ses-when { color: var(--text-dim); font-size: 12px; }
+.ses-row .pass { width: 160px; }

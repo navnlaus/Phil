@@ -63,7 +63,7 @@ const state = {
 
 // ---------------------------------------------------------------- addresses
 
-const INTERNAL = { newtab: "", history: "browser:history", bookmarks: "browser:bookmarks", downloads: "browser:downloads", settings: "browser:settings", playlist: "browser:playlist", load: "browser:load", userscripts: "browser:userscripts" };
+const INTERNAL = { newtab: "", history: "browser:history", bookmarks: "browser:bookmarks", downloads: "browser:downloads", settings: "browser:settings", playlist: "browser:playlist", load: "browser:load", userscripts: "browser:userscripts", sessions: "browser:sessions" };
 const internalOf = (url) => (url === "" ? "newtab" : Object.entries(INTERNAL).find(([, v]) => v && v === url)?.[0] ?? null);
 
 /** What's typed, as an address (a search's if it isn't one). */
@@ -541,8 +541,8 @@ function renderTabs() {
 // when another tab's shown: the playlist's player as it's left; Settings' pinnedPages, the
 // playlist's and Downloads' at first); the others' only while open: closed when another tab's
 // shown. Any pinned or unpinned from its button's menu.
-const PAGES = ["history", "bookmarks", "settings", "userscripts", "load", "playlist", "downloads"]; // (the buttons' order)
-const PAGE_ICONS = { history: "clock", bookmarks: "bookmark", settings: "settings", userscripts: "code", load: "activity", playlist: "list-video", downloads: "download" };
+const PAGES = ["history", "bookmarks", "settings", "userscripts", "sessions", "load", "playlist", "downloads"]; // (the buttons' order)
+const PAGE_ICONS = { history: "clock", bookmarks: "bookmark", settings: "settings", userscripts: "code", sessions: "lock", load: "activity", playlist: "list-video", downloads: "download" };
 const pinned = (name) => (state.settings.pinnedPages ?? ["playlist", "downloads"]).includes(name);
 function pin(name, on) {
   const now = (state.settings.pinnedPages ?? ["playlist", "downloads"]).filter((n) => n !== name);
@@ -627,7 +627,7 @@ function updateTabElement(tab, el = tab.el) {
   mark.title = quiet ? (tab.muted ? "Muted: click to unmute" : `Volume ${tab.volume}%: click for full volume (the wheel over the tab: up, down)`) : "";
 }
 
-const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downloads: "Downloads", settings: "Settings", playlist: "Playlist", load: "System load", userscripts: "Userscripts" })[internalOf(tab.url)] ?? "New tab";
+const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downloads: "Downloads", settings: "Settings", playlist: "Playlist", load: "System load", userscripts: "Userscripts", sessions: "Sessions" })[internalOf(tab.url)] ?? "New tab";
 
 // ---------------------------------------------------------------- what the web views tell
 
@@ -659,6 +659,7 @@ function onView(tab, m) {
   }
   if ("loading" in m) {
     Object.assign(tab, { loading: m.loading, back: m.back, forward: m.forward });
+    if (!m.loading) for (const done of tab.loadedWaiters?.splice(0) ?? []) done(); // (loaded(): what waits for it)
     // (A YouTube page loaded, videos waiting to be on YouTube's playlist: in it, now.)
     if (!m.loading && state.youtube?.pending && !tab.playerOf && hostOf(tab.url) === "www.youtube.com") syncYouTube(true);
     if (!m.loading && tab.visitPending) {
@@ -1030,6 +1031,7 @@ function mainMenu(x, y) {
     ...(keepsPlaylist() ? [{ label: "Playlist", icon: "list-video", run: () => openInternal("playlist") }] : []),
     { label: "System load", icon: "activity", run: () => openInternal("load") },
     { label: "Userscripts", icon: "code", run: () => openInternal("userscripts") },
+    { label: "Sessions (saved, encrypted)", icon: "lock", run: () => openInternal("sessions") },
     null,
     { element: zoomRow },
     { label: "Find in page", key: "Ctrl+F", icon: "search", run: openFind, disabled: !tab?.view },
@@ -2069,6 +2071,129 @@ function playInPlaylist(video, from) {
 // YouTube video middle-clicked opens as any link does).
 const keepsPlaylist = () => !PRIVATE && !state.incognito;
 
+// ---------------------------------------------------------------- sessions
+
+// Saved sessions (sessions.js): a window's tabs, its profile's cookies (its logins) and its sites'
+// local storage, in a file encrypted with a passphrase; opened again in a private window of its
+// own. (Not kept: IndexedDB, session storage: Chromium can't put them back.)
+async function sessionsPage() {
+  if (!$(".sessions", page)) {
+    page.innerHTML = `<div class="bp sessions"><h1>Sessions</h1>
+      <p class="about">A window saved: its tabs, all its cookies (its logins with them), its open sites' local storage, in a file encrypted with a passphrase. Opened, it's a private window of its own, as it was saved; nothing of it kept unless it's saved again.</p>
+      <form class="ses-save"><input class="name" placeholder="Its name" required spellcheck="false">
+        <input class="pass" type="password" placeholder="Passphrase" required autocomplete="new-password">
+        <input class="pass2" type="password" placeholder="Again" required autocomplete="new-password">
+        <button>Save this window</button><span class="ses-said"></span></form>
+      <div class="ses-list"></div></div>`;
+    $(".ses-save", page).addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = e.currentTarget, said = $(".ses-said", f);
+      const [name, pass, pass2] = [$(".name", f).value.trim(), $(".pass", f).value, $(".pass2", f).value];
+      if (pass !== pass2) return void (said.textContent = "The passphrases aren't the same.");
+      said.textContent = "Saving…";
+      try {
+        const data = await captureSession();
+        await post("/api/sessions/save", { name, passphrase: pass, data });
+        said.textContent = `Saved: ${data.tabs.length} tab${data.tabs.length === 1 ? "" : "s"}, ${data.cookies.length} cookies, ${Object.keys(data.storage).length} sites' storage.`;
+        $(".pass", f).value = $(".pass2", f).value = "";
+        sessionsPage();
+      } catch (err) {
+        said.textContent = `Not saved: ${err.message}`;
+      }
+    });
+  }
+  const { sessions = [] } = await api("/api/sessions").catch(() => ({}));
+  const list = $(".ses-list", page);
+  if (!list) return;
+  const seen = new Set();
+  sessions.forEach((x, i) => {
+    seen.add(x.file);
+    let row = [...list.children].find((r) => r.dataset.file === x.file);
+    if (!row) {
+      row = document.createElement("form");
+      row.className = "ses-row";
+      row.dataset.file = x.file;
+      row.innerHTML = `<div class="ses-text"><div class="ses-name"></div><div class="ses-when"></div></div>
+        <input class="pass" type="password" placeholder="Its passphrase" autocomplete="off"><button class="open">Open</button><button type="button" class="del">Delete</button><span class="ses-said"></span>`;
+      row.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const said = $(".ses-said", row);
+        said.textContent = "Opening…";
+        try {
+          const r = await post("/api/sessions/open", { file: x.file, passphrase: $(".pass", row).value });
+          $(".pass", row).value = "";
+          said.textContent = `Opened in a new private window (${r.tabs} tab${r.tabs === 1 ? "" : "s"}).`;
+        } catch (err) {
+          said.textContent = err.message;
+        }
+      });
+      $(".del", row).addEventListener("click", async () => {
+        if (!confirm(`Delete the session “${x.name}”? Its file's gone for good.`)) return;
+        await api(`/api/sessions?file=${encodeURIComponent(x.file)}`, { method: "DELETE" }).catch((err) => notice(err.message));
+        sessionsPage();
+      });
+    }
+    if (list.children[i] !== row) list.insertBefore(row, list.children[i] ?? null);
+    $(".ses-name", row).textContent = x.name;
+    $(".ses-when", row).textContent = `saved ${new Date(x.saved).toLocaleString()} · ${Math.max(1, Math.round(x.size / 1024))} KB`;
+  });
+  for (const r of [...list.children]) if (!seen.has(r.dataset.file)) r.remove();
+  if (!sessions.length) list.innerHTML = `<p class="about">None saved yet.</p>`;
+}
+
+// This window as a session: its tabs (web pages'), its profile's cookies (all: logins with them),
+// its open sites' local storage (each site's once, read in its tab).
+async function captureSession() {
+  const tabs = stripTabs().filter((t) => t.view && /^https?:/.test(t.url ?? ""));
+  if (!tabs.length) throw new Error("no web pages open in this window");
+  const cookies = (await cdp(tabs[0].view, "Network.getAllCookies")).result?.cookies ?? [];
+  const storage = {};
+  for (const t of tabs) {
+    const origin = new URL(t.url).origin;
+    if (origin in storage) continue;
+    const r = await cdp(t.view, "Runtime.evaluate", { expression: "JSON.stringify(Object.entries(localStorage))", returnByValue: true }).catch(() => null);
+    const items = JSON.parse(r?.result?.result?.value ?? "[]");
+    if (items.length) storage[origin] = items;
+  }
+  const here = tabs.indexOf(state.here);
+  return { saved: Date.now(), tabs: tabs.map((t) => ({ url: t.url, title: t.title })), here: Math.max(0, here), cookies, storage };
+}
+
+// A tab's page loaded (its next "loading": false), or `ms` gone.
+const loaded = (tab, ms = 15_000) => new Promise((resolve) => {
+  (tab.loadedWaiters ??= []).push(resolve);
+  setTimeout(resolve, ms);
+});
+
+// A saved session put in this (new, private) window: its cookies first, then each site's local
+// storage (written in a page of the site's own, its robots.txt: a site reads it as it loads),
+// then its tabs, the one shown as it was.
+async function restoreSession(data) {
+  const first = newTab("about:blank");
+  // (Its view made: answers a DevTools call.)
+  for (let i = 0; i < 40; i++) {
+    if (await cdp(first.view, "Runtime.evaluate", { expression: "1" }, 500).then(() => true, () => false)) break;
+  }
+  const cookieParam = (c) => ({
+    name: c.name, value: c.value, domain: c.domain, path: c.path, secure: c.secure, httpOnly: c.httpOnly,
+    ...(c.sameSite ? { sameSite: c.sameSite } : {}), ...(c.session || !(c.expires > 0) ? {} : { expires: c.expires }),
+    ...(c.priority ? { priority: c.priority } : {}), ...(c.sourceScheme ? { sourceScheme: c.sourceScheme } : {}),
+    ...(c.partitionKey && typeof c.partitionKey === "object" ? { partitionKey: c.partitionKey } : {}),
+  });
+  if (data.cookies?.length) await cdp(first.view, "Network.setCookies", { cookies: data.cookies.map(cookieParam) });
+  for (const [origin, items] of Object.entries(data.storage ?? {})) {
+    first.view.send({ go: `${origin}/robots.txt` });
+    await loaded(first);
+    await cdp(first.view, "Runtime.evaluate", { expression: `(${((items) => { for (const [k, v] of items) localStorage.setItem(k, v); }).toString()})(${JSON.stringify(items)})` }).catch(() => {});
+  }
+  const tabs = data.tabs ?? [];
+  if (!tabs.length) return;
+  first.view.send({ go: tabs[0].url });
+  tabs.slice(1).forEach((t) => newTab(t.url, { background: true }));
+  const shown = stripTabs()[data.here ?? 0];
+  if (shown) select(shown);
+}
+
 // ---------------------------------------------------------------- userscripts
 
 // The userscripts (userscripts.js: ~/.config/phil/userscripts): each switched on or off, edited
@@ -2119,7 +2244,7 @@ function systemLoadPage() {
 function renderPage(tab) {
   const name = internalOf(tab.url) ?? "newtab";
   page.dataset.page = name;
-  ({ newtab: newTabPage, history: historyPage, bookmarks: bookmarksPage, downloads: downloadsPage, settings: settingsPage, playlist: playlistPage, load: systemLoadPage, userscripts: userscriptsPage })[name](tab);
+  ({ newtab: newTabPage, history: historyPage, bookmarks: bookmarksPage, downloads: downloadsPage, settings: settingsPage, playlist: playlistPage, load: systemLoadPage, userscripts: userscriptsPage, sessions: sessionsPage })[name](tab);
 }
 
 // A new tab: the playlist's three latest not watched yet (if this window keeps one), what phil's
@@ -2496,7 +2621,10 @@ async function start() {
     });
   }
   // (One of the browser's pages, `browser browser:load`: its button's, as if clicked.)
-  if (urls.length) urls.forEach((u, i) => (internalOf(addressFor(u) ?? "") ? openInternal(internalOf(addressFor(u))) : newTab(addressFor(u) ?? "", { background: i > 0 })));
+  // (A saved session opened: in this window, a private one, its cookies, storage and tabs.)
+  const restore = params.get("restore") ? await api(`/api/sessions/restore?id=${encodeURIComponent(params.get("restore"))}`).catch(() => null) : null;
+  if (restore) restoreSession(restore).catch((err) => notice(`The session couldn't be opened in full: ${err.message}`));
+  else if (urls.length) urls.forEach((u, i) => (internalOf(addressFor(u) ?? "") ? openInternal(internalOf(addressFor(u))) : newTab(addressFor(u) ?? "", { background: i > 0 })));
   else if (!kept?.tabs?.length) newTab("");
   keepSession();
   music();

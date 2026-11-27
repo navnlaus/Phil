@@ -86,9 +86,10 @@ async function copyBraveCookies(site, socket) {
   console.log(`${cookies.length} of Brave's cookies for ${site} copied into the browser's: ${cookies.map((c) => c.name).join(", ")}`);
 }
 
-export function windowUrl(base, { urls = [], private: priv = false, session = null } = {}) {
+export function windowUrl(base, { urls = [], private: priv = false, session = null, restore = null } = {}) {
   for (const u of urls) base.searchParams.append("url", u);
   if (session) base.searchParams.set("session", session);
+  if (restore) base.searchParams.set("restore", restore); // (a saved session, opened: its id, server.js)
   if (priv) base.searchParams.set("private", "1");
   return base;
 }

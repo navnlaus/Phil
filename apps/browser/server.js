@@ -52,6 +52,7 @@ import { createNotifier, focusWindow, raiseWindow, windowAtPointer } from "./not
 import { hypr, hyprJson } from "./hyprland.js";
 import { createLoad } from "./load.js";
 import { createUserscripts } from "./userscripts.js";
+import * as sessions from "./sessions.js";
 import { processDetails, saveYourNotes, yourNotes } from "./processes.js";
 import { serviceAction, serviceInfo, serviceLog, uninstallPackage } from "./services.js";
 import { sudoPassword } from "../phil/sudo.js";
@@ -185,6 +186,7 @@ export function createServer({ profile = {}, open = null, float = null }) {
     console.error("browser: retiring: its store let go (a newer engine's)");
   };
   let exiting = false; // (Exit: the windows closing, their tabs all kept)
+  const restoring = new Map(); // a saved session opened, decrypted, for its window to take: id -> its data
   const windowGone = (id) => {
     if (!windows.delete(id)) return;
     if (exiting) return void (windows.size || (exiting = false));
@@ -338,6 +340,33 @@ export function createServer({ profile = {}, open = null, float = null }) {
           return json({ videos: store.unwatched(Number(url.searchParams.get("limit")) || 3) });
         case "POST /api/client-log": { // {failed: [{path, at, after, error}]}: a window's requests that failed, logged
           for (const f of ((await body()).failed ?? []).slice(0, 50)) console.error(`browser: a window's request failed: ${f.path} at ${f.at}, after ${f.after} ms: ${f.error}`);
+          return json({ ok: true });
+        }
+        case "GET /api/sessions": // the saved sessions (sessions.js): [{name, file, saved, size}]
+          return json({ dir: sessions.sessionsDir(), sessions: await sessions.list() });
+        case "POST /api/sessions/save": { // {name, passphrase, data: {tabs, here, cookies, storage}, replace?}: saved, encrypted
+          const b = await body();
+          return json({ file: await sessions.save(String(b.name ?? ""), String(b.passphrase ?? ""), b.data ?? {}, { replace: !!b.replace }) });
+        }
+        case "POST /api/sessions/open": { // {file, passphrase}: decrypted, opened in a new private window (its data given it once)
+          const b = await body();
+          if (!sessions.ownFile(b.file)) throw httpError(400, "not a saved session of phil's");
+          const data = await sessions.load(b.file, String(b.passphrase ?? ""));
+          const id = crypto.randomUUID();
+          restoring.set(id, data);
+          setTimeout(() => restoring.delete(id), 120_000); // (not taken in 2 minutes: forgotten)
+          if (open) open({ app: "browser", urls: [], private: true, restore: id });
+          return json({ ok: true, tabs: (data.tabs ?? []).length });
+        }
+        case "GET /api/sessions/restore": { // ?id=: the session a window was opened for, once
+          const id = url.searchParams.get("id") ?? "", data = restoring.get(id);
+          restoring.delete(id);
+          return json(data ?? null);
+        }
+        case "DELETE /api/sessions": {
+          const file = url.searchParams.get("file");
+          if (!sessions.ownFile(file)) throw httpError(400, "not a saved session of phil's");
+          await Deno.remove(file);
           return json({ ok: true });
         }
         case "POST /api/exit": {
