@@ -26,6 +26,14 @@ async function start({ profile, controlSocket, tls }) {
   // (A small window of its own on an app's page, floating where the app moves it: a tab dragged out.)
   const float = (request) => self.postMessage({ control: { float: request } });
   watchThemes();
+  // (This thread blocked (every app's server is on it): how long, said, as it happens: a page's
+  // requests waited that long, unanswered.)
+  let tick = performance.now();
+  setInterval(() => {
+    const now = performance.now(), late = now - tick - 250;
+    if (late > 500) console.error(`phil-engine: its servers' thread was blocked ${Math.round(late)} ms (to ${new Date().toTimeString().slice(0, 8)})`);
+    tick = now;
+  }, 250);
   // Every app's server, then a listening port for each.
   const apps = {};
   await Promise.all(Object.entries(APPS).filter(([, app]) => app.server).map(async ([name, app]) => {
@@ -85,11 +93,17 @@ function serve(name, apps, { token, quit, tls }) {
     return res;
   });
 
+  // A request refused: logged (why, and when), as it's told so.
+  function refused(req, url, why, say) {
+    console.error(`${name}: refused ${req.method} ${url.pathname} at ${new Date().toTimeString().slice(0, 8)}: ${why}`);
+    return text(403, say);
+  }
+
   function handle(req) {
     const url = new URL(req.url);
     // Only answer requests addressed to us (blocks DNS rebinding) that carry the session cookie.
     // (HTTP/2 has no Host header: its address, :authority, is the URL's.)
-    if ((req.headers.get("host") ?? url.host) !== host) return text(403, "Forbidden");
+    if ((req.headers.get("host") ?? url.host) !== host) return refused(req, url, `addressed to ${req.headers.get("host") ?? url.host}`, "Forbidden");
     if (url.searchParams.get("token") === token) {
       url.searchParams.delete("token"); // keep the rest of the query; the #fragment carries over by itself
       return new Response(null, {
@@ -99,7 +113,12 @@ function serve(name, apps, { token, quit, tls }) {
       });
     }
     const cookies = (req.headers.get("cookie") ?? "").split(/;\s*/);
-    if (!cookies.includes(`${cookie}=${token}`)) return text(403, "Forbidden: open the URL printed by the app");
+    if (!cookies.includes(`${cookie}=${token}`)) {
+      // (What it had: phil's cookies' names, not their values; whether its own was there with another value.)
+      const names = cookies.map((c) => c.split("=")[0]).filter(Boolean);
+      const own = cookies.some((c) => c.startsWith(`${cookie}=`)) ? `${cookie} there, another value` : `no ${cookie}`;
+      return refused(req, url, `${own}; ${names.length} cookies: ${names.slice(0, 12).join(" ")}${names.length > 12 ? " …" : ""}`, "Forbidden: open the URL printed by the app");
+    }
     if (req.headers.get("upgrade") === "websocket" && req.headers.get("origin") !== `${scheme}://${host}`) {
       return text(400, "Bad request");
     }

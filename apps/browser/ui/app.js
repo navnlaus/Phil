@@ -17,8 +17,19 @@ const params = new URLSearchParams(location.search);
 const PRIVATE = params.get("private") === "1";
 const WINDOW_ID = Math.random().toString(36).slice(2);
 const q = PRIVATE ? "?private=1" : "";
+// (A request that failed (the server unreachable, or slow to answer: 20 s), noted, and told to the
+// server, which logs it, once one gets through again.)
+const failed = [];
 const api = async (path, opts = {}) => {
-  const res = await fetch(path + (path.includes("?") ? q.replace("?", "&") : q), { ...opts, headers: { "content-type": "application/json" } });
+  const started = Date.now();
+  let res;
+  try {
+    res = await fetch(path + (path.includes("?") ? q.replace("?", "&") : q), { ...opts, headers: { "content-type": "application/json" }, signal: opts.signal ?? AbortSignal.timeout(20_000) });
+  } catch (err) {
+    if (failed.length < 50) failed.push({ path: path.split("?")[0], at: new Date(started).toTimeString().slice(0, 8), after: Date.now() - started, error: err.name === "TimeoutError" ? "no answer in 20 s" : err.message });
+    throw err;
+  }
+  if (failed.length && !path.startsWith("/api/client-log")) post("/api/client-log", { failed: failed.splice(0) }).catch(() => {});
   if (!res.ok) throw Object.assign(new Error((await res.text()) || res.statusText), { status: res.status }); // (401: sudo's password wanted)
   return res.json();
 };
@@ -1878,7 +1889,8 @@ async function playlistPage(tab) {
   }
   const q = tab.playlistQuery;
   const asked = q ? `?q=${encodeURIComponent(q)}` : tab.playlistDay ? `?day=${encodeURIComponent(tab.playlistDay)}` : "";
-  const { days, day, videos } = await api(`/api/playlist${asked}`).catch(() => ({ days: [], day: "", videos: [] }));
+  let unreachable = null;
+  const { days, day, videos } = await api(`/api/playlist${asked}`).catch((err) => ((unreachable = err), { days: [], day: "", videos: [] }));
   if (tab.page !== page || internalOf(tab.url) !== "playlist" || (tab.playlistQuery ?? "") !== (q ?? "")) return;
   Object.assign(tab, { playlistVideos: videos, playlistDays: days, playlistShown: day });
   const at = days.findIndex((d) => d.day === day);
@@ -1906,6 +1918,10 @@ async function playlistPage(tab) {
   for (const c of cards.values()) c.remove();
   markPlaying(tab);
   youtubeStatus(tab);
+  if (unreachable) {
+    $(".empty", page).hidden = true;
+    $(".heading", page).textContent = `The playlist couldn't be read: ${unreachable.message || unreachable.name} (it's tried again as it's shown).`;
+  }
 }
 
 // The playlist on YouTube's page: `video` playing in it (at its place), or (none) the list itself.
@@ -2066,9 +2082,11 @@ async function userscriptsPage() {
     $(".userscripts .new", page).addEventListener("click", () => post("/api/userscripts", { create: "New userscript" }).catch((err) => notice(`It couldn't be made: ${err.message}`)));
     $(".userscripts .folder", page).addEventListener("click", () => post("/api/userscripts", { folder: true }));
   }
-  const { scripts } = await api("/api/userscripts").catch(() => ({ scripts: [] }));
+  let unreachable = null;
+  const { scripts } = await api("/api/userscripts").catch((err) => ((unreachable = err), { scripts: [] }));
   const list = $(".us-list", page);
   if (!list) return;
+  if (unreachable) return void (list.innerHTML = `<p class="about">The userscripts couldn't be read: ${esc(unreachable.message || unreachable.name)} (it's tried again as it's shown).</p>`);
   const seen = new Set();
   scripts.forEach((s, i) => {
     seen.add(s.file);

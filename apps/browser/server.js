@@ -206,7 +206,17 @@ export function createServer({ profile = {}, open = null, float = null }) {
   };
 
   return {
+    // (A request that took over a second: logged, its route and how long.)
     async handle(req, url) {
+      const started = performance.now();
+      try {
+        return await this.route(req, url);
+      } finally {
+        const ms = performance.now() - started;
+        if (ms > 1000 && !/^\/api\/(events|float-events|sudo|save-video)/.test(url.pathname)) console.error(`browser: ${req.method} ${url.pathname} took ${Math.round(ms)} ms`);
+      }
+    },
+    async route(req, url) {
       const route = `${req.method} ${url.pathname}`;
       const priv = incognito || url.searchParams.get("private") === "1";
       const body = () => req.json();
@@ -324,6 +334,10 @@ export function createServer({ profile = {}, open = null, float = null }) {
         }
         case "GET /api/playlist/unwatched":
           return json({ videos: store.unwatched(Number(url.searchParams.get("limit")) || 3) });
+        case "POST /api/client-log": { // {failed: [{path, at, after, error}]}: a window's requests that failed, logged
+          for (const f of ((await body()).failed ?? []).slice(0, 50)) console.error(`browser: a window's request failed: ${f.path} at ${f.at}, after ${f.after} ms: ${f.error}`);
+          return json({ ok: true });
+        }
         case "POST /api/exit": {
           // The browser exited (its menu's Exit): every window's tabs kept (each window saves its own
           // as it's told, then closes), to open again, a window each, as it starts; those of before
