@@ -715,7 +715,8 @@ function contextMenu(tab, m) {
     );
   }
   if (m.editable) {
-    for (const [label, edit, key] of [["Undo", "undo", "Ctrl+Z"], ["Redo", "redo", "Ctrl+Shift+Z"], null, ["Cut", "cut", "Ctrl+X"], ["Copy", "copy", "Ctrl+C"], ["Paste", "paste", "Ctrl+V"], ["Select all", "selectAll", "Ctrl+A"]]) {
+    for (const it of [["Undo", "undo", "Ctrl+Z"], ["Redo", "redo", "Ctrl+Shift+Z"], null, ["Cut", "cut", "Ctrl+X"], ["Copy", "copy", "Ctrl+C"], ["Paste", "paste", "Ctrl+V"], ["Select all", "selectAll", "Ctrl+A"]]) {
+      const [label, edit, key] = it ?? [];
       items.push(label ? { label, key, run: () => (["cut", "copy", "paste"].includes(edit) ? webClipboard(tab, edit) : tab.view.send({ edit })) } : null);
     }
     items.push(null);
