@@ -134,6 +134,12 @@ export async function deviceInfo(url, login) {
   };
 }
 
+/** The device restarted (ONVIF's SystemReboot): its message ("Rebooting in 30 seconds", say). */
+export async function reboot(url, login) {
+  const xml = await soap(url, "<tds:SystemReboot/>", login);
+  return textOf(xml, "Message") ?? "";
+}
+
 /** The name the camera gives itself (its onvif://www.onvif.org/name/ scope), or null. */
 export async function scopeName(url, login) {
   try {

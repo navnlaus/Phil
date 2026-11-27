@@ -51,7 +51,46 @@ function showMessage(text, { toast = false } = {}) {
 }
 
 // What's said on a tile: connecting, trying again, why it can't play.
-const say = (t, text) => (t.el.querySelector(".cam-msg").textContent = text);
+// What a tile says over its picture ("": nothing, it plays). Its stream failing (trying again):
+// the camera asked whether it answers and its video doesn't (stuck), said so with its restart, kept
+// till it plays.
+const say = (t, text) => {
+  if (t.stuck && text) return;
+  t.stuck = false;
+  t.el.querySelector(".cam-msg").textContent = text;
+  if (/trying again/.test(text)) diagnose(t);
+};
+async function diagnose(t) {
+  if (Date.now() - (t.diagnosed ?? 0) < 30_000) return;
+  t.diagnosed = Date.now();
+  const h = await api(`api/camera/health?id=${encodeURIComponent(t.camera.id)}`).catch(() => null);
+  if (!h?.control || h.video !== false) return;
+  t.stuck = true;
+  const msg = t.el.querySelector(".cam-msg");
+  msg.textContent = "The camera answers, but its video doesn't: its streaming has stuck. ";
+  if (h.restart) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = "Restart camera";
+    b.onclick = (e) => (e.stopPropagation(), restartCamera(t.camera, b));
+    msg.append(b);
+  }
+}
+// The camera restarted (ONVIF): the button saying how it went; its tiles try again as it's back.
+async function restartCamera(camera, button) {
+  button.disabled = true;
+  button.textContent = "Restarting…";
+  try {
+    const r = await fetch("api/camera/restart", { method: "POST", body: JSON.stringify({ id: camera.id }) });
+    if (!r.ok) throw new Error((await r.text()) || r.statusText);
+    const { message } = await r.json();
+    button.textContent = message || "Restarting";
+    log(`${camera.id}: restarted (${message})`);
+  } catch (err) {
+    button.disabled = false;
+    button.textContent = `Couldn't: ${err.message}`;
+  }
+}
 
 // ---------------------------------------------------------------- a tile
 
@@ -875,8 +914,9 @@ function makeRow(c) {
   const row = document.createElement("div");
   row.className = "row";
   row.dataset.id = c.id;
-  row.innerHTML = `<label class="switch"><input type="checkbox"><span></span></label><div class="what"><span class="name"></span><span class="detail"></span></div><button type="button" class="settings-button" title="Its settings: name, stream, buffer">Settings</button><button type="button" class="remove"></button><div class="settings" hidden></div>`;
+  row.innerHTML = `<label class="switch"><input type="checkbox"><span></span></label><div class="what"><span class="name"></span><span class="detail"></span></div><button type="button" class="restart-button" title="Restart the camera (its streaming stuck, say)" hidden>Restart</button><button type="button" class="settings-button" title="Its settings: name, stream, buffer">Settings</button><button type="button" class="remove"></button><div class="settings" hidden></div>`;
   row.querySelector(".settings-button").onclick = () => toggleSettings(row);
+  row.querySelector(".restart-button").onclick = (e) => restartCamera(row.camera, e.currentTarget);
   row.querySelector("input").onchange = async (e) => {
     await fetch("api/camera", { method: "PUT", body: JSON.stringify({ id: row.camera.id, disabled: !e.target.checked }) }).catch(() => {});
     refresh();
@@ -896,6 +936,7 @@ function showRow(row, c) {
   row.querySelector("input").checked = c.state !== "off";
   row.querySelector(".switch").title = c.state === "off" ? "Turned off: turn it on to show it" : "Shown: turn it off to hide it (it's kept here)";
   row.querySelector(".name").textContent = c.name;
+  row.querySelector(".restart-button").hidden = c.kind !== "network" || c.state === "off"; // (an ONVIF camera's)
   const detail = [STATES[c.state], KINDS[c.kind], c.kind === "stream" ? c.url : [c.model, c.host].filter(Boolean).join(" · ")].filter(Boolean).join(" · ");
   row.querySelector(".detail").textContent = detail;
   row.querySelector(".detail").title = detail;

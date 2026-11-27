@@ -22,6 +22,8 @@
 //                                {id, op: "save", name}, {id, op: "remove", preset}
 //   PUT  /api/camera             {id, invert}: its controls turned around (mounted upside down);
 //                                {id, disabled}: turned off (not shown) or on; {id, name}
+//   GET  /api/camera/health?id=  {control, video, restart}: whether it answers, its video too (asked now)
+//   POST /api/camera/restart     {id}: an ONVIF camera restarted (its streaming stuck: it comes back)
 //   GET  /api/cameras/all        every camera, with its state (on, offline, off): the wall's list
 //   POST /api/cameras/look       looks for them again, and checks the streams; as /all
 //   POST /api/cameras/stream     {name, url}: a stream added by its URL (rtsp, or http(s))
@@ -74,6 +76,15 @@ export function createServer({ profile = {} } = {}) {
           const { id: which, ...rest } = await req.json();
           const changes = Object.fromEntries(Object.entries(rest).filter(([k]) => ["invert", "disabled", "name", "profile", "buffer"].includes(k)));
           return json(await cameras.update(String(which ?? ""), changes));
+        }
+        case "GET /api/camera/health": // {control, video, restart}: whether it answers, and its video (asked now)
+          return json(await cameras.health(url.searchParams.get("id") ?? ""));
+        case "POST /api/camera/restart": { // {id}: the camera restarted (ONVIF): {message}
+          try {
+            return json({ message: await cameras.restart(String((await req.json()).id ?? "")) });
+          } catch (err) {
+            throw httpError(err.status ?? 502, err.message);
+          }
         }
         case "GET /api/cameras/all": // every camera, with whether it's on, offline or off (the wall's list)
           return json(await cameras.all());

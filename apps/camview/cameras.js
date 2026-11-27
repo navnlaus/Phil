@@ -404,6 +404,51 @@ export async function rtspUrl(id, token = null) {
 }
 
 /**
+ * Whether it answers, asked now: {control} (its ONVIF device service: null for a stream added by
+ * its URL), {video} (its RTSP server answers a request at all: null for a web stream), {restart}
+ * (it can be restarted from here: an ONVIF camera). A camera that answers but whose video doesn't
+ * is one whose streaming has stuck (cheap cameras' firmware): restarting it brings it back.
+ */
+export async function health(id) {
+  const c = await get(id);
+  const onvifCamera = c.type !== "rtsp" && c.type !== "page" && !!c.url;
+  const control = onvifCamera ? await onvif.deviceInfo(c.url, loginOf(c)).then(() => true, () => false) : null;
+  let video = null;
+  const url = await rtspUrl(id).catch(() => null);
+  // (Three tries, a second apart: one refused can be its few viewers' places taken a moment.)
+  if (url && /^rtsps?:/.test(url)) {
+    for (let i = 0; i < 3 && !video; i++) video = (i && (await new Promise((r) => setTimeout(r, 1000))), await rtspAnswers(new URL(url)));
+  }
+  else if (onvifCamera && control) video = false; // (no stream address: its media service doesn't answer)
+  return { control, video, restart: onvifCamera };
+}
+
+// Whether the RTSP server at `u` answers an OPTIONS request (any RTSP reply, in 4 s).
+async function rtspAnswers(u) {
+  let conn;
+  try {
+    conn = await Promise.race([Deno.connect({ hostname: u.hostname, port: Number(u.port) || 554 }), new Promise((_, r) => setTimeout(() => r(new Error("timeout")), 4000))]);
+    await conn.write(new TextEncoder().encode(`OPTIONS ${u.protocol}//${u.host}${u.pathname} RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: phil\r\n\r\n`));
+    const buf = new Uint8Array(64);
+    const n = await Promise.race([conn.read(buf), new Promise((r) => setTimeout(() => r(null), 4000))]);
+    return !!n && new TextDecoder().decode(buf.subarray(0, n)).startsWith("RTSP/");
+  } catch {
+    return false;
+  } finally {
+    try {
+      conn?.close();
+    } catch { /* closed */ }
+  }
+}
+
+/** It restarted (an ONVIF camera: SystemReboot): its message ("Rebooting in 30 seconds."). */
+export async function restart(id) {
+  const c = await get(id);
+  if (c.type === "rtsp" || c.type === "page" || !c.url) throw Object.assign(new Error("It can't be restarted from here"), { status: 400 });
+  return await onvif.reboot(c.url, loginOf(c));
+}
+
+/**
  * A camera's profile's HLS stream, for the page to play itself (hls.js, as a
  * browser does: smooth, where ffmpeg's re-packing of 4 s pieces stuttered), or
  * null: not HLS, or with a login in its URL (which a page can't fetch).
