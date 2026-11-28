@@ -190,6 +190,36 @@ export function createServer({ profile = {}, open = null, float = null, restart 
     console.error("browser: retiring: its store let go (a newer engine's)");
   };
   let exiting = false; // (Exit: the windows closing, their tabs all kept)
+  // (Exit, restart: what's kept saved (the window asking's tabs, as they are now; the others', as
+  // they last said, 2 s at most ago), and the store let go at once, nothing of this engine's
+  // written to it after: the next engine has it as it starts.)
+  const release = async (req) => {
+    const b = await req.json().catch(() => ({}));
+    exiting = true;
+    if (kept && b.window && Array.isArray(b.tabs)) store.saveSession(String(b.window), b.tabs.slice(0, 200).map((t) => ({ url: String(t.url ?? ""), title: String(t.title ?? "") })), Number(b.here) || 0, b.ai ?? null);
+    store.forgetSessionsBut([...windows].filter(([, w]) => !w.private).map(([id]) => id));
+    if (kept) {
+      kept = false;
+      released = true;
+      try {
+        store.close();
+      } catch { /* closed */ }
+      store = new BrowserStore(undefined, { memory: true });
+    }
+  };
+  // (Let go at Exit, this engine still running (its music, downloads): taken again as a window
+  // opens, if it's free (no newer engine's).)
+  let released = false;
+  const takeBack = () => {
+    if (!released) return;
+    try {
+      const real = new BrowserStore();
+      store.close?.();
+      store = real;
+      kept = true;
+      released = false;
+    } catch { /* another engine's now */ }
+  };
   const restoring = new Map(); // a saved session opened, decrypted, for its window to take: id -> its data
   const windowGone = (id) => {
     if (!windows.delete(id)) return;
@@ -230,6 +260,7 @@ export function createServer({ profile = {}, open = null, float = null, restart 
       const body = () => req.json();
       switch (route) {
         case "GET /api/state":
+          takeBack();
           return json({
             settings: store.settings(), engines: SEARCH_ENGINES, unblocked: { file: unblockedFile, hosts: store.unblockedSites() }, userscripts: await userscripts.ready.then(() => userscripts.file), notifications: priv ? {} : store.notificationDecisions(), bookmarks: store.bookmarks(), zoom: store.zoomLevels(),
             adblock: await exists(adblock.filters) && await exists(adblock.cosmetic) ? adblock : null, incognito, kept, tools: await tools,
@@ -510,18 +541,15 @@ export function createServer({ profile = {}, open = null, float = null, restart 
         }
         case "POST /api/restart": { // the engine started again (an update installed): every window's tabs kept, opened again
           if (!restart) throw httpError(400, "this engine can't restart itself (it's a standalone one)");
-          exiting = true;
-          store.forgetSessionsBut([...windows].filter(([, w]) => !w.private).map(([id]) => id));
-          for (const w of windows.values()) w.send({ exit: true, restarting: true });
-          setTimeout(() => restart({ open: { app: "browser", urls: [] } }), 1500); // (their tabs saved first)
+          await release(req);
+          restart({ open: { app: "browser", urls: [] } }); // (this engine's windows closed by it)
           return json({ ok: true });
         }
         case "POST /api/exit": {
           // The browser exited (its menu's Exit): every window's tabs kept (each window saves its own
           // as it's told, then closes), to open again, a window each, as it starts; those of before
           // that aren't open forgotten.
-          exiting = true;
-          store.forgetSessionsBut([...windows].filter(([, w]) => !w.private).map(([id]) => id));
+          await release(req);
           for (const w of windows.values()) w.send({ exit: true });
           return json({ ok: true });
         }

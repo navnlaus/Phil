@@ -1051,7 +1051,7 @@ function mainMenu(x, y) {
     { label: barMode() === "always" ? "Hide the bookmarks bar" : "Always show the bookmarks bar", key: "Ctrl+Shift+B", icon: "bookmark", run: toggleBar },
     { label: "Settings", icon: "settings", run: () => openInternal("settings") },
     null,
-    { label: "Exit", icon: "power", run: () => post("/api/exit", {}).catch((err) => notice(`It couldn't exit: ${err.message}`)) },
+    { label: "Exit", icon: "power", run: () => post("/api/exit", ownSession()).catch((err) => notice(`It couldn't exit: ${err.message}`)) },
   ], { right: true });
 }
 
@@ -1854,6 +1854,12 @@ function music() {
 
 // This window's tabs kept (not a private window's), to be opened again when the browser's started
 // next if it's the last closed (server.js: restore).
+// This window's tabs, as Exit and Restart send them (a private one's: none).
+function ownSession() {
+  if (PRIVATE || state.incognito) return {};
+  return { window: WINDOW_ID, tabs: state.tabs.map((t) => ({ url: t.url, title: t.title })), here: Math.max(0, state.tabs.indexOf(state.here)), ai: state.ai };
+}
+
 function keepSession() {
   if (PRIVATE || state.incognito) return;
   let told = "";
@@ -2177,7 +2183,7 @@ async function versionRow() {
   $(".restart", row)?.addEventListener("click", (e) => {
     e.currentTarget.disabled = true;
     e.currentTarget.textContent = "Restarting…";
-    post("/api/restart", {}).catch((err) => notice(`It couldn't restart: ${err.message}`));
+    post("/api/restart", ownSession()).catch((err) => notice(`It couldn't restart: ${err.message}`));
   });
   box.insertBefore(row, $(".hint.wide", box));
 }
@@ -3093,11 +3099,7 @@ async function start() {
     if (Array.isArray(m.setCookies)) takeCookies(m.setCookies);
     // (The browser's store free again, this engine's now (another engine had it): what's in it.)
     // (Exit, from any window's menu: its tabs kept, to open again as the browser starts; closed.)
-    if (m.exit) {
-      const saved = PRIVATE || state.incognito ? Promise.resolve()
-        : post("/api/session", { window: WINDOW_ID, tabs: state.tabs.map((t) => ({ url: t.url, title: t.title })), here: Math.max(0, state.tabs.indexOf(state.here)), ai: state.ai });
-      saved.catch(() => {}).finally(() => closeWindow());
-    }
+    if (m.exit) closeWindow(); // (its tabs kept already: the store's let go)
     if (m.storeBack) {
       api("/api/state").then(async (s) => {
         Object.assign(state, { settings: s.settings, bookmarks: s.bookmarks, zoom: s.zoom, kept: s.kept, notifications: s.notifications ?? {} });
