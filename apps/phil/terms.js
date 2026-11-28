@@ -1,5 +1,5 @@
 // The terminal panels' shells, each in a host of its own apart from the engine
-// (engine/termhost.js), so one put in the background (Super+°) goes on without
+// (engine/termhost.js), so one put in the background (Super+<) goes on without
 // the window, and the engine: the sidebar's Processes list those, a click
 // shows one in a terminal panel again. A restarted engine finds them by their
 // sockets, in the profile's folder (its instance socket's, ".terms": incognito

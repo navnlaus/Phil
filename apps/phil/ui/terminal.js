@@ -289,7 +289,7 @@ class Shell {
   }
 
   /**
-   * Puts this shell in the background (Super+°): it goes on without the panel, the window and
+   * Puts this shell in the background (Super+<): it goes on without the panel, the window and
    * the engine (the sidebar's Processes show it); the panel's next shell is a new one. Resolves
    * to whether it went (not in incognito).
    */
@@ -442,7 +442,7 @@ class Shell {
 /**
  * Bash in a panel under the grid: its own shell (the main one: scripts run in
  * it; it ends with the window), and, in its place for a while, one of those in
- * the background (Super+°, Alt+2…), which goes back there when another's shown,
+ * the background (Super+<, Alt+2…), which goes back there when another's shown,
  * the panel's own again (Alt+1), or when it ends. The panel's own stays as it
  * was meanwhile, its place 1. The file view and the one shown follow each
  * other (one shown: the view goes where it is).
@@ -585,7 +585,7 @@ export class TerminalPanel {
   }
 
   /**
-   * Super+°: the panel's own shell into the background (its next one a new one); one from
+   * Super+<: the panel's own shell into the background (its next one a new one); one from
    * the background shown: back there. Resolves to whether it went (not in incognito).
    */
   background() {
@@ -618,9 +618,9 @@ export function switchKey(e) {
   return e.altKey && !e.ctrlKey && !e.shiftKey && digit ? Number(digit) : null;
 }
 
-/** Super+` (Super+°): the terminal's shell, and what runs there, into the background. */
+/** Super+< (the key left of Z): the terminal's shell, and what runs there, into the background. */
 export function isBackgroundKey(e) {
-  return e.type === "keydown" && e.metaKey && !e.ctrlKey && !e.altKey && (e.code === "Backquote" || e.key === "`" || e.key === "°");
+  return e.type === "keydown" && e.metaKey && !e.ctrlKey && !e.altKey && (e.code === "IntlBackslash" || e.key === "<");
 }
 
 /** Alt+↑ / Alt+↓: focus the folder view / the terminal (Tab belongs to the shell). */

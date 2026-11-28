@@ -63,7 +63,7 @@ export function createServer({ profile, controlSocket, restart }) {
     counts: async (path) => !config.incognito && await countsTotals(path), // (a folder copied: walked)
     processesChanged: () => broadcast({ processes: processes() }), // the sidebar's Processes
   });
-  // The terminal panels' shells (terms.js): those in the background (Super+°) are Processes too.
+  // The terminal panels' shells (terms.js): those in the background (Super+<) are Processes too.
   terms = createTerms({ controlSocket, incognito: config.incognito, onChange: () => broadcast({ processes: processes() }) });
   // The sidebar's Processes: folders' totals being worked out, terminals in the background.
   function processes() {
@@ -1098,7 +1098,7 @@ export function createServer({ profile, controlSocket, restart }) {
   // again). Binary frames carry terminal data both ways; text frames carry
   // {resize: [cols, rows]}, {cd: path}, which changes the shell's directory
   // without typing a command (see __phil_follow in shell-init.bash), and
-  // {background: true} (Super+°: it goes on without the panel); back, {session}
+  // {background: true} (Super+<: it goes on without the panel); back, {session}
   // (which it is), {open} (phil-editor's), {replayed} (its screen given, as it
   // was: an earlier one's), {background}, {taken} (shown in another panel now).
   const cdFileOf = (terminal) => join(Deno.env.get("XDG_RUNTIME_DIR") ?? "/tmp", `phil-cd-${terminal}`);
@@ -1186,7 +1186,7 @@ export function createServer({ profile, controlSocket, restart }) {
         if (resize) host.send({ resize });
         if (typeof line === "string") host.send({ line }); // (Enter pressed on it: what's run, over ssh too)
         if (background) {
-          // Super+°: on without the panel (not incognito's, nor a run with no engine of its own).
+          // Super+<: on without the panel (not incognito's, nor a run with no engine of its own).
           if (!terms.persistent) return out(JSON.stringify({ background: false }));
           await host.send({ keep: true });
           return out(JSON.stringify({ background: true }));

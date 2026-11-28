@@ -854,7 +854,7 @@ in it, and it ends with its window (or the engine), as before. The file view
 and the shell shown follow each other, whichever it is (switching, the view
 goes where that one is).
 
-**In the background** (Super+°, Super+` elsewhere): the main shell, and
+**In the background** (Super+<): the main shell, and
 whatever runs in it, goes on without the panel, as in screen or tmux. The panel
 closes; its next main shell is a new one. Not in incognito windows.
 
@@ -872,7 +872,7 @@ closes; its next main shell is a new one. Not in incognito windows.
 - **A click** shows one in the panel, in the main shell's place, as it was (its
   screen and scrollback: the last megabyte it wrote). The main shell stays as it
   is meanwhile (none: a new one) and comes back when that one ends (`exit`), on
-  Alt+1, or when Super+° sends the one shown back. **Esc** sends it back too,
+  Alt+1, or when Super+< sends the one shown back. **Esc** sends it back too,
   the panel as it was before it was shown (the main terminal in it, or closed;
   Shift+Esc, or Ctrl+[, is Esc for what runs there). Until then the main shell's first in
   Processes (a terminal icon; a click: back to it). The one shown is marked
@@ -1024,7 +1024,7 @@ It is a real terminal (xterm.js on a pseudo-terminal), started with your
 | double-click a camera at the bottom of the sidebar | shows it live in this window, with its pan, tilt and zoom (camview, below); right-click: Rename, Log in, Forget, Look for cameras, Add camera… |
 | click a dimmed drive in the sidebar | mount it and open it: partitions nothing has mounted (an internal drive's, like Windows': only removable ones are mounted by themselves), by udisks under /run/media, a system drive's with sudo (the password box, unless sudo remembers it); right-click a drive in /run/media → Unmount |
 | F4 / Ctrl+` (Ctrl+°) | toggle the terminal panel, wherever the keyboard is (over an app shown in the window too) |
-| Super+` (Super+°) | the terminal's shell, and what runs in it, into the background: the sidebar's Processes (a click: back in the panel) |
+| Super+< | the terminal's shell, and what runs in it, into the background: the sidebar's Processes (a click: back in the panel) |
 | Alt+1, Alt+2…, Ctrl+Tab / Ctrl+Shift+Tab | the terminal the panel shows: its main shell, one in the background (the sidebar's order), the next / the one before |
 | Alt+↓ / Alt+↑ | focus the terminal (opening it) / the folder view |
 | Ctrl + / − / wheel | thumbnail size; in the terminal, its font's size (Ctrl+0: as it was), for every window |

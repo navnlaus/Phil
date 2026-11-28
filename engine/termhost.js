@@ -1,7 +1,7 @@
 // A terminal kept apart from the engine (phil's terminal panel): its shell on a
 // pseudo-terminal, in a process of its own (phil-engine --term-host), detached,
 // on a Unix socket in a folder of the profile's (instance.js). The engine
-// connects to it to show it; one that's been put in the background (Super+°)
+// connects to it to show it; one that's been put in the background (Super+<)
 // goes on running with no one connected, through the engine's restarts too, as
 // screen's and tmux's sessions do, and a restarted engine finds it by its
 // socket. What it last wrote (up to MAX_REPLAY) is kept, and given to whoever

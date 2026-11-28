@@ -5486,7 +5486,7 @@ function toggleTerminal() {
 
 const inTerminal = () => !!document.activeElement?.closest?.("#term-panel");
 
-// Super+°: the terminal's shell, and what runs in it, into the background (the
+// Super+<: the terminal's shell, and what runs in it, into the background (the
 // sidebar's Processes; a click there shows it again); the panel closes, its
 // next shell a new one.
 async function backgroundTerminal() {
@@ -5509,11 +5509,11 @@ async function switchTerminal(which) {
   const slots = [null, ...(state.processes ?? []).filter((p) => p.kind === "terminal").map((p) => p.term)];
   let slot = which - 1;
   if (typeof which !== "number") {
-    if (slots.length < 2) return flashStatus("No terminals in the background (Super+° puts the terminal there)");
+    if (slots.length < 2) return flashStatus("No terminals in the background (Super+< puts the terminal there)");
     const at = terminal.kept ? Math.max(0, slots.indexOf(terminal.session)) : 0;
     slot = (at + (which === "next" ? 1 : -1) + slots.length) % slots.length;
   }
-  if (slot >= slots.length) return flashStatus(slots.length > 1 ? `Alt+2 to Alt+${slots.length}: the terminals in the background` : "No terminals in the background (Super+° puts the terminal there)");
+  if (slot >= slots.length) return flashStatus(slots.length > 1 ? `Alt+2 to Alt+${slots.length}: the terminals in the background` : "No terminals in the background (Super+< puts the terminal there)");
   await terminal.restore(slots[slot], state.path);
   terminalShown(true);
 }
