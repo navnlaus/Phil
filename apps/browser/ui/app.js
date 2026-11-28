@@ -3192,9 +3192,6 @@ async function start() {
   if (restore) restoreSession(restore).catch((err) => notice(`The session couldn't be opened in full: ${err.message}`));
   else if (urls.length) urls.forEach((u, i) => (internalOf(addressFor(u) ?? "") ? openInternal(internalOf(addressFor(u))) : newTab(addressFor(u) ?? "", { background: i > 0 })));
   else if (!kept?.tabs?.length) newTab("");
-  // (The store another engine's still (a restart: the old one letting it go): its tabs not found
-  // yet; restored when it's back, if this window's as it began (storeBack).)
-  state.restoreWhenBack = !PRIVATE && !s.incognito && !s.kept && !kept?.tabs?.length && !urls.length && !restore;
   keepSession();
   music();
   $("#btn-close").addEventListener("click", () => closeWindow());
@@ -3224,34 +3221,8 @@ async function start() {
       if (state.here && internalOf(state.here.url) === "userscripts") userscriptsPage();
     }
     if (Array.isArray(m.setCookies)) takeCookies(m.setCookies);
-    // (The browser's store free again, this engine's now (another engine had it): what's in it.)
     // (Exit, from any window's menu: its tabs kept, to open again as the browser starts; closed.)
-    if (m.exit) closeWindow(); // (its tabs kept already: the store's let go)
-    if (m.storeBack) {
-      api("/api/state").then(async (s) => {
-        Object.assign(state, { settings: s.settings, bookmarks: s.bookmarks, zoom: s.zoom, kept: s.kept, notifications: s.notifications ?? {} });
-        renderBar();
-        if (state.here && !state.here.view) renderPage(state.here);
-        // (Begun with the store away (a restart): its tabs, kept, restored into it, if it's as it
-        // began (one empty tab), not its empty one kept as a window of its own.)
-        const fresh = state.restoreWhenBack && state.tabs.length === 1 && !state.tabs[0].url;
-        state.restoreWhenBack = false;
-        const kept = fresh ? await api(`/api/restore?window=${WINDOW_ID}`).catch(() => null) : null;
-        if (kept?.tabs?.length) {
-          const empty = state.tabs[0];
-          if (kept.ai) state.ai = { ...state.ai, ...kept.ai };
-          kept.tabs.forEach((t, i) => {
-            const tab = newTab(t.url, { background: i !== kept.here });
-            tab.title = t.title;
-            updateTabElement(tab);
-          });
-          close(empty);
-          return;
-        }
-        // (Its tabs into it now, not only at their next change.)
-        if (!PRIVATE && !state.incognito) post("/api/session", { window: WINDOW_ID, tabs: state.tabs.map((t) => ({ url: t.url, title: t.title })), here: Math.max(0, state.tabs.indexOf(state.here)) }).catch(() => {});
-      }).catch(() => {});
-    }
+    if (m.exit) closeWindow(); // (its tabs kept already)
     if (m.notificationClick) notificationClicked(m.notificationClick);
     if (m.notificationClosed) state.tabs.find((t) => t.id === m.notificationClosed.tab)?.view?.send({ notificationEvent: { id: m.notificationClosed.id, type: "close" } });
     if (m.job) onDownload({ ...m.job, id: `job:${m.job.id}`, jobId: m.job.id, job: true });

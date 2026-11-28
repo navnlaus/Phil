@@ -70,40 +70,13 @@ const runtimeDir = () => join(Deno.env.get("XDG_RUNTIME_DIR") || "/tmp", "phil")
 
 export function createServer({ profile = {}, open = null, float = null, restart = null }) {
   const incognito = !!profile.incognito;
-  // (Another engine with it open already: one in memory, for this engine's windows.)
-  let store, kept = !incognito;
-  // (Another engine with it: waited for a moment first (one retiring lets it go as its last
-  // window closes), then one in memory meanwhile.)
-  const openStore = () => {
-    for (let i = 0;; i++) {
-      try {
-        return new BrowserStore(undefined, { memory: incognito });
-      } catch (err) {
-        if (incognito || i >= 12) throw err;
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
-      }
-    }
-  };
-  try {
-    store = openStore();
-    store.checkpoint?.();
-  } catch (err) {
-    console.error(`browser: ${err.message}; history and bookmarks aren't kept in this engine till it's free`);
-    store = new BrowserStore(undefined, { memory: true });
-    kept = false;
-    // (Tried again every 5 s: the other engine gone (an older one, its last window closed), this
-    // one has it: its playlist, history, bookmarks, its windows' tabs from then on.)
-    const retry = setInterval(() => {
-      try {
-        const real = new BrowserStore();
-        clearInterval(retry);
-        store.close?.();
-        store = real;
-        kept = true;
-        console.error("browser: its store is free now: kept again");
-        for (const w of windows.values()) w.send({ storeBack: true });
-      } catch { /* still another's */ }
-    }, 5000);
+  // (Its store: PostgreSQL's, every engine's at once (no locks: store.js); an incognito engine's
+  // its own, in memory, dropped with it.)
+  const store = new BrowserStore({ memory: incognito });
+  const kept = !incognito;
+  // (DuckDB's data (before) another engine's still: taken in once it's let go.)
+  if (kept && !store.fromDuckDB()) {
+    const again = setInterval(() => store.fromDuckDB() && clearInterval(again), 15_000);
   }
   // Ad blocking's lists and scriptlets (adblock.js), fetched again weekly, in the background.
   const adblock = adblockPaths(cacheDir());
@@ -171,60 +144,50 @@ export function createServer({ profile = {}, open = null, float = null, restart 
   let youtubeClaim = null, youtubeError = null; // (the playlist on YouTube: who's syncing it, how it went)
   // (Videos added before their move to the top was sure (YouTube's answer: 2): all put in order once.)
   if (!incognito && kept && store.settings().youtubeOrderedAs !== 2) store.setSettings({ youtubeOrdered: false, youtubeOrderedAs: 2 });
+  // Its changes told every engine's windows: its own, and the others' (PostgreSQL's NOTIFY on
+  // "browser", heard twice a second: another engine's change to the playlist, the sites left as
+  // they are, shown here as at once there).
+  const ENGINE = `${Deno.pid}`;
+  const tellEngines = (m) => kept && (() => {
+    try {
+      store.db.notify("browser", JSON.stringify({ from: ENGINE, ...m }));
+    } catch { /* the server's gone: only here */ }
+  })();
+  if (kept) {
+    store.db.listen("browser", (payload) => {
+      const m = JSON.parse(payload);
+      if (m.from === ENGINE) return;
+      if (m.playlist) for (const w of windows.values()) w.send({ playlist: m.playlist });
+      if (m.unblocked) {
+        writeUnblocked().catch(() => {});
+        for (const w of windows.values()) w.send({ unblocked: store.unblockedSites() });
+      }
+    });
+    setInterval(() => {
+      try {
+        store.db.poll();
+      } catch { /* the server's gone a moment */ }
+    }, 500);
+  }
   const toldPlaylist = (m) => {
     for (const w of windows.values()) w.send({ playlist: m });
+    tellEngines({ playlist: m });
   };
   // A window gone: its tabs forgotten if it was closed on its own (others still open a moment
   // later); kept if it was the last (the browser closed, or the session ending: all at once).
-  // Retiring (a newer phil installed, `phil-engine --retire`): the store let go as soon as no
-  // window of this engine's needs it (an engine stays for its music, downloads: it held it, and
-  // the next browser had an empty playlist, its additions lost), the newer engine's from then on.
-  let retiring = false;
-  const letGo = () => {
-    if (!kept || windows.size) return;
-    kept = false;
-    try {
-      store.close();
-    } catch { /* closed */ }
-    store = new BrowserStore(undefined, { memory: true });
-    console.error("browser: retiring: its store let go (a newer engine's)");
-  };
   let exiting = false; // (Exit: the windows closing, their tabs all kept)
-  // (Exit, restart: what's kept saved (the window asking's tabs, as they are now; the others', as
-  // they last said, 2 s at most ago), and the store let go at once, nothing of this engine's
-  // written to it after: the next engine has it as it starts.)
+  // (Exit, restart: what's kept saved at once: the window asking's tabs, as they are now; the
+  // others', as they last said, 2 s at most ago.)
   const release = async (req) => {
     const b = await req.json().catch(() => ({}));
     exiting = true;
     if (kept && b.window && Array.isArray(b.tabs)) store.saveSession(String(b.window), b.tabs.slice(0, 200).map((t) => ({ url: String(t.url ?? ""), title: String(t.title ?? "") })), Number(b.here) || 0, b.ai ?? null);
-    store.forgetSessionsBut([...windows].filter(([, w]) => !w.private).map(([id]) => id));
-    if (kept) {
-      kept = false;
-      released = true;
-      try {
-        store.close();
-      } catch { /* closed */ }
-      store = new BrowserStore(undefined, { memory: true });
-    }
-  };
-  // (Let go at Exit, this engine still running (its music, downloads): taken again as a window
-  // opens, if it's free (no newer engine's).)
-  let released = false;
-  const takeBack = () => {
-    if (!released) return;
-    try {
-      const real = new BrowserStore();
-      store.close?.();
-      store = real;
-      kept = true;
-      released = false;
-    } catch { /* another engine's now */ }
+    if (kept) store.forgetSessionsBut([...windows].filter(([, w]) => !w.private).map(([id]) => id));
   };
   const restoring = new Map(); // a saved session opened, decrypted, for its window to take: id -> its data
   const windowGone = (id) => {
     if (!windows.delete(id)) return;
     if (exiting) return void (windows.size || (exiting = false));
-    if (retiring && !windows.size) letGo();
     setTimeout(() => {
       if ([...windows.values()].some((w) => !w.private)) store.forgetSession(id);
     }, 3000);
@@ -260,7 +223,6 @@ export function createServer({ profile = {}, open = null, float = null, restart 
       const body = () => req.json();
       switch (route) {
         case "GET /api/state":
-          takeBack();
           return json({
             settings: store.settings(), engines: SEARCH_ENGINES, unblocked: { file: unblockedFile, hosts: store.unblockedSites() }, userscripts: await userscripts.ready.then(() => userscripts.file), notifications: priv ? {} : store.notificationDecisions(), bookmarks: store.bookmarks(), zoom: store.zoomLevels(),
             adblock: await exists(adblock.filters) && await exists(adblock.cosmetic) ? adblock : null, incognito, kept, tools: await tools,
@@ -752,6 +714,7 @@ export function createServer({ profile = {}, open = null, float = null, restart 
           store.setUnblocked(String(host).toLowerCase(), !!on);
           await writeUnblocked();
           for (const w of windows.values()) w.send({ unblocked: store.unblockedSites() });
+          tellEngines({ unblocked: true });
           return json({ ok: true });
         }
         case "POST /api/notify": {
@@ -833,11 +796,6 @@ export function createServer({ profile = {}, open = null, float = null, restart 
       return null;
     },
     // `browser URL` with a window open: the addresses in new tabs of the one last used (not a private one).
-    /** A newer engine's taking over: the store let go once no window here needs it (letGo). */
-    retire() {
-      retiring = true;
-      letGo();
-    },
         control(message) {
       // (Cookies to keep, `browser --brave-cookies SITE`'s: a window's page gives them to the browser.)
       if (Array.isArray(message.setCookies)) {
