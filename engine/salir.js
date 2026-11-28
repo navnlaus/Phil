@@ -95,7 +95,15 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
       // The profile in use by another engine's salir (one retired, its windows still open; or one
       // started at the same moment): a profile of its own then, for this run.
       profile = ownProfile;
-      const holder = ephemeral ? null : await inUse(ownProfile);
+      let holder = ephemeral ? null : await inUse(ownProfile);
+      // (An older one ending (a restart: the engine before this one, its salir still closing its
+      // pages; more than the 5 s it waited, with a stream playing): waited for, 10 s at most,
+      // before it's asked about.)
+      for (let i = 0; holder && i < 50; i++) {
+        await new Promise((r) => setTimeout(r, 200));
+        holder = await inUse(ownProfile);
+      }
+      if (holder) trace(`profile in use by salir ${holder}, still, 10 s later`);
       if (holder && forBrowser && await askToClose(holder)) await closeHolder(holder);
       if (!ephemeral && await inUse(ownProfile)) {
         profile = join(tempDir, "profile");
