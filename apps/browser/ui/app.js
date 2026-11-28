@@ -1328,7 +1328,15 @@ function saveVideo(tab, url, frame = "", stream = true) {
 // videos opens it. Each saved as its player has it (save-video: yt-dlp, its frame the referrer,
 // the browser's cookies), or the page as yt-dlp knows it.
 const TOOLS = ["videos"];
-let videosOpen = false;
+let videosOpen = false, videosClosedAt = 0;
+// (Its list or menu closed: the button hidden a moment later, not at once: a press on the button
+// itself closes the list first (closeMenu, on pointerdown), and its right-click, its click, must
+// still find it.)
+const videosClosed = () => {
+  videosOpen = false;
+  videosClosedAt = performance.now();
+  setTimeout(renderVideosButton, 250);
+};
 
 // (A frame's report: its whole list. The network's (salir's: its requests', its workers' too):
 // what's new since, added.)
@@ -1361,14 +1369,17 @@ function renderVideosButton() {
   if (!b) return;
   if (!b.dataset.bound) {
     b.dataset.bound = "1";
-    b.addEventListener("click", () => videosMenu());
+    b.addEventListener("click", () => performance.now() - videosClosedAt > 300 && videosMenu()); // (open: closed by the press)
     b.addEventListener("contextmenu", (e) => {
       e.preventDefault();
+      // (Shown while its own menu's open too: its list's closing as this opens doesn't hide it.)
       openMenu(e.clientX, e.clientY, [
         { label: "Download videos", run: () => videosMenu() },
         null,
         { label: pinned("videos") ? "Unpin from the toolbar" : "Pin to the toolbar", run: () => pin("videos", !pinned("videos")) },
-      ]);
+      ], { onClose: videosClosed });
+      videosOpen = true;
+      renderVideosButton();
     });
   }
   const n = state.here?.view ? tabVideos(state.here).length : 0;
@@ -1409,7 +1420,7 @@ function videosMenu() {
     items.push({ label, key, icon: "film", run: () => saveVideo(tab, v.url, v.frame, true) });
   }
   if (!list.length) items.push({ label: tab?.view ? "No videos found on this page yet (play one)" : "Not a web page", disabled: true });
-  openMenu(r.right, r.bottom + 4, items, { right: true, onClose: () => ((videosOpen = false), renderVideosButton()) });
+  openMenu(r.right, r.bottom + 4, items, { right: true, onClose: videosClosed });
 }
 
 // What plays on the page, saved by yt-dlp (its best video and sound in one file; logged in as the browser is).
