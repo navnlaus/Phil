@@ -2429,10 +2429,26 @@ async function aiPage(tab) {
   };
   sel.addEventListener("change", defaults);
   defaults();
-  // (Scrolled to its end: kept there, as the text grows (as long as it's not scrolled up from it).)
-  let stick = true;
-  ctx.addEventListener("scroll", () => (stick = ctx.scrollTop + ctx.clientHeight >= ctx.scrollHeight - 4));
-  new ResizeObserver(() => stick && (ctx.scrollTop = ctx.scrollHeight)).observe(ctx);
+  // (Kept at its end as the text grows, as it's shown again, resized, its font changed; scrolled up
+  // from it by you (the wheel, keys, its scrollbar): left there till you scroll back down to it
+  // (within a line or two). Only what you do stops it: not a scroll the text's change, the
+  // layout's makes (they'd look like one).)
+  let stick = true, dragging = false;
+  const follow = () => stick && (ctx.scrollTop = ctx.scrollHeight);
+  const near = () => ctx.scrollHeight - ctx.clientHeight - ctx.scrollTop <= 2 * (parseFloat(getComputedStyle(ctx).lineHeight) || 24);
+  ctx.addEventListener("wheel", (e) => e.deltaY < 0 && (stick = false), { passive: true });
+  ctx.addEventListener("keydown", (e) => /^(PageUp|ArrowUp|Home)$/.test(e.key) && (stick = false));
+  ctx.addEventListener("pointerdown", (e) => (dragging = e.offsetX > ctx.clientWidth)); // (on its scrollbar)
+  addEventListener("pointerup", () => (dragging = false));
+  let last = 0;
+  ctx.addEventListener("scroll", () => {
+    const down = ctx.scrollTop > last;
+    last = ctx.scrollTop;
+    if (down && near()) stick = true;
+    else if (!down && dragging) stick = false;
+  });
+  new ResizeObserver(follow).observe(ctx);
+  for (const c of [".o-font", ".o-size"]) $(c, page).addEventListener("change", () => requestAnimationFrame(follow));
   let running = null;
   stop.addEventListener("click", () => running?.abort());
   // (What's loaded, and how much GPU memory it takes: Unload, all of them freed.)
@@ -2471,7 +2487,7 @@ async function aiPage(tab) {
     say.value = "";
     keep();
     stick = true;
-    ctx.scrollTop = ctx.scrollHeight;
+    follow();
     const request = { model: sel.value, mode: o.mode, think: !!o.think, options: { ...(o.temperature != null ? { temperature: o.temperature } : {}), ...(o.numCtx ? { num_ctx: o.numCtx } : {}) } };
     if (o.mode === "raw") request.prompt = ctx.value;
     else {
@@ -2502,7 +2518,7 @@ async function aiPage(tab) {
           if (m.thinking) (thought.textContent += m.thinking), (think.open ||= true);
           if (m.text) {
             ctx.value += m.text;
-            if (stick) ctx.scrollTop = ctx.scrollHeight;
+            follow();
           }
         }
       }
@@ -2516,7 +2532,8 @@ async function aiPage(tab) {
     loadedNow();
     if (state.here === tab) say.focus();
   };
-  ctx.scrollTop = ctx.scrollHeight;
+  follow();
+  requestAnimationFrame(follow); // (laid out, its font in)
   say.focus();
 }
 
