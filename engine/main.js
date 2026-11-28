@@ -307,7 +307,9 @@ async function serve({ profile = {}, request = null, browser = false, standalone
     }
     else if (message.retire) windows.retire(retired = true);
     else if (message.quit) windows.quit();
-    else if (message.restart && !retired) {
+    // (Retired too: an install's done that, its Restart to update then; a newer engine has the
+    // socket, or will.)
+    else if (message.restart) {
       restart = message.restart;
       windows.quit();
     }
@@ -326,7 +328,9 @@ async function serve({ profile = {}, request = null, browser = false, standalone
   }
   if (restart) {
     server.terminate(); // (its ports given up for the new one's)
-    await startEngine({ profile, request: restart }, instance);
+    // (Retired: the newer engine (the socket's) asked to open it; none there, one started.)
+    const handed = retired && instance ? await ask(instance, restart).catch(() => null) : null;
+    if (!handed) await startEngine({ profile, request: restart }, instance);
   }
   Deno.exit(0);
 }
