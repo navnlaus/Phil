@@ -1,16 +1,17 @@
 // IMDb's datasets (https://developer.imdb.com/non-commercial-datasets/, for
-// personal and non-commercial use), downloaded and kept as an SQLite
-// database in ~/.cache/phil/imdb, for the Media view (media.js): what a
+// personal and non-commercial use), downloaded (into ~/.cache/phil/imdb, gone once read) and
+// kept in PostgreSQL (phil's own server: the "imdb" schema), for the Media view (media.js): what a
 // video file is, matched on this computer, so nothing says what's in the
 // library. Titles, years, runtimes, genres, IMDb ratings and votes, and every
 // episode of every show. Downloaded when asked (Media view → Update), built in a
 // worker (imdb-build.js) so the server keeps answering meanwhile.
-import { DatabaseSync } from "node:sqlite";
 import { join } from "@std/path";
+import { openPostgres } from "../../engine/postgres.js";
+import { pgServer } from "../../engine/pgserver.js";
 
 const env = (name) => Deno.env.get(name) || null;
 export const imdbDir = () => join(env("XDG_CACHE_HOME") ?? join(env("HOME") ?? "/", ".cache"), "phil", "imdb");
-const dbFile = () => join(imdbDir(), "imdb.sqlite");
+const sqliteFile = () => join(imdbDir(), "imdb.sqlite"); // (where it was, before PostgreSQL: converted)
 
 // Titles as they're compared: lower case, no accents or punctuation, "&" as "and".
 export function norm(s) {
@@ -22,30 +23,32 @@ let db = null;
 let building = null; // {phase, done, total} while updating
 let failed = null;
 
+let built = undefined; // (when the one there was built: ms; null, none)
 function open() {
-  if (db) return db;
-  try {
-    Deno.statSync(dbFile());
-  } catch {
-    return null;
+  if (!db) db = openPostgres({ socket: pgServer(), database: "phil", schema: "imdb" });
+  if (built === undefined) {
+    built = db.get("SELECT 1 AS x FROM information_schema.tables WHERE table_schema = 'imdb' AND table_name = 'meta'") ? Number(db.get("SELECT built FROM meta").built) : null;
+    // (In SQLite still, from before: converted, not downloaded again.)
+    if (built === null && !building) {
+      try {
+        Deno.statSync(sqliteFile());
+        update(() => {}, { convert: true });
+      } catch { /* none */ }
+    }
   }
-  db = new DatabaseSync(dbFile(), { readOnly: true });
-  return db;
+  return built === null ? null : db;
 }
 
 /** {ready, built (ms), building: {phase, done, total} | null, error} */
 export function status() {
-  let built = null;
-  try {
-    built = Deno.statSync(dbFile()).mtime?.getTime() ?? null;
-  } catch { /* none yet */ }
-  return { ready: built !== null, built, building, error: failed };
+  open();
+  return { ready: !!built, built: built ?? null, building, error: failed };
 }
 
 /** Downloads the datasets and builds the database again; `onChange()` as it goes. */
-export function update(onChange = () => {}) {
+export function update(onChange = () => {}, { convert = false } = {}) {
   if (building) return;
-  building = { phase: "download", done: 0, total: 0 };
+  building = { phase: convert ? "Converting" : "download", done: 0, total: 0 };
   failed = null;
   onChange();
   const worker = new Worker(new URL("./imdb-build.js", import.meta.url), { type: "module" });
@@ -55,10 +58,7 @@ export function update(onChange = () => {}) {
     worker.terminate();
     building = null;
     if (m.error) failed = m.error;
-    else {
-      db?.close();
-      db = null; // the new one
-    }
+    built = undefined; // (the new one's: asked again)
     onChange();
   };
   worker.onerror = (e) => {
@@ -68,7 +68,7 @@ export function update(onChange = () => {}) {
     failed = e.message;
     onChange();
   };
-  worker.postMessage({ dir: imdbDir() });
+  worker.postMessage({ dir: imdbDir(), convert });
 }
 
 const TITLE = `SELECT t.id, t.type, t.title, t.year, t.end_year AS endYear, t.minutes, t.genres, r.rating, r.votes
@@ -85,15 +85,15 @@ export function lookup(name, { series = null } = {}) {
 /**
  * Titles with all of `words` (normalized) in their name, most voted first:
  * candidates for matching, and picking one by hand. The words are looked up
- * in names_fts, the best few hundred by how well they match.
+ * in names' words (a full-text index), the best few hundred by how well they match.
  */
 export function withWords(words, limit = 30) {
   const d = open();
   words = words.map((w) => norm(w)).filter(Boolean);
   if (!d || !words.length) return [];
-  const query = words.map((w) => (w.length > 2 ? `"${w}"*` : `"${w}"`)).join(" "); // ("fred" finds "freds")
-  return d.prepare(`${TITLE} WHERE t.id IN (SELECT id FROM names WHERE rowid IN
-    (SELECT rowid FROM names_fts WHERE names_fts MATCH ? ORDER BY rank LIMIT 400)) ORDER BY coalesce(r.votes, 0) DESC LIMIT ?`).all(query, limit);
+  const query = words.map((w) => (w.length > 2 ? `${w}:*` : w)).join(" & "); // ("fred" finds "freds")
+  return d.prepare(`${TITLE} WHERE t.id IN (SELECT id FROM names WHERE words @@ to_tsquery('simple', ?)
+    ORDER BY ts_rank(words, to_tsquery('simple', ?)) DESC LIMIT 400) ORDER BY coalesce(r.votes, 0) DESC LIMIT ?`).all(query, query, limit);
 }
 
 /** Titles found by what's typed (picking one by hand): its words, the last one a prefix. */
@@ -101,9 +101,9 @@ export function search(text, limit = 30) {
   const words = norm(text).split(" ").filter(Boolean);
   const d = open();
   if (!d || !words.length) return [];
-  const query = words.map((w, i) => (i === words.length - 1 ? `"${w}"*` : `"${w}"`)).join(" ");
-  return d.prepare(`${TITLE} WHERE t.id IN (SELECT id FROM names WHERE rowid IN
-    (SELECT rowid FROM names_fts WHERE names_fts MATCH ? ORDER BY rank LIMIT 2000)) ORDER BY coalesce(r.votes, 0) DESC LIMIT ?`).all(query, limit);
+  const query = words.map((w, i) => (i === words.length - 1 ? `${w}:*` : w)).join(" & ");
+  return d.prepare(`${TITLE} WHERE t.id IN (SELECT id FROM names WHERE words @@ to_tsquery('simple', ?)
+    ORDER BY ts_rank(words, to_tsquery('simple', ?)) DESC LIMIT 2000) ORDER BY coalesce(r.votes, 0) DESC LIMIT ?`).all(query, query, limit);
 }
 
 export function title(id) {

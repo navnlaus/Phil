@@ -1,27 +1,30 @@
 // musicview's library: the songs in the folders marked as music (a folder's
 // Properties in phil: "A music folder"), every one in them and their
 // subfolders, by their tags (title, artist, album...: ffprobe, phil's
-// audio.js), and the radio stations; in an SQLite database
-// (~/.local/state/phil/music.sqlite; node:sqlite, as mediaview's store.js).
+// audio.js), and the radio stations; in PostgreSQL (phil's own server: the "music" schema;
+// engine/postgres.js). (From SQLite (~/.local/state/phil/music.sqlite, before): taken in
+// the first time, the file kept, renamed.)
 //
 // A scan walks the music folders: a song not seen before, or changed (its size
 // or time), is read; one no longer there goes. A music folder that isn't there
 // now (a drive unplugged) keeps its songs (shown as away) till it's back.
 // Incognito: read, never written.
-import { DatabaseSync } from "node:sqlite";
-import { dirname, join } from "@std/path";
+import { join } from "@std/path";
+import { openPostgres } from "../../engine/postgres.js";
+import { pgServer } from "../../engine/pgserver.js";
+import { fromSqlite } from "../../engine/pgmigrate.js";
 import { mediaKind } from "../../engine/media.js";
 import { readAudio } from "../phil/audio.js";
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS songs (
-    path TEXT PRIMARY KEY, root TEXT NOT NULL, size INTEGER, mtime INTEGER, added INTEGER,
+    path TEXT PRIMARY KEY, root TEXT NOT NULL, size BIGINT, mtime BIGINT, added BIGINT,
     title TEXT, artist TEXT, album TEXT, album_artist TEXT, track INTEGER, disc INTEGER,
-    year INTEGER, genre TEXT, duration REAL, cover INTEGER);
+    year INTEGER, genre TEXT, duration DOUBLE PRECISION, cover INTEGER);
   CREATE INDEX IF NOT EXISTS songs_root ON songs (root);
   CREATE TABLE IF NOT EXISTS stations (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, description TEXT, genre TEXT,
-    homepage TEXT, image TEXT, now_playing TEXT, pos REAL);
+    homepage TEXT, image TEXT, now_playing TEXT, pos DOUBLE PRECISION);
   CREATE TABLE IF NOT EXISTS kv (name TEXT PRIMARY KEY, value TEXT); -- view (how it was left), somafm (its stations added)
 `;
 const READ_AT_ONCE = 4; // songs' tags read at once while scanning
@@ -38,20 +41,26 @@ export function filesChanged(paths) {
   for (const fn of changeListeners) fn(paths);
 }
 
+// (One connection for the process, however many Libraries are made.)
+let shared = null;
+function connection() {
+  if (!shared) {
+    shared = openPostgres({ socket: pgServer(), database: "phil", schema: "music" });
+    shared.exec(SCHEMA);
+  }
+  return shared;
+}
+const upsert = (table, key, columns) => `INSERT INTO ${table} VALUES (${columns.map(() => "?").join(", ")}) ON CONFLICT (${key}) DO UPDATE SET ${columns.filter((c) => c !== key).map((c) => `${c} = excluded.${c}`).join(", ")}`;
+
 export class Library {
   #db;
   #write;
 
+  // (`file`: SQLite's, before: taken in once.)
   constructor(file, { write = true } = {}) {
     this.#write = write;
-    try {
-      Deno.mkdirSync(dirname(file), { recursive: true });
-      this.#db = new DatabaseSync(file);
-      this.#db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000;" + SCHEMA);
-    } catch {
-      this.#db = new DatabaseSync(":memory:"); // (a state folder that can't be written: this session's)
-      this.#db.exec(SCHEMA);
-    }
+    this.#db = connection();
+    if (write && file) fromSqlite(file, this.#db, ["songs", "stations", "kv"], { name: "music" });
   }
 
   // ---------------------------------------------------------------- songs
@@ -73,7 +82,7 @@ export class Library {
     if (!this.#write) return;
     const s = songOf(path, info);
     const old = this.#db.prepare("SELECT added FROM songs WHERE path = ?").get(path);
-    this.#db.prepare("INSERT OR REPLACE INTO songs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+    this.#db.prepare(upsert("songs", "path", ["path", "root", "size", "mtime", "added", "title", "artist", "album", "album_artist", "track", "disc", "year", "genre", "duration", "cover"])).run(
       path, root, stat.size, stat.mtime?.getTime() ?? 0, old?.added ?? Date.now(),
       s.title, s.artist, s.album, s.albumArtist, s.track, s.disc, s.year, s.genre, s.duration, s.cover ? 1 : 0,
     );
@@ -96,7 +105,7 @@ export class Library {
   // ---------------------------------------------------------------- radio
 
   stations() {
-    return this.#db.prepare("SELECT * FROM stations ORDER BY pos, name COLLATE NOCASE").all().map((r) => ({
+    return this.#db.prepare("SELECT * FROM stations ORDER BY pos, lower(name)").all().map((r) => ({
       id: r.id, name: r.name, url: r.url, description: r.description, genre: r.genre, homepage: r.homepage, image: r.image, nowPlaying: r.now_playing,
     }));
   }
@@ -109,7 +118,7 @@ export class Library {
   putStation(s) {
     if (!this.#write) return;
     const pos = this.#db.prepare("SELECT pos FROM stations WHERE id = ?").get(s.id)?.pos ?? (this.#db.prepare("SELECT MAX(pos) AS m FROM stations").get()?.m ?? 0) + 1;
-    this.#db.prepare("INSERT OR REPLACE INTO stations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+    this.#db.prepare(upsert("stations", "id", ["id", "name", "url", "description", "genre", "homepage", "image", "now_playing", "pos"])).run(
       s.id, s.name, s.url, s.description ?? null, s.genre ?? null, s.homepage ?? null, s.image ?? null, s.nowPlaying ?? null, pos,
     );
   }
@@ -123,7 +132,7 @@ export class Library {
   }
 
   set(name, value) {
-    if (this.#write) this.#db.prepare("INSERT OR REPLACE INTO kv VALUES (?, ?)").run(name, value);
+    if (this.#write) this.#db.prepare(upsert("kv", "name", ["name", "value"])).run(name, value);
   }
 }
 

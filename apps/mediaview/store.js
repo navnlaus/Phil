@@ -1,19 +1,22 @@
-// mediaview's own data, in an SQLite database (~/.local/state/phil/media.sqlite;
-// node:sqlite, as IMDb's in imdb.js): what's been put right by hand (fixes),
+// mediaview's own data, in PostgreSQL (phil's own server: the "media" schema;
+// engine/postgres.js; from SQLite's ~/.local/state/phil/media.sqlite, before, taken in the
+// first time, the file kept, renamed): what's been put right by hand (fixes),
 // the media folders' files when last seen (for a drive unplugged), the titles
 // matched (media.js), the library as last shown (opened again, it shows at
 // once), and the titles taken off Continue watching. Each change writes what changed, not the whole. The JSON files it
 // replaces (media.json, media-matches.json, media-library.json, next to it)
 // are read in once and removed. Incognito: read, never written.
-import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "@std/path";
+import { openPostgres } from "../../engine/postgres.js";
+import { pgServer } from "../../engine/pgserver.js";
+import { fromSqlite } from "../../engine/pgmigrate.js";
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS fixes (key TEXT PRIMARY KEY, id INTEGER NOT NULL); -- 0: not a movie or show
-  CREATE TABLE IF NOT EXISTS files (root TEXT NOT NULL, path TEXT PRIMARY KEY, size INTEGER, mtime INTEGER);
+  CREATE TABLE IF NOT EXISTS files (root TEXT NOT NULL, path TEXT PRIMARY KEY, size BIGINT, mtime BIGINT);
   CREATE INDEX IF NOT EXISTS files_root ON files (root);
   CREATE TABLE IF NOT EXISTS matches (key TEXT PRIMARY KEY, id INTEGER, sure INTEGER); -- id null: none found
-  CREATE TABLE IF NOT EXISTS dismissed (key TEXT PRIMARY KEY, at INTEGER NOT NULL); -- off Continue watching, as of when it was last watched
+  CREATE TABLE IF NOT EXISTS dismissed (key TEXT PRIMARY KEY, at BIGINT NOT NULL); -- off Continue watching, as of when it was last watched
   CREATE TABLE IF NOT EXISTS kv (name TEXT PRIMARY KEY, value TEXT); -- built (the IMDb database matches are from), last (the library), view (how it was left)
 `;
 
@@ -22,17 +25,15 @@ export class Store {
   #write;
   #last = null; // the library as last written (JSON), so it's written only when it changed
 
+  // (`file`: SQLite's, before: taken in once; the JSON files beside it, before that.)
   constructor(file, { write = true } = {}) {
     this.#write = write;
-    try {
-      Deno.mkdirSync(dirname(file), { recursive: true });
-      this.#db = new DatabaseSync(file);
-      this.#db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000;" + SCHEMA);
-    } catch {
-      this.#db = new DatabaseSync(":memory:"); // (a state folder that can't be written: this session's)
-      this.#db.exec(SCHEMA);
+    this.#db = openPostgres({ socket: pgServer(), database: "phil", schema: "media" });
+    this.#db.exec(SCHEMA);
+    if (write) {
+      fromSqlite(file, this.#db, ["fixes", "files", "matches", "dismissed", "kv"], { name: "mediaview" });
+      this.#importJson(dirname(file));
     }
-    if (write) this.#importJson(dirname(file));
   }
 
   /** key -> IMDb id (0: left out). */
@@ -44,7 +45,7 @@ export class Store {
   setFix(key, id) {
     if (!this.#write) return;
     if (id === null) this.#db.prepare("DELETE FROM fixes WHERE key = ?").run(key);
-    else this.#db.prepare("INSERT OR REPLACE INTO fixes VALUES (?, ?)").run(key, id);
+    else this.#db.prepare("INSERT INTO fixes VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET id = excluded.id").run(key, id);
   }
 
   /** root -> its files when last seen ([{path, size, mtime}]). */
@@ -63,7 +64,7 @@ export class Store {
     const changed = files.filter((f) => had.get(f.path)?.size !== f.size || had.get(f.path)?.mtime !== f.mtime);
     if (!gone.length && !changed.length) return;
     this.#transaction(() => {
-      const del = this.#db.prepare("DELETE FROM files WHERE path = ?"), put = this.#db.prepare("INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?)");
+      const del = this.#db.prepare("DELETE FROM files WHERE path = ?"), put = this.#db.prepare("INSERT INTO files VALUES (?, ?, ?, ?) ON CONFLICT (path) DO UPDATE SET root = excluded.root, size = excluded.size, mtime = excluded.mtime");
       for (const p of gone) del.run(p);
       for (const f of changed) put.run(root, f.path, f.size ?? 0, f.mtime ?? 0);
     });
@@ -88,7 +89,7 @@ export class Store {
     const had = this.matches();
     this.#transaction(() => {
       if (had.built !== built) this.#db.exec("DELETE FROM matches"), this.#set("built", String(built));
-      const put = this.#db.prepare("INSERT OR REPLACE INTO matches VALUES (?, ?, ?)");
+      const put = this.#db.prepare("INSERT INTO matches VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET id = excluded.id, sure = excluded.sure");
       for (const [key, m] of Object.entries(items)) {
         const old = had.built === built ? had.items[key] : undefined;
         if (old !== undefined && JSON.stringify(old) === JSON.stringify(m)) continue;
@@ -103,7 +104,7 @@ export class Store {
   }
 
   dismiss(key, at) {
-    if (this.#write) this.#db.prepare("INSERT OR REPLACE INTO dismissed VALUES (?, ?)").run(key, at);
+    if (this.#write) this.#db.prepare("INSERT INTO dismissed VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET at = excluded.at").run(key, at);
   }
 
   /** How mediaview was left: {tab, genre: {movies, shows}, sort, reverse, layout}. */
@@ -143,7 +144,7 @@ export class Store {
   }
 
   #set(name, value) {
-    this.#db.prepare("INSERT OR REPLACE INTO kv VALUES (?, ?)").run(name, value);
+    this.#db.prepare("INSERT INTO kv VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value").run(name, value);
   }
 
   #transaction(fn) {

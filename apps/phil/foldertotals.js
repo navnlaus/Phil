@@ -1,5 +1,6 @@
-import { DatabaseSync } from "node:sqlite";
 import { basename, dirname, join } from "@std/path";
+import { ident, openPostgres } from "../../engine/postgres.js";
+import { pgServer } from "../../engine/pgserver.js";
 
 const RUNNING = 2; // walks at once
 const STUCK_MS = 60_000; // a walk that's found nothing more for this long is stopped (a drive gone, a share hung); one going on takes as long as it takes (an exFAT drive's big folder: minutes)
@@ -13,16 +14,38 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS totals (
     path TEXT PRIMARY KEY,
     parent TEXT NOT NULL, -- the folder it's in (its total adds this one's up)
-    bytes INTEGER NOT NULL, -- everything in it: own, and its folders' (those on its file system)
-    own INTEGER NOT NULL, -- its own files
-    mtime INTEGER NOT NULL, -- the folder's when it was read (ms); -1: out of date
-    dev INTEGER NOT NULL, -- its file system (st_dev)
-    at INTEGER NOT NULL -- when it was read
-  ) WITHOUT ROWID;
+    bytes BIGINT NOT NULL, -- everything in it: own, and its folders' (those on its file system)
+    own BIGINT NOT NULL, -- its own files
+    mtime BIGINT NOT NULL, -- the folder's when it was read (ms); -1: out of date
+    dev BIGINT NOT NULL, -- its file system (st_dev)
+    at BIGINT NOT NULL -- when it was read
+  );
   CREATE INDEX IF NOT EXISTS totals_parent ON totals (parent);
   CREATE INDEX IF NOT EXISTS totals_at ON totals (at);
 `;
-const INSERT = "INSERT OR REPLACE INTO totals (path, parent, bytes, own, mtime, dev, at) VALUES (?, ?, ?, ?, ?, ?, ?)";
+const INSERT = `INSERT INTO totals (path, parent, bytes, own, mtime, dev, at) VALUES (?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT (path) DO UPDATE SET parent = excluded.parent, bytes = excluded.bytes, own = excluded.own, mtime = excluded.mtime, dev = excluded.dev, at = excluded.at`;
+
+// A schema of its own on the private server (tmpfs: memory), for a session (incognito's, once it
+// changes something; or the shared one unreachable), named by its engine (pid), dropped with
+// the next one made if that's gone.
+function privateTotals(rows = []) {
+  const socket = pgServer("private");
+  const admin = openPostgres({ socket, database: "phil" });
+  for (const { name } of admin.all("SELECT nspname AS name FROM pg_namespace WHERE nspname LIKE 'totals\\_%'")) {
+    const pid = Number(/^totals_(\d+)_/.exec(name)?.[1]);
+    let alive = true;
+    try {
+      alive = pid > 0 && new Deno.Command("ps", { args: ["-p", String(pid)], stdout: "null", stderr: "null" }).outputSync().success;
+    } catch { /* no ps: kept */ }
+    if (!alive) admin.exec(`DROP SCHEMA IF EXISTS ${ident(name)} CASCADE`);
+  }
+  admin.close();
+  const db = openPostgres({ socket, database: "phil", schema: `totals_${Deno.pid}_${crypto.randomUUID().slice(0, 8)}` });
+  db.exec(SCHEMA);
+  for (let i = 0; i < rows.length; i += 5000) db.run("INSERT INTO totals SELECT * FROM json_populate_recordset(NULL::totals, ?::json)", JSON.stringify(rows.slice(i, i + 5000)));
+  return db;
+}
 
 /**
  * Folders' total sizes, everything in them and in their subfolders (like
@@ -48,10 +71,10 @@ const INSERT = "INSERT OR REPLACE INTO totals (path, parent, bytes, own, mtime, 
  * changed in the folder shown: `touched`) has its folder read again. The pages
  * hear of the new totals ({totalOf, bytes}, through `changed`).
  *
- * Kept in an SQLite database (node:sqlite, <thumbs>/folder-totals.sqlite).
- * `readOnly` (incognito): read, never written; its first change (F5, or a
- * delete, copy...) copies what's known into a database in memory, for the
- * session.
+ * Kept in PostgreSQL (phil's own server: the "foldertotals" schema; its SQLite file of before,
+ * <thumbs>/folder-totals.sqlite, gone: worked out again). `readOnly` (incognito): read, never
+ * written; its first change (F5, or a delete, copy...) copies what's known into a schema of its
+ * own on the private server (in memory), for the session.
  *
  * Walks run at the lowest priority (nice, ionice's idle class): a slow drive
  * isn't kept from anything else. Asked with a signal (the folder shown), a
@@ -77,21 +100,15 @@ export class FolderTotals {
     this.#readOnly = readOnly;
     try {
       if (!file) throw new Error("in memory");
-      if (readOnly) {
-        this.#db = new DatabaseSync(file, { readOnly: true });
-        this.#db.prepare("SELECT parent, own FROM totals LIMIT 1").get(); // (one from before: not read)
-      } else {
-        Deno.mkdirSync(dirname(file), { recursive: true });
-        this.#db = new DatabaseSync(file);
-        this.#db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000;");
-        const columns = this.#db.prepare("PRAGMA table_info(totals)").all().map((c) => c.name);
-        if (columns.length && !columns.includes("parent")) this.#db.exec("DROP TABLE totals"); // kept before without what's in them: worked out again
-        this.#db.exec(SCHEMA);
-        Deno.remove(join(dirname(file), "folder-totals.json")).catch(() => {}); // (from before that)
+      this.#db = openPostgres({ socket: pgServer(), database: "phil", schema: "foldertotals" });
+      this.#db.exec(SCHEMA);
+      if (!readOnly) {
+        // (SQLite's of before, and the JSON before that: gone, worked out again as it's browsed.)
+        for (const end of ["", "-wal", "-shm"]) Deno.remove(`${file}${end}`).catch(() => {});
+        Deno.remove(join(dirname(file), "folder-totals.json")).catch(() => {});
       }
     } catch {
-      this.#db = new DatabaseSync(":memory:");
-      this.#db.exec(SCHEMA);
+      this.#db = privateTotals();
       this.#readOnly = false;
     }
     this.queue = []; // folders waiting, the most recently asked for last (done first)
@@ -123,12 +140,7 @@ export class FolderTotals {
   // A change. Read-only (incognito): what's known goes into a database in memory first.
   #run(sql, ...args) {
     if (this.#readOnly) {
-      const memory = new DatabaseSync(":memory:");
-      memory.exec(SCHEMA);
-      const insert = memory.prepare(INSERT);
-      memory.exec("BEGIN");
-      for (const r of this.#db.prepare("SELECT * FROM totals").all()) insert.run(r.path, r.parent, r.bytes, r.own, r.mtime, r.dev, r.at);
-      memory.exec("COMMIT");
+      const memory = privateTotals(this.#db.all("SELECT * FROM totals"));
       this.#db.close();
       this.#db = memory;
       this.#readOnly = false;

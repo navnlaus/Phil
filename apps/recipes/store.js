@@ -1,24 +1,36 @@
 // recipes' database: the recipes (their name, servings, where they're from,
 // the ingredients as pasted and as read: ui/ingredients.js, the steps), in
-// SQLite (~/.local/share/phil/recipes.sqlite: yours, not a cache; node:sqlite,
-// as mediaview's store.js). phil's phone link reads it too (link.js: the
-// app's Recipes). Incognito: read, never written.
-import { DatabaseSync } from "node:sqlite";
-import { dirname, join } from "@std/path";
+// PostgreSQL (phil's own server: the "recipes" schema; engine/postgres.js). phil's phone
+// link reads it too (link.js: the app's Recipes). Incognito: read, never written.
+// (From SQLite (recipes.sqlite, before): taken in the first time, the file kept, renamed.)
+import { join } from "@std/path";
+import { openPostgres } from "../../engine/postgres.js";
+import { pgServer } from "../../engine/pgserver.js";
+import { fromSqlite } from "../../engine/pgmigrate.js";
 import { parse, VERSION } from "./ui/ingredients.js";
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS recipes (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, servings TEXT, source TEXT,
     text TEXT NOT NULL DEFAULT '', ingredients TEXT NOT NULL DEFAULT '[]', parsed INTEGER NOT NULL DEFAULT 0,
-    steps TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL);
+    steps TEXT, created BIGINT NOT NULL, updated BIGINT NOT NULL);
   CREATE TABLE IF NOT EXISTS kv (name TEXT PRIMARY KEY, value TEXT); -- view (how the page was left)
 `;
 
-/** Where it is: $XDG_DATA_HOME/phil/recipes.sqlite. */
+/** Where it was: $XDG_DATA_HOME/phil/recipes.sqlite (SQLite's, before PostgreSQL). */
 export function recipesFile() {
   const data = Deno.env.get("XDG_DATA_HOME") ?? join(Deno.env.get("HOME") ?? "/", ".local", "share");
   return join(data, "phil", "recipes.sqlite");
+}
+
+// (One connection for the process, however many Recipes are made: the phone link makes one a request.)
+let shared = null;
+function connection() {
+  if (!shared) {
+    shared = openPostgres({ socket: pgServer(), database: "phil", schema: "recipes" });
+    shared.exec(SCHEMA);
+  }
+  return shared;
 }
 
 export class Recipes {
@@ -27,14 +39,8 @@ export class Recipes {
 
   constructor(file = recipesFile(), { write = true } = {}) {
     this.#write = write;
-    try {
-      if (write) Deno.mkdirSync(dirname(file), { recursive: true });
-      this.#db = new DatabaseSync(file, { readOnly: !write });
-      this.#db.exec("PRAGMA busy_timeout = 3000;" + (write ? "PRAGMA journal_mode = WAL;" + SCHEMA : ""));
-    } catch {
-      this.#db = new DatabaseSync(":memory:"); // (none yet, or a folder that can't be written: this session's)
-      this.#db.exec(SCHEMA);
-    }
+    this.#db = connection();
+    if (write) fromSqlite(file, this.#db, ["recipes", "kv"], { name: "recipes" });
   }
 
   /** Every recipe: [{id, name, servings, source, text, ingredients, steps, created, updated}], by name. */
@@ -70,7 +76,8 @@ export class Recipes {
     if (id && !old) throw Object.assign(new Error("No such recipe"), { status: 404 });
     id ??= crypto.randomUUID();
     const now = Date.now(), clean = (s) => (String(s ?? "").trim() || null);
-    this.#db.prepare("INSERT OR REPLACE INTO recipes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+    this.#db.prepare(`INSERT INTO recipes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, servings = excluded.servings,
+      source = excluded.source, text = excluded.text, ingredients = excluded.ingredients, parsed = excluded.parsed, steps = excluded.steps, updated = excluded.updated`).run(
       id, clean(name) ?? "Untitled", clean(servings), clean(source), String(text ?? ""), JSON.stringify(parse(text)), VERSION, clean(steps), old?.created ?? now, now,
     );
     return this.get(id);
@@ -89,6 +96,6 @@ export class Recipes {
   }
 
   setView(view) {
-    if (this.#write) this.#db.prepare("INSERT OR REPLACE INTO kv VALUES ('view', ?)").run(JSON.stringify(view));
+    if (this.#write) this.#db.prepare("INSERT INTO kv VALUES ('view', ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value").run(JSON.stringify(view));
   }
 }

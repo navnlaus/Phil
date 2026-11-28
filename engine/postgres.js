@@ -13,8 +13,8 @@
 //
 // Values: numbers (integers within 2^53 as numbers, beyond as BigInt), strings, booleans, null;
 // a column of another type comes as its text. A parameter's type is its value's (an integer:
-// bigint; a fraction: double precision; text; boolean); null's left to the query (`?::bigint IS
-// NULL`, where nothing else says). No locks between processes: every engine's connection is
+// integer, or bigint past 2^31; a fraction: double precision; text; boolean); null's left to the
+// query (`?::bigint IS NULL`, where nothing else says). No locks between processes: every engine's connection is
 // the server's to serve, at once.
 
 const LIBRARY = Deno.env.get("PHIL_LIBPQ") || "libpq.so.5";
@@ -110,6 +110,17 @@ class Postgres {
     return this.all(sql, ...params)[0];
   }
 
+  /** node:sqlite's way: `sql` once, run with its parameters: {all, get, run}. */
+  prepare(sql) {
+    return { all: (...p) => this.all(sql, ...p), get: (...p) => this.get(sql, ...p), run: (...p) => this.run(sql, ...p) };
+  }
+
+  /** `table` filled from `file` (the server reads it: it's yours): tab-separated, \N for null. */
+  copyFrom(table, file, columns = null) {
+    const cols = columns ? ` (${columns.map(ident).join(", ")})` : "";
+    this.exec(`COPY ${table}${cols} FROM '${String(file).replaceAll("'", "''")}' WITH (FORMAT text)`);
+  }
+
   /** `fn` in a transaction: committed if it returns, rolled back if it throws. */
   transaction(fn) {
     this.exec("BEGIN");
@@ -192,7 +203,8 @@ class Postgres {
       let s;
       if (typeof v === "boolean") (types[i] = BOOL), (s = v ? "t" : "f");
       else if (typeof v === "bigint") (types[i] = INT8), (s = String(v));
-      else if (typeof v === "number") (types[i] = Number.isInteger(v) ? INT8 : FLOAT8), (s = String(v));
+      // (An integer: integer if it fits, bigint if not: functions taking an integer (substr) take it.)
+      else if (typeof v === "number") (types[i] = !Number.isInteger(v) ? FLOAT8 : Math.abs(v) < 2 ** 31 ? INT4 : INT8), (s = String(v));
       else (types[i] = TEXT), (s = v instanceof Date ? v.toISOString() : String(v));
       const bytes = cstr(s);
       keep.push(bytes);
