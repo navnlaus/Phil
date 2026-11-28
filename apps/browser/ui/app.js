@@ -444,7 +444,7 @@ function dragTab(tab, e) {
     // (Its place: where the pointer is among the others' middles, as laid out without it: not
     // as drawn, sliding to their places still, which moved it back and forth.)
     const order = stripTabs(), others = order.filter((t) => t !== tab);
-    const from = order.indexOf(tab), room = tab.el.offsetWidth + 3; // (its width and the gap)
+    const from = order.indexOf(tab), room = tab.el.offsetWidth + (parseFloat(getComputedStyle(tabsEl).columnGap) || 0); // (its width and the gap)
     const px = ev.clientX - tabsEl.getBoundingClientRect().left + tabsEl.scrollLeft;
     let to = 0;
     others.forEach((t, i) => {
@@ -1813,7 +1813,7 @@ function dragBookmark(b, el, e, { fromMenu = false } = {}) {
       return;
     }
     const px = ev.clientX - r.left + bar.scrollLeft;
-    const others = items(), inBar = slot.parentNode === bar, room = inBar ? slot.offsetWidth + 1 : 0;
+    const others = items(), inBar = slot.parentNode === bar, room = inBar ? slot.offsetWidth + (parseFloat(getComputedStyle(bar).columnGap) || 0) : 0;
     const shift = (c) => (inBar && [...bar.children].indexOf(c) > [...bar.children].indexOf(slot) ? room : 0);
     // (Over a folder's middle half: into it.)
     const folder = others.find((c) => c.classList.contains("folder") && Number(c.dataset.id) !== b.id

@@ -11,18 +11,21 @@ button.icon:hover:not(:disabled) { background: var(--bg-hover); }
 /* ---------------------------------------------------------------- tabs */
 
 #chrome { flex: none; background: var(--bg); border-bottom: 1px solid var(--border); }
+/* (As phil's themes: square, every bit of room used: nothing in the top bar rounded, nothing
+   round it or between its parts.) */
+#chrome button, #chrome input, #chrome select, #chrome .tab, #chrome .tab-ghost { border-radius: 0; }
 body.fullscreen #chrome { display: none; }
 
 /* The tabs: beside the address bar, as phil's chips (the one shown raised). */
-#tabs { display: flex; gap: 3px; flex: 0 1 auto; min-width: 0; height: 30px; margin-left: 4px; overflow: hidden; position: relative; /* (its tabs' offsetLeft: a drag's places) */ }
+#tabs { display: flex; gap: 0; flex: 0 1 auto; min-width: 0; height: 32px; margin: 0; overflow: hidden; position: relative; /* (its tabs' offsetLeft: a drag's places) */ }
 #toolbar .spacer { flex: 1 0 0; }
 .tab {
-  display: flex; align-items: center; gap: 7px; flex: 0 1 200px; min-width: 40px; height: 30px;
-  padding: 0 4px 0 9px; border: 1px solid transparent; border-radius: 6px;
+  display: flex; align-items: center; gap: 7px; flex: 0 1 200px; min-width: 40px; height: 32px;
+  padding: 0 4px 0 9px; border: 0; border-radius: 0;
   color: var(--text-dim); cursor: default;
 }
 .tab:hover { background: var(--bg-hover); color: var(--text); }
-.tab.here { background: var(--bg-raised); border-color: var(--border); color: var(--text); }
+.tab.here { background: var(--bg-raised); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
 .tab.dragging { background: var(--bg-hover); border: 1px dashed var(--border); }
 .tab.dragging > * { visibility: hidden; }
 .tab-ghost {
@@ -32,7 +35,7 @@ body.fullscreen #chrome { display: none; }
 }
 .tab .favicon { width: 16px; height: 16px; flex: none; border-radius: 3px; }
 .tab .title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; }
-.tab .close { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; display: grid; place-items: center; opacity: 0; color: var(--text-dim); }
+.tab .close { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 0; background: none; display: grid; place-items: center; opacity: 0; color: var(--text-dim); }
 .tab .close svg { width: 13px; height: 13px; }
 .tab:hover .close, .tab.here .close { opacity: 1; }
 .tab .close:hover { background: var(--bg-hover); color: var(--text); }
@@ -40,7 +43,7 @@ body.fullscreen #chrome { display: none; }
 .tab.compact:not(.here) .close { display: none; }
 .tab.narrow { padding: 0; justify-content: center; }
 .tab.narrow .title, .tab.narrow:not(.here) .close { display: none; }
-.tab .audio { flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: none; display: grid; place-items: center; color: var(--text-dim); }
+.tab .audio { flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 0; background: none; display: grid; place-items: center; color: var(--text-dim); }
 .tab .audio:not(.on) { visibility: hidden; pointer-events: none; } /* (its room kept) */
 .tab.showing-load .title { font-variant-numeric: tabular-nums; font-size: 11.5px; color: var(--text-dim); }
 .tab .audio:hover { background: var(--bg-hover); color: var(--text); }
@@ -54,29 +57,30 @@ body.fullscreen #chrome { display: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .letter { display: grid; place-items: center; width: 16px; height: 16px; flex: none; border-radius: 4px; background: var(--accent-bg); color: var(--accent); font-size: 10px; font-weight: 700; text-transform: uppercase; }
 #btn-newtab { flex: none; }
-#private-badge { display: inline-flex; flex: none; align-items: center; gap: 5px; padding: 0 10px; height: 26px; border-radius: 13px; background: color-mix(in srgb, #a970ff 22%, transparent); color: #c9a6ff; font-size: 12px; font-weight: 600; }
+#private-badge { display: inline-flex; flex: none; align-items: center; gap: 5px; padding: 0 10px; height: 32px; border-radius: 0; background: color-mix(in srgb, #a970ff 22%, transparent); color: #c9a6ff; font-size: 12px; font-weight: 600; }
 body.private #toolbar { background: color-mix(in srgb, #a970ff 9%, var(--bg)); }
 
 /* ---------------------------------------------------------------- toolbar */
 
-#toolbar { display: flex; align-items: center; gap: 2px; height: 40px; padding: 4px 6px; }
+#toolbar { display: flex; align-items: stretch; gap: 0; height: 32px; padding: 0; }
+#toolbar button.icon { height: 32px; min-width: 32px; padding: 0 8px; border: 0; }
 #address-wrap {
-  flex: 0 8 460px; min-width: 220px; position: relative; /* (shrinking before the tabs: 8) */ display: flex; align-items: center; gap: 6px; height: 30px; margin: 0 4px;
-  padding: 0 2px 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-raised);
+  flex: 0 8 460px; min-width: 220px; position: relative; /* (shrinking before the tabs: 8) */ display: flex; align-items: center; gap: 6px; height: 32px; margin: 0;
+  padding: 0 0 0 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: var(--bg-raised); box-sizing: border-box;
 }
-#address-wrap:focus-within { border-color: var(--accent); }
+#address-wrap:focus-within { border-bottom-color: var(--accent); }
 #address-icon { color: var(--text-dim); width: 14px; height: 14px; }
 #address-icon.secure { color: var(--good); }
-#address { flex: 1; min-width: 0; height: 28px; padding: 0; border: 0; background: transparent; outline: none !important; font-size: 13.5px; user-select: text; }
+#address { flex: 1; min-width: 0; height: 30px; padding: 0; border: 0; background: transparent; outline: none !important; font-size: 13.5px; user-select: text; }
 #address-wrap .host-dim { color: var(--text-dim); }
-#btn-star { width: 26px; height: 26px; }
+#btn-star { width: 30px; height: 30px; }
 #btn-star.on svg { fill: var(--accent); color: var(--accent); }
-#zoom-badge { padding: 1px 7px; border-radius: 9px; background: var(--accent-bg); color: var(--accent); font-size: 11px; font-weight: 600; cursor: pointer; }
-#progress { position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px; border-radius: 1px; background: var(--accent); transform-origin: left; transform: scaleX(0); opacity: 0; transition: transform 0.2s ease, opacity 0.3s ease; pointer-events: none; }
+#zoom-badge { padding: 1px 7px; border-radius: 0; background: var(--accent-bg); color: var(--accent); font-size: 11px; font-weight: 600; cursor: pointer; }
+#progress { position: absolute; left: 0; right: 0; bottom: -2px; height: 2px; border-radius: 0; background: var(--accent); transform-origin: left; transform: scaleX(0); opacity: 0; transition: transform 0.2s ease, opacity 0.3s ease; pointer-events: none; }
 #progress.on { opacity: 1; }
 #page-buttons { display: contents; }
-.page-btn { position: relative; border-radius: 6px; }
-.page-btn.here { background: var(--bg-raised); border-color: var(--border); color: var(--accent); }
+.page-btn { position: relative; border-radius: 0; }
+.page-btn.here { background: var(--bg-raised); color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
 .page-btn.muted::after { content: ""; position: absolute; right: 5px; bottom: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--text-dim); box-shadow: 0 0 0 1.5px var(--bg); }
 #blocked { color: var(--good); }
 #blocked svg { width: 15px; height: 15px; }
@@ -86,12 +90,12 @@ body.private #toolbar { background: color-mix(in srgb, #a970ff 9%, var(--bg)); }
 #btn-downloads.active { color: var(--accent); }
 #btn-downloads.waiting .ring { background: conic-gradient(var(--accent) 0.25turn, transparent 0); animation: spin 0.9s linear infinite; }
 #btn-videos { position: relative; }
-#btn-videos[data-count]:not([data-count=""])::after, #btn-downloads[data-count]:not([data-count=""])::after { content: attr(data-count); position: absolute; right: 0; top: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--accent); color: #fff; font-size: 10px; font-weight: 700; line-height: 14px; }
+#btn-videos[data-count]:not([data-count=""])::after, #btn-downloads[data-count]:not([data-count=""])::after { content: attr(data-count); position: absolute; right: 0; top: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 0; background: var(--accent); color: #fff; font-size: 10px; font-weight: 700; line-height: 14px; }
 #btn-downloads.active .ring { background: conic-gradient(var(--accent) calc(var(--p, 0) * 1turn), transparent 0); -webkit-mask: radial-gradient(circle, transparent 10px, #000 10.5px); mask: radial-gradient(circle, transparent 10px, #000 10.5px); }
 
 /* ---------------------------------------------------------------- bookmarks bar, find bar */
 
-#bookmarks-bar { display: flex; align-items: center; gap: 1px; height: 30px; padding: 0 6px 3px; overflow: hidden; position: relative; /* (its buttons' offsetLeft: a drag's places) */ }
+#bookmarks-bar { display: flex; align-items: stretch; gap: 0; height: 28px; padding: 0; overflow: hidden; position: relative; /* (its buttons' offsetLeft: a drag's places) */ }
 #bookmarks-bar button.bm-slot { opacity: 0.35; outline: 1px dashed var(--border); }
 #bookmarks-bar button.bm-into { outline: 2px solid var(--accent); background: var(--bg-hover); }
 .bm-ghost {
@@ -103,8 +107,8 @@ body.private #toolbar { background: color-mix(in srgb, #a970ff 9%, var(--bg)); }
 .bm-ghost svg, .bm-ghost img { width: 16px; height: 16px; flex: none; }
 #bookmarks-bar[hidden], body.no-bar #bookmarks-bar { display: none; }
 #bookmarks-bar button, .bm-item {
-  display: inline-flex; align-items: center; gap: 6px; flex: none; min-width: 0; max-width: 180px; height: 26px; padding: 0 8px;
-  border: 0; border-radius: 5px; background: transparent; color: var(--text); font-size: 12.5px;
+  display: inline-flex; align-items: center; gap: 6px; flex: none; min-width: 0; max-width: 180px; height: 28px; padding: 0 8px;
+  border: 0; border-radius: 0; background: transparent; color: var(--text); font-size: 12.5px;
 }
 #bookmarks-bar button span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #bookmarks-bar button:hover { background: var(--bg-hover); }
