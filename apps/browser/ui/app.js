@@ -612,21 +612,24 @@ function updateTabElement(tab, el = tab.el) {
   $(".title", el).textContent = tab.showLoad ? tab.loadText ?? "…" : title;
   el.classList.toggle("showing-load", !!tab.showLoad);
   el.title = tab.showLoad ? `${title}\n${tab.loadTip ?? "Its load: asked for…"}` : title;
-  // (Its sound turned off or down: marked, a click on the mark turning it on again.)
+  // (Its sound turned off or down: marked, a click on the mark turning it on again. Making a
+  // sound: a speaker, a click muting it, as Brave's.)
   // (Its room kept whether it's shown or not: the tab's width the same as the volume changes.)
   const quiet = tab.muted || (tab.volume ?? 100) < 100;
+  const audible = !!tab.audible?.size;
   let mark = $(".audio", el);
   if (!mark) {
     mark = Object.assign(document.createElement("button"), { className: "audio" });
-    mark.addEventListener("click", (e) => (e.stopPropagation(), tab.muted ? muteTab(tab, false) : (tab.volume ?? 100) < 100 && setTabVolume(tab, 100)));
+    mark.addEventListener("click", (e) => (e.stopPropagation(), tab.muted ? muteTab(tab, false) : (tab.volume ?? 100) < 100 ? setTabVolume(tab, 100) : tab.audible?.size && muteTab(tab, true)));
     mark.addEventListener("pointerdown", (e) => e.stopPropagation());
     $(".title", el).after(mark);
   }
   if (isButtonTab(tab)) renderPageButtons();
-  mark.classList.toggle("on", quiet);
-  const markIcon = quiet ? (tab.muted ? "volume-x" : "volume-1") : "";
+  mark.classList.toggle("on", quiet || audible);
+  mark.classList.toggle("playing", audible && !tab.muted);
+  const markIcon = quiet ? (tab.muted ? "volume-x" : "volume-1") : audible ? "volume-2" : "";
   if (mark.dataset.icon !== markIcon) (mark.innerHTML = markIcon ? icon(markIcon) : ""), (mark.dataset.icon = markIcon);
-  mark.title = quiet ? (tab.muted ? "Muted: click to unmute" : `Volume ${tab.volume}%: click for full volume (the wheel over the tab: up, down)`) : "";
+  mark.title = quiet ? (tab.muted ? "Muted: click to unmute" : `Volume ${tab.volume}%: click for full volume (the wheel over the tab: up, down)`) : audible ? "Playing sound: click to mute" : "";
 }
 
 const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downloads: "Downloads", settings: "Settings", playlist: "Playlist", load: "System load", userscripts: "Userscripts", sessions: "Sessions", passwords: "Passwords", ai: "AI" })[internalOf(tab.url)] ?? "New tab";
@@ -635,6 +638,13 @@ const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downlo
 
 function onView(tab, m) {
   if (m.cdp) return void cdpAnswered(m.cdp); // (a DevTools call's answer: cdp())
+  if (m.audible) {
+    // (Making a sound, its frames' any: its tab's speaker, as Brave's.)
+    tab.audible ??= new Set();
+    if (m.audible.on) tab.audible.add(m.audible.frame);
+    else tab.audible.delete(m.audible.frame);
+    return void updateTabElement(tab);
+  }
   if (m.media && typeof m.media === "object") return void onMedia(tab, m.media); // (videos its page plays, found: Download videos; a context menu's media is a word)
   if (m.login) return void onLogin(tab, m.login); // (a login submitted, or a login field clicked: passwords)
   const here = tab === state.here;
@@ -1341,7 +1351,13 @@ const videosClosed = () => {
 // (A frame's report: its whole list. The network's (salir's: its requests', its workers' too):
 // what's new since, added.)
 function onMedia(tab, m) {
-  if (m.reset) return void ((tab.media = null), tab === state.here && renderVideosButton()); // (a page loading: found again)
+  if (m.reset) {
+    // (A page loading: its videos found again; its frames' sound gone with them.)
+    tab.media = null;
+    if (tab.audible?.size) tab.audible.clear(), updateTabElement(tab);
+    if (tab === state.here) renderVideosButton();
+    return;
+  }
   tab.media ??= new Map();
   if (m.frame === "network") {
     const had = tab.media.get("network")?.items ?? [];
