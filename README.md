@@ -1530,18 +1530,20 @@ phil's look, its theme.
   storage in memory only, gone with the window; `browser --incognito`: an engine of
   its own, every window private.
 
-- **Video** Chromium can't play here (H.264, HLS's: CEF's builds have no such codecs) is
-  played by mpv, in the page's own `<video>` (salir's `video: "mpv"`: its controls, CSS,
-  captions the site's still). **Saving videos**: a video's context menu, Save video (a
+- **Video** plays as in Chrome (H.264 and AAC too, with salir built on the system's CEF:
+  Arch's). **Download videos** (the main menu; its button pinnable, its count the page's):
+  the videos the page plays, as salir finds them (its requests', workers' too: HLS playlists,
+  a master's sizes; DASH manifests; whole media files by their type or first bytes whatever
+  they're named), each saved as the page's player has it, or the page's by yt-dlp.
+  **Saving videos**: a video's context menu, Save video (a
   file as any download; a stream, by yt-dlp, its best quality as the page's player asked for
   it: the frame it played in its referrer, the browser's languages, agent and cookies; ffmpeg
   if there's no yt-dlp), or Save the page's
   video (yt-dlp, logged in as the browser is: YouTube's, and some 1800 sites'), in the
   downloads with their progress, canceled from there or phil's Transfers. **Video stats**
-  (a video's context menu): its fps, drops, late frames, decoder, bitrate, buffer, over it.
+  (a video's context menu): its size, frames shown and dropped, buffer, over it.
 
-What it can't do yet: extensions, saved passwords, video a site's script feeds in pieces
-(Media Source Extensions) in H.264 (YouTube's VP9 and AV1 play), DRM, spell checking's
+What it can't do yet: extensions, DRM, spell checking's
 suggestions, restoring the tabs of the last session.
 
 ## camview

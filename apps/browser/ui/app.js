@@ -154,8 +154,6 @@ function viewOptions(how) {
     ...how, keys: [...KEYS, ...Object.keys(CLIPBOARD_KEYS)], profile: PRIVATE || state.incognito ? `private-${WINDOW_ID}` : "default",
     // (Ads blocked as Brave and uBlock do: the lists' network rules, scriptlets, elements hidden: adblock.js.)
     ...(state.settings.blockAds && state.adblock ? { filters: state.adblock.filters, cosmetic: state.adblock.cosmetic } : {}),
-    // (Video Chromium can't play here, H.264 and HLS's: mpv's, in the page's own <video>.)
-    video: "mpv",
     handOff: true, // (its downloads, and magnet: links, phil's: handOff() below)
     ...(state.unblocked ? { unblocked: state.unblocked.file } : {}), // (sites left as they are: the shield, unblock())
     ...(state.userscripts ? { userscripts: state.userscripts } : {}), // (the userscripts switched on: their file, userscripts.js)
@@ -548,7 +546,7 @@ const PAGE_ICONS = { ai: "bot", history: "clock", bookmarks: "bookmark", passwor
 const pinned = (name) => (state.settings.pinnedPages ?? ["playlist", "downloads"]).includes(name);
 function pin(name, on) {
   const now = (state.settings.pinnedPages ?? ["playlist", "downloads"]).filter((n) => n !== name);
-  state.settings.pinnedPages = on ? PAGES.filter((n) => n === name || now.includes(n)) : now;
+  state.settings.pinnedPages = on ? [...PAGES, ...TOOLS].filter((n) => n === name || now.includes(n)) : now;
   put("/api/settings", { pinnedPages: state.settings.pinnedPages }).catch(() => {});
   renderPageButtons();
 }
@@ -576,6 +574,7 @@ function renderPageButtons() {
   const shown = isButtonTab(state.here) ? internalOf(state.here.url) : null;
   for (const b of $$(".page-btn")) b.classList.toggle("here", b.dataset.page === shown);
   $('[data-page="playlist"]', box).classList.toggle("muted", !!pageTab("playlist")?.muted);
+  renderVideosButton();
 }
 
 // A page's button: a click shows it (shown: back to the tab before it), a middle click closes it,
@@ -635,6 +634,7 @@ const pageTitle = (tab) => ({ history: "History", bookmarks: "Bookmarks", downlo
 
 function onView(tab, m) {
   if (m.cdp) return void cdpAnswered(m.cdp); // (a DevTools call's answer: cdp())
+  if (m.media && typeof m.media === "object") return void onMedia(tab, m.media); // (videos its page plays, found: Download videos; a context menu's media is a word)
   if (m.login) return void onLogin(tab, m.login); // (a login submitted, or a login field clicked: passwords)
   const here = tab === state.here;
   // (A page opening reports a blank one first: the address it's opening kept meanwhile, not "New tab".)
@@ -973,8 +973,9 @@ async function fieldClipboard(what) {
 const menu = $("#menu");
 
 /** A menu at (x, y): [{label, key, run, disabled, icon} | null (a line) | {html}]. */
-function openMenu(x, y, items, { right = false } = {}) {
+function openMenu(x, y, items, { right = false, onClose = null } = {}) {
   closePopovers();
+  menuClosed = onClose;
   menu.replaceChildren(...items.filter((it) => it !== undefined).map((it) => {
     if (it === null) return document.createElement("hr");
     if (it.element) return it.element;
@@ -998,10 +999,14 @@ function openMenu(x, y, items, { right = false } = {}) {
   menu.style.top = `${Math.max(4, Math.min(y, innerHeight - h - 4))}px`;
 }
 
+let menuClosed = null; // (the open menu's onClose)
 function closeMenu() {
   if (menu.hidden) return;
   menu.hidden = true;
   overlay(false);
+  const done = menuClosed;
+  menuClosed = null;
+  done?.();
 }
 
 function closePopovers() {
@@ -1036,6 +1041,7 @@ function mainMenu(x, y) {
     { label: "Downloads", key: "Ctrl+J", icon: "download", run: () => openInternal("downloads") },
     ...(keepsPlaylist() ? [{ label: "Playlist", icon: "list-video", run: () => openInternal("playlist") }] : []),
     { label: "System load", icon: "activity", run: () => openInternal("load") },
+    { label: "Download videos", icon: "film", run: () => videosMenu() },
     { label: "AI", icon: "bot", run: () => openInternal("ai") },
     { label: "Userscripts", icon: "code", run: () => openInternal("userscripts") },
     { label: "Sessions (saved, encrypted)", icon: "lock", run: () => openInternal("sessions") },
@@ -1303,13 +1309,106 @@ function fullscreen(on, tab = state.here) {
 // ---------------------------------------------------------------- downloads
 
 // A video's address saved: a stream (HLS) by ffmpeg, as one MP4; a file as any download.
-// A video mpv plays (its stream's address, a playlist's whatever its name), saved as its player had
-// it: `frame`, the page (a frame of it) it played in, its referrer.
+// A video (its stream's address, a playlist's whatever its name), saved as its player had it:
+// `frame`, the page (a frame of it) it played in, its referrer.
 // (One Chromium plays itself: a file, downloaded as any.)
 function saveVideo(tab, url, frame = "", stream = true) {
   if (!stream) return startDownload(tab, url);
   notice("Saving the video…");
   post("/api/save-video", { url, referrer: frame || tab.url, title: tab.title, window: WINDOW_ID, userAgent: navigator.userAgent }).catch((err) => notice(`The video couldn't be saved: ${err.message}`));
+}
+
+// ---------------------------------------------------------------- download videos
+
+// The videos a tab's page plays, as salir finds them (media.js: each frame's, as it fetches them:
+// HLS playlists, DASH manifests, whole media files whatever they're named, <video>s' own),
+// offered to save: the toolbar's button (pinnable, "videos" in pinnedPages; shown, unpinned,
+// while its list's open), its count the page's, its list a click away; the main menu's Download
+// videos opens it. Each saved as its player has it (save-video: yt-dlp, its frame the referrer,
+// the browser's cookies), or the page as yt-dlp knows it.
+const TOOLS = ["videos"];
+let videosOpen = false;
+
+// (A frame's report: its whole list. The network's (salir's: its requests', its workers' too):
+// what's new since, added.)
+function onMedia(tab, m) {
+  if (m.reset) return void ((tab.media = null), tab === state.here && renderVideosButton()); // (a page loading: found again)
+  tab.media ??= new Map();
+  if (m.frame === "network") {
+    const had = tab.media.get("network")?.items ?? [];
+    tab.media.set("network", { ...m, url: tab.url, items: [...had, ...m.items.filter((i) => !had.some((h) => h.url === i.url))] });
+  } else if (m.items.length) tab.media.set(m.frame, m);
+  else tab.media.delete(m.frame);
+  if (tab === state.here) renderVideosButton();
+}
+
+// A tab's videos: every frame's, the newest found first; a master playlist's parts not again.
+function tabVideos(tab) {
+  const by = new Map();
+  for (const f of tab?.media?.values() ?? []) {
+    for (const it of f.items) {
+      const had = by.get(it.url);
+      // (Found twice, by the page and the network: one, what each knew, a frame's address kept.)
+      by.set(it.url, { ...had, ...it, variants: it.variants?.length ? it.variants : had?.variants, frame: had?.frame || f.url || tab.url, at: Math.max(had?.at ?? 0, it.at ?? 0) });
+    }
+  }
+  return [...by.values()].sort((a, b) => b.at - a.at);
+}
+
+function renderVideosButton() {
+  const b = $("#btn-videos");
+  if (!b) return;
+  if (!b.dataset.bound) {
+    b.dataset.bound = "1";
+    b.addEventListener("click", () => videosMenu());
+    b.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      openMenu(e.clientX, e.clientY, [
+        { label: "Download videos", run: () => videosMenu() },
+        null,
+        { label: pinned("videos") ? "Unpin from the toolbar" : "Pin to the toolbar", run: () => pin("videos", !pinned("videos")) },
+      ]);
+    });
+  }
+  const n = state.here?.view ? tabVideos(state.here).length : 0;
+  b.hidden = !(pinned("videos") || videosOpen);
+  b.dataset.count = n ? String(n) : "";
+  b.classList.toggle("here", videosOpen);
+  b.title = `Download videos${n ? `: ${n} on this page` : ""} · right-click: ${pinned("videos") ? "unpin" : "pin"}`;
+}
+
+// A video's line: what it is (its best size, a playlist's; a file's type, size), where it's from.
+function videoLabel(v) {
+  let name = "";
+  try {
+    const u = new URL(v.url);
+    name = `${u.host}${decodeURIComponent(u.pathname).split("/").filter(Boolean).slice(-1).map((s) => ` · ${s}`)[0] ?? ""}`;
+  } catch {
+    name = v.url;
+  }
+  if (name.length > 70) name = `${name.slice(0, 67)}…`;
+  const best = v.variants?.[0];
+  const what = v.kind === "hls" ? `Stream (HLS)${best?.height ? `, ${best.height}p` : ""}${v.variants?.length > 1 ? `, ${v.variants.length} sizes` : ""}`
+    : v.kind === "dash" ? "Stream (DASH)"
+    : `${(v.type || "").replace(/^(video|audio)\//, "").toUpperCase() || "Media"} file${v.size ? `, ${size(v.size)}` : ""}`;
+  return { label: name, key: what };
+}
+
+function videosMenu() {
+  const tab = state.here;
+  videosOpen = true;
+  renderVideosButton();
+  const b = $("#btn-videos"), r = b.getBoundingClientRect();
+  const list = tab?.view ? tabVideos(tab) : [];
+  const items = [];
+  if (tab?.view) items.push({ label: "This page's video (yt-dlp)", icon: "globe", key: "its best", run: () => savePageVideo(tab) });
+  if (list.length) items.push(null);
+  for (const v of list.slice(0, 30)) {
+    const { label, key } = videoLabel(v);
+    items.push({ label, key, icon: "film", run: () => saveVideo(tab, v.url, v.frame, true) });
+  }
+  if (!list.length) items.push({ label: tab?.view ? "No videos found on this page yet (play one)" : "Not a web page", disabled: true });
+  openMenu(r.right, r.bottom + 4, items, { right: true, onClose: () => ((videosOpen = false), renderVideosButton()) });
 }
 
 // What plays on the page, saved by yt-dlp (its best video and sound in one file; logged in as the browser is).

@@ -85,7 +85,8 @@ body.private #toolbar { background: color-mix(in srgb, #a970ff 9%, var(--bg)); }
 #btn-downloads .ring { position: absolute; inset: 3px; border-radius: 50%; pointer-events: none; }
 #btn-downloads.active { color: var(--accent); }
 #btn-downloads.waiting .ring { background: conic-gradient(var(--accent) 0.25turn, transparent 0); animation: spin 0.9s linear infinite; }
-#btn-downloads[data-count]:not([data-count=""])::after { content: attr(data-count); position: absolute; right: 0; top: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--accent); color: #fff; font-size: 10px; font-weight: 700; line-height: 14px; }
+#btn-videos { position: relative; }
+#btn-videos[data-count]:not([data-count=""])::after, #btn-downloads[data-count]:not([data-count=""])::after { content: attr(data-count); position: absolute; right: 0; top: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--accent); color: #fff; font-size: 10px; font-weight: 700; line-height: 14px; }
 #btn-downloads.active .ring { background: conic-gradient(var(--accent) calc(var(--p, 0) * 1turn), transparent 0); -webkit-mask: radial-gradient(circle, transparent 10px, #000 10.5px); mask: radial-gradient(circle, transparent 10px, #000 10.5px); }
 
 /* ---------------------------------------------------------------- bookmarks bar, find bar */
