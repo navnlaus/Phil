@@ -46,9 +46,10 @@ const KEYS = [
 // The clipboard's keys, from a web page: done through the desktop's clipboard (kit.js), Chromium's own
 // doesn't reach it here. (In the browser's own fields: as kit.js's clipboardKey has them.)
 const CLIPBOARD_KEYS = {
-  "Ctrl+C": "copy", "Ctrl+Insert": "copy", "Super+C": "copy",
-  "Ctrl+X": "cut", "Shift+Delete": "cut", "Super+X": "cut",
-  "Ctrl+V": "paste", "Ctrl+Shift+V": "paste", "Shift+Insert": "paste", "Super+V": "paste",
+  // (Ctrl+Super+…: Omarchy's Super+C, X, V, sent as Ctrl+C, X, V with Super still held.)
+  "Ctrl+C": "copy", "Ctrl+Insert": "copy", "Super+C": "copy", "Ctrl+Super+C": "copy",
+  "Ctrl+X": "cut", "Shift+Delete": "cut", "Super+X": "cut", "Ctrl+Super+X": "cut",
+  "Ctrl+V": "paste", "Ctrl+Shift+V": "paste", "Shift+Insert": "paste", "Super+V": "paste", "Ctrl+Super+V": "paste",
 };
 const ZOOMS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 const level = (factor) => Math.log(factor) / Math.log(1.2); // (Chromium's zoom level: each step ×1.2)
