@@ -632,8 +632,10 @@ export function createServer({ profile = {}, open = null, float = null, restart 
         case "POST /api/window": {
           // (By this engine: this window's, its profile with it. Not the command, which goes to the
           // newest engine, another after an install, its browser kept from this one's profile.)
-          const { private: p, url: page } = await body();
-          if (open) open({ app: "browser", urls: page ? [String(page)] : [], private: !!p });
+          // (adopt: a tab dragged out of a window, its page live (ui/app.js releaseTab): this engine's
+          // salir's, so not by another's.)
+          const { private: p, url: page, adopt } = await body();
+          if (open) open({ app: "browser", urls: page ? [String(page)] : [], private: !!p, ...(adopt && typeof adopt === "object" ? { adopt } : {}) });
           else spawn(engineCommand()[0], [...engineCommand().slice(1), "browser", ...(incognito ? ["--incognito"] : []), ...(p ? ["--private"] : []), ...(page ? [String(page)] : [])]);
           return json({ ok: true });
         }
@@ -774,7 +776,7 @@ export function createServer({ profile = {}, open = null, float = null, restart 
         case "POST /api/tab-over": {
           // {id}: a tab dragged out of window id: another browser window of this engine's under the
           // pointer (Hyprland's: its title), told where (it marks the place in its strip): {target};
-          // {id, drop: {url}}: let go there: the tab opened in it, the window brought forward:
+          // {id, drop: {url, adopt?...}}: let go there: the tab opened in it, the window brought forward:
           // {moved}; {id, end: true}: let go elsewhere (the mark taken away).
           const b = await body();
           const from = windows.get(b.id);
@@ -785,7 +787,8 @@ export function createServer({ profile = {}, open = null, float = null, restart 
           if (!hit) return json({ target: false, moved: false });
           if (b.drop) {
             dragTarget = null;
-            hit[1].send({ dragOver: null, dropTab: { url: String(b.drop.url ?? ""), x: at.x } });
+            // (Its page live, let go of by its view (ui/app.js releaseTab): the other window's view adopts it.)
+            hit[1].send({ dragOver: null, dropTab: { ...(b.drop.adopt != null ? b.drop : {}), url: String(b.drop.url ?? ""), x: at.x } });
             await focusWindow(at.address);
             return json({ target: true, moved: true });
           }

@@ -462,7 +462,9 @@ function dragTab(tab, e) {
       if (dx) t.el.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: 150, easing: "ease-out" });
     }
   };
-  const toOwnWindow = () => post("/api/window", { url: tab.url, private: PRIVATE }).then(() => close(tab)).catch((err) => notice(`It couldn't be moved to a window of its own: ${err.message}`));
+  // (Its page, live, to the new window (releaseTab); not moved: back in its tab here.)
+  const toOwnWindow = (moved) => post("/api/window", { url: tab.url, private: PRIVATE, ...(moved ? { adopt: moved } : {}) }).then(() => close(tab))
+    .catch((err) => (retake(tab, moved), notice(`It couldn't be moved to a window of its own: ${err.message}`)));
   const up = () => {
     removeEventListener("pointermove", move);
     removeEventListener("pointerup", up);
@@ -475,17 +477,18 @@ function dragTab(tab, e) {
       ghost.remove();
       tab.el.classList.remove("dragging");
       const last = stripTabs().length === 1;
-      post("/api/tab-over", { id: WINDOW_ID, drop: { url: tab.url } }).then((r) => {
+      releaseTab(tab).then((moved) => post("/api/tab-over", { id: WINDOW_ID, drop: moved ?? { url: tab.url } }).then((r) => {
         if (r?.moved) return last ? closeWindow() : close(tab);
-        if (!last) return toOwnWindow();
-      }).catch((err) => notice(`It couldn't be moved: ${err.message}`));
+        if (!last) return toOwnWindow(moved);
+        retake(tab, moved);
+      }).catch((err) => (retake(tab, moved), notice(`It couldn't be moved: ${err.message}`))));
       return;
     }
     if (away) {
       // (Its page in a new window, this tab gone.)
       ghost.remove();
       tab.el.classList.remove("dragging");
-      return toOwnWindow();
+      return void releaseTab(tab).then(toOwnWindow);
     }
     const r = tab.el.getBoundingClientRect(), g = ghost;
     g.animate([{ left: g.style.left, top: g.style.top }, { left: `${r.left}px`, top: `${r.top}px` }], { duration: 120, easing: "ease-out" }).finished
@@ -493,6 +496,42 @@ function dragTab(tab, e) {
   };
   addEventListener("pointermove", move);
   addEventListener("pointerup", up);
+}
+
+// A tab's page let go of by its view, live (salir's "release": the view gone from this window, its
+// page kept for another window's view to adopt: not loaded again, its scroll, what's typed in it,
+// its video playing, its history kept): what the tab there's made with (adoptTab): the page's
+// number, what this tab showed. Null if it can't be (one of the browser's pages; salir didn't): its
+// address opened there instead.
+function releaseTab(tab) {
+  if (!tab.view) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), 1000);
+    tab.onReleased = (n) => (clearTimeout(timer), resolve(n ?? null));
+    tab.view.send({ release: true });
+  }).then((n) => {
+    tab.onReleased = null;
+    if (n == null) return null;
+    return { adopt: n, url: tab.url, title: tab.title, icon: tab.icon, back: tab.back, forward: tab.forward, zoom: tab.zoom, muted: !!tab.muted, volume: tab.volume ?? 100, audible: [...(tab.audible ?? [])] };
+  });
+}
+
+// A tab whose page was let go of (releaseTab), not moved after all: its page back in it.
+function retake(tab, moved) {
+  if (!moved || !state.tabs.includes(tab)) return;
+  tab.view?.remove();
+  tab.box?.remove();
+  makeView(tab, { adopt: moved.adopt });
+}
+
+// A tab another window let go of (releaseTab): its page, live, in a new tab here, as it was shown.
+function adoptTab(moved, opts = {}) {
+  const tab = newTab(String(moved.url ?? ""), { ...opts, adopt: Number(moved.adopt) });
+  Object.assign(tab, { title: String(moved.title ?? ""), icon: moved.icon ?? null, back: !!moved.back, forward: !!moved.forward, zoom: Number(moved.zoom) || 0,
+    muted: !!moved.muted, volume: Number(moved.volume) || 100, audible: new Set(moved.audible ?? []), loading: false });
+  updateTabElement(tab);
+  if (tab === state.here) updateToolbar();
+  return tab;
 }
 
 // Where in the strip window-x `x` (CSS pixels) is: the strip tabs' index it'd go before.
@@ -647,6 +686,7 @@ function onView(tab, m) {
   }
   if (m.media && typeof m.media === "object") return void onMedia(tab, m.media); // (videos its page plays, found: Download videos; a context menu's media is a word)
   if (m.login) return void onLogin(tab, m.login); // (a login submitted, or a login field clicked: passwords)
+  if ("released" in m) return void tab.onReleased?.(m.released); // (its page let go of: releaseTab)
   const here = tab === state.here;
   // (A page opening reports a blank one first: the address it's opening kept meanwhile, not "New tab".)
   const blank = (u) => !u || u === "about:blank";
@@ -3194,11 +3234,19 @@ async function start() {
   // The tabs of the last window closed, opened again (its own session, given: a window opened to
   // take one), then those it was given.
   const urls = params.getAll("url");
+  // (A tab dragged out of another window into this new one: its page, live: adoptTab.)
+  const adopted = (() => {
+    try {
+      return params.get("adopt") ? JSON.parse(params.get("adopt")) : null;
+    } catch {
+      return null;
+    }
+  })();
   const kept = PRIVATE || s.incognito ? null : await api(`/api/restore?window=${WINDOW_ID}${params.get("session") ? `&session=${encodeURIComponent(params.get("session"))}` : ""}`).catch(() => null);
   if (kept?.ai) state.ai = { ...state.ai, ...kept.ai }; // (its AI page's, as the window had it)
   if (kept?.tabs?.length) {
     kept.tabs.forEach((t, i) => {
-      const tab = newTab(t.url, { background: urls.length > 0 || i !== kept.here });
+      const tab = newTab(t.url, { background: urls.length > 0 || !!adopted || i !== kept.here });
       tab.title = t.title;
       updateTabElement(tab);
     });
@@ -3207,6 +3255,7 @@ async function start() {
   // (A saved session opened: in this window, a private one, its cookies, storage and tabs.)
   const restore = params.get("restore") ? await api(`/api/sessions/restore?id=${encodeURIComponent(params.get("restore"))}`).catch(() => null) : null;
   if (restore) restoreSession(restore).catch((err) => notice(`The session couldn't be opened in full: ${err.message}`));
+  else if (adopted) adoptTab(adopted);
   else if (urls.length) urls.forEach((u, i) => (internalOf(addressFor(u) ?? "") ? openInternal(internalOf(addressFor(u))) : newTab(addressFor(u) ?? "", { background: i > 0 })));
   else if (!kept?.tabs?.length) newTab("");
   keepSession();
@@ -3223,7 +3272,7 @@ async function start() {
     if ("dragOver" in m) dropMark(m.dragOver?.x ?? null);
     if (m.dropTab) {
       const at = stripAt(m.dropTab.x), strip = stripTabs();
-      const t = newTab(m.dropTab.url);
+      const t = m.dropTab.adopt != null ? adoptTab(m.dropTab) : newTab(m.dropTab.url);
       state.tabs.splice(state.tabs.indexOf(t), 1);
       state.tabs.splice(strip[at] ? state.tabs.indexOf(strip[at]) : state.tabs.length, 0, t);
       renderTabs();
