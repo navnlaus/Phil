@@ -3,8 +3,11 @@
 // channel (JSON lines on its stdin and stdout). One salir for all the engine's
 // windows, started with the first, with a profile of its own
 // (~/.local/state/phil/salir; a throwaway one for incognito, or while another
-// engine's salir still has it: the user asked first, on the desktop's
-// notifications, whether to close that one's windows instead). With no windows left for IDLE_MS, a background
+// engine's salir still has it: the user asked first, for the browser, on the
+// desktop's notifications, whether to close that one's windows instead). One on
+// a temporary profile meanwhile, the real one free again: a second salir on it,
+// for the windows opened from then on (the browser's with its logins: no
+// restart needed); the temporary one let go as its last window closes. With no windows left for IDLE_MS, a background
 // engine's salir is closed (it starts again with the next window).
 //
 // A window's address carries its server's session token (the server sets its
@@ -69,98 +72,116 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
   const stateHome = Deno.env.get("XDG_STATE_HOME") || join(Deno.env.get("HOME") ?? "/", ".local/state");
   const tempDir = join(runtime, `phil-salir-${Deno.pid}`);
   const ownProfile = ephemeral ? join(tempDir, "profile") : join(stateHome, "phil", "salir");
-  let profile = ownProfile;
-  let session = null; // {send, closed}: salir running, once it's said it's ready
+  // The salirs running (each {send, closed, pid, exited, temporary, told}, once it's said it's
+  // ready): one on the profile, or one on a temporary one while another's salir has the profile,
+  // or both (the profile free again: the windows opened since on it).
+  let sessions = [];
   let starting = null;
   let nextWindow = 1, retiring = false, stopped = false, idleTimer = 0;
   const windows = new Map(); // id -> { appId, opener?, request? } of the windows open (opener: the window that asked for it)
   const placer = createPlacer();
   const { promise: done, resolve: finish } = Promise.withResolvers();
 
-  // salir, started when the first window opens (and again if it went).
-  // (`forBrowser`: the window it's started for is the browser's: the profile's logins matter to
-  // it. Another app's: a temporary profile, unasked, if another salir has it.)
-  let temporary = false, told = false;
+  // The salir a window opens in (`forBrowser`: the browser's: the profile's logins matter to it):
+  // the one on the profile; none, one started on it if it's free; if another engine's salir has
+  // it, the one on a temporary profile (started if there's none; the browser's: the user asked
+  // first whether to close that one's windows instead, or told once why it has no logins).
+  // (One at a time: a start waits for the one before.)
   function start(forBrowser = false) {
-    if (session) {
-      // (Started for another app on a temporary profile, the browser now: said why it has no logins.)
-      if (forBrowser && temporary && !told) {
-        told = true;
+    const next = (starting ?? Promise.resolve()).catch(() => {}).then(() => pick(forBrowser));
+    starting = next;
+    next.finally(() => starting === next && (starting = null)).catch(() => {});
+    return next;
+  }
+
+  async function pick(forBrowser) {
+    const live = sessions.filter((x) => !x.closed);
+    const own = live.find((x) => !x.temporary), temp = live.find((x) => x.temporary);
+    if (own) return own;
+    let holder = ephemeral ? null : await inUse(ownProfile);
+    let asked = false;
+    if (holder && forBrowser && !temp) {
+      asked = true;
+      if (await askToClose(holder)) {
+        await closeHolder(holder);
+        holder = await inUse(ownProfile);
+      }
+    }
+    if (!holder) return await launch(ownProfile, false);
+    if (temp) {
+      if (forBrowser && !temp.told) {
+        temp.told = true;
         new Deno.Command("notify-send", { args: ["--app-name", "phil", "--", "This browser window has a temporary profile", "An older phil still has your browser profile (logins) open. Close all phil windows and open the browser again to have it."], stdin: "null", stdout: "null", stderr: "null" }).spawn();
       }
-      return Promise.resolve(session);
+      return temp;
     }
-    starting ??= (async () => {
-      await Deno.mkdir(tempDir, { recursive: true, mode: 0o700 });
-      // The profile in use by another engine's salir (one retired, its windows still open; or one
-      // started at the same moment): a profile of its own then, for this run.
-      profile = ownProfile;
-      const holder = ephemeral ? null : await inUse(ownProfile);
-      if (holder && forBrowser && await askToClose(holder)) await closeHolder(holder);
-      if (!ephemeral && await inUse(ownProfile)) {
-        profile = join(tempDir, "profile");
-        temporary = true;
-        told = forBrowser; // (asked already)
-        trace("profile in use by another salir: a temporary one");
-      }
-      await Deno.mkdir(profile, { recursive: true, mode: 0o700 }).catch(() => {});
-      const plugin = await findMpvPlugin();
-      trace(plugin ? `mpv plugin: ${plugin}` : "no mpv plugin");
-      const args = ["--control", "--data", profile, ...(plugin ? ["--plugin", `mpv=${plugin}`] : [])];
-      // "sharedTextures": false in phil's settings: pages' frames through memory, not
-      // shared on the GPU (salir's SALIR_SHARED_TEXTURES=0: slower; for a driver that
-      // misbehaves with them).
-      const shared = await sharedTextures();
-      trace(shared ? "pages' frames shared on the GPU" : "pages' frames through memory (sharedTextures: false)");
-      const env = shared ? undefined : { SALIR_SHARED_TEXTURES: "0" };
-      const child = new Deno.Command(program, { args, env, stdin: "piped", stdout: "piped", stderr: "inherit" }).spawn();
-      const writer = child.stdin.getWriter();
-      const encoder = new TextEncoder();
-      const { promise: ready, resolve: isReady } = Promise.withResolvers();
-      const s = {
-        closed: false,
-        send: (command) => (s.closed ? Promise.resolve() : writer.write(encoder.encode(JSON.stringify(command) + "\n")).catch(() => {})),
-      };
-      // Its events, a line each.
-      (async () => {
-        let pending = "";
-        const decoder = new TextDecoder();
-        try {
-          for await (const chunk of child.stdout) {
-            pending += decoder.decode(chunk, { stream: true });
-            for (let nl; (nl = pending.indexOf("\n")) !== -1;) {
-              const line = pending.slice(0, nl);
-              pending = pending.slice(nl + 1);
-              let event;
-              try {
-                event = JSON.parse(line);
-              } catch {
-                continue;
-              }
-              if (event.ready) isReady();
-              else onEvent(event);
+    trace("profile in use by another salir: a temporary one");
+    const t = await launch(join(tempDir, "profile"), true);
+    t.told = asked;
+    return t;
+  }
+
+  // salir started on `profile` (`temporary`: not the engine's own, another's salir had that).
+  async function launch(profile, temporary) {
+    await Deno.mkdir(tempDir, { recursive: true, mode: 0o700 });
+    await Deno.mkdir(profile, { recursive: true, mode: 0o700 }).catch(() => {});
+    const plugin = await findMpvPlugin();
+    trace(plugin ? `mpv plugin: ${plugin}` : "no mpv plugin");
+    const args = ["--control", "--data", profile, ...(plugin ? ["--plugin", `mpv=${plugin}`] : [])];
+    // "sharedTextures": false in phil's settings: pages' frames through memory, not
+    // shared on the GPU (salir's SALIR_SHARED_TEXTURES=0: slower; for a driver that
+    // misbehaves with them).
+    const shared = await sharedTextures();
+    trace(shared ? "pages' frames shared on the GPU" : "pages' frames through memory (sharedTextures: false)");
+    const env = shared ? undefined : { SALIR_SHARED_TEXTURES: "0" };
+    const child = new Deno.Command(program, { args, env, stdin: "piped", stdout: "piped", stderr: "inherit" }).spawn();
+    const writer = child.stdin.getWriter();
+    const encoder = new TextEncoder();
+    const { promise: ready, resolve: isReady } = Promise.withResolvers();
+    const s = {
+      closed: false,
+      temporary,
+      told: false,
+      send: (command) => (s.closed ? Promise.resolve() : writer.write(encoder.encode(JSON.stringify(command) + "\n")).catch(() => {})),
+    };
+    // Its events, a line each.
+    (async () => {
+      let pending = "";
+      const decoder = new TextDecoder();
+      try {
+        for await (const chunk of child.stdout) {
+          pending += decoder.decode(chunk, { stream: true });
+          for (let nl; (nl = pending.indexOf("\n")) !== -1;) {
+            const line = pending.slice(0, nl);
+            pending = pending.slice(nl + 1);
+            let event;
+            try {
+              event = JSON.parse(line);
+            } catch {
+              continue;
             }
+            if (event.ready) isReady();
+            else onEvent(event);
           }
-        } catch { /* gone */ }
-      })();
-      child.status.then(() => {
-        s.closed = true;
-        isReady();
-        if (session === s) session = null;
-        windows.clear();
-        trace("salir gone");
-        if (!keepRunning || retiring) stop();
-      });
-      s.exited = child.status;
-      s.pid = child.pid;
-      await ready;
-      if (s.closed) throw new Error("it stopped as it started");
-      if (trustCertificate) await s.send({ trust_certificate: trustCertificate });
-      trace(`salir started: ${program}`);
-      session = s;
-      return s;
-    })().finally(() => (starting = null));
-    return starting;
+        }
+      } catch { /* gone */ }
+    })();
+    child.status.then(() => {
+      s.closed = true;
+      isReady();
+      sessions = sessions.filter((x) => x !== s);
+      for (const [id, w] of windows) if (w.s === s) windows.delete(id);
+      trace(`salir gone${temporary ? " (the temporary profile's)" : ""}`);
+      if (!sessions.length && (!keepRunning || retiring)) stop();
+    });
+    s.exited = child.status;
+    s.pid = child.pid;
+    await ready;
+    if (s.closed) throw new Error("it stopped as it started");
+    if (trustCertificate) await s.send({ trust_certificate: trustCertificate });
+    trace(`salir started: ${program}${temporary ? " (a temporary profile)" : ""}`);
+    sessions.push(s);
+    return s;
   }
 
   // The running salir that has `dir` (CEF's SingletonLock in it: "<host>-<pid>", that pid alive): its
@@ -209,27 +230,27 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
     if (event.closed) {
       const w = windows.get(event.closed);
       windows.delete(event.closed);
-      if (w?.request && windows.has(w.opener)) session?.send({ send: { window: w.opener, message: { phil: "closed", request: w.request } } });
+      if (w?.request && windows.has(w.opener)) windows.get(w.opener).s.send({ send: { window: w.opener, message: { phil: "closed", request: w.request } } });
       trace(`window ${event.closed} closed`);
+      // (A salir on a temporary profile (the real one another's then) with no windows left: let go at
+      // once, so the next window has the real one if it's free by then, its logins.)
+      if (w?.s.temporary && ![...windows.values()].some((x) => x.s === w.s) && (windows.size > 0 || (keepRunning && !retiring))) w.s.send({ quit: true });
       if (windows.size > 0) return;
       if (!keepRunning || retiring) return void stop();
-      // (On a profile of its own for now, the real one another's then: let go at once, so the next
-      // window has the real one if it's free by then, its logins.)
-      if (!ephemeral && profile !== ownProfile) return void session?.send({ quit: true });
       clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => windows.size === 0 && session?.send({ quit: true }), IDLE_MS);
+      idleTimer = setTimeout(() => windows.size === 0 && sessions.forEach((x) => x.send({ quit: true })), IDLE_MS);
     } else if (event.message) {
       // A page's window.salir.send(): {phil: "ready", detail?} or {phil: "close"} (kit.js).
       const { window, message } = event.message;
       if (message?.phil === "ready") trace(`page ${window} ready ${message.detail ?? ""}`);
-      else if (message?.phil === "close") session?.send({ close: window });
+      else if (message?.phil === "close") windows.get(window)?.s.send({ close: window });
       else if (message?.phil === "open") onOpenRequest(window, message); // (another app's window over this one: kit.js openOver)
       else if (message?.phil === "tell") tellOpener(window, message.message); // (kit.js tellParent)
       else if (message?.phil === "detach" || message?.phil === "attach") {
         // Out of the Hyprland group it's in, or back in it (its page's Detach, Attach).
         const title = windows.get(window)?.attached, back = message.phil === "attach";
         (back ? placer.reattach(title) : placer.detach(title)).then((ok) => {
-          session?.send({ send: { window, message: { phil: back ? "attached" : "detached", ok } } });
+          windows.get(window)?.s.send({ send: { window, message: { phil: back ? "attached" : "detached", ok } } });
         });
       }
     } else if (event.error) console.error(`${name}: salir: ${event.error}`);
@@ -238,16 +259,14 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
   // To the window `id` was opened over (its page's openOver), what `id`'s page tells it.
   function tellOpener(id, message) {
     const w = windows.get(id);
-    if (w?.request && windows.has(w.opener)) session?.send({ send: { window: w.opener, message: { phil: "told", request: w.request, message } } });
+    if (w?.request && windows.has(w.opener)) windows.get(w.opener).s.send({ send: { window: w.opener, message: { phil: "told", request: w.request, message } } });
   }
 
   async function stop() {
     if (stopped) return;
     stopped = true;
     clearTimeout(idleTimer);
-    const s = session;
-    session = null;
-    if (s && !s.closed) {
+    await Promise.all(sessions.splice(0).filter((s) => !s.closed).map(async (s) => {
       await s.send({ quit: true });
       // (Done with its profile; one still going 5 s after it was told (its pages closing: a stream
       // playing), ended: the next engine (a restart's) has the profile, not a question about it.)
@@ -259,7 +278,7 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
         } catch { /* gone */ }
         await Promise.race([s.exited, new Promise((r) => setTimeout(r, 1000))]);
       }
-    }
+    }));
     await Deno.remove(tempDir, { recursive: true }).catch(() => {}); // (incognito's profile, a borrowed one)
     finish();
   }
@@ -290,15 +309,16 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
      */
     async openWindow(url, { appId, embeds = false, over = null }) {
       if (stopped) return;
-      let s;
+      // (Over another window: in its salir, Hyprland's group with it.)
+      let s = over && windows.get(over.opener)?.s;
       try {
-        s = await start(/^phil-browser/.test(appId)); // (the browser's: its logins in the profile)
+        s = s && !s.closed ? s : await start(/^phil-browser/.test(appId)); // (the browser's: its logins in the profile)
       } catch (err) {
         return console.error(`${name}: couldn't start salir (${program}): ${err.message}`);
       }
       clearTimeout(idleTimer);
       const id = String(nextWindow++);
-      windows.set(id, { appId, opener: over?.opener, request: over?.request });
+      windows.set(id, { appId, opener: over?.opener, request: over?.request, s });
       const title = over ? await placer.attach({ pid: s.pid }) : null;
       if (title) {
         windows.get(id).attached = title; // (Detach: its page's button, which ?attached=1 shows)
@@ -322,7 +342,7 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
         return;
       }
       const id = String(nextWindow++);
-      windows.set(id, { appId });
+      windows.set(id, { appId, s });
       await s.send({ open: { id, url, app_id: appId, width, height, background: [0, 0, 0, 0], initial_title: "phil tab" } });
     },
 

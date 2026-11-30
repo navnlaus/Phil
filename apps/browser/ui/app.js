@@ -528,7 +528,7 @@ function retake(tab, moved) {
 function adoptTab(moved, opts = {}) {
   const tab = newTab(String(moved.url ?? ""), { ...opts, adopt: Number(moved.adopt) });
   Object.assign(tab, { title: String(moved.title ?? ""), icon: moved.icon ?? null, back: !!moved.back, forward: !!moved.forward, zoom: Number(moved.zoom) || 0,
-    muted: !!moved.muted, volume: Number(moved.volume) || 100, audible: new Set(moved.audible ?? []), loading: false });
+    muted: !!moved.muted, volume: Number(moved.volume) || 100, audible: new Set(moved.audible ?? []), loading: false, adopting: !!tab.url });
   updateTabElement(tab);
   if (tab === state.here) updateToolbar();
   return tab;
@@ -687,6 +687,15 @@ function onView(tab, m) {
   if (m.media && typeof m.media === "object") return void onMedia(tab, m.media); // (videos its page plays, found: Download videos; a context menu's media is a word)
   if (m.login) return void onLogin(tab, m.login); // (a login submitted, or a login field clicked: passwords)
   if ("released" in m) return void tab.onReleased?.(m.released); // (its page let go of: releaseTab)
+  // (A page to adopt that isn't this salir's (the window let go of it in another: one on a temporary
+  // profile then), or gone: its address loaded instead.)
+  if (typeof m.error === "string" && tab.adopting) {
+    tab.adopting = false;
+    tab.view?.remove();
+    tab.box?.remove();
+    return void makeView(tab, { url: tab.url });
+  }
+  tab.adopting = false; // (adopted: its page's own news coming)
   const here = tab === state.here;
   // (A page opening reports a blank one first: the address it's opening kept meanwhile, not "New tab".)
   const blank = (u) => !u || u === "about:blank";
