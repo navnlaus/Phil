@@ -1033,7 +1033,7 @@ function openMenu(x, y, items, { right = false, onClose = null } = {}) {
     const b = document.createElement("button");
     if (it.icon instanceof Node) b.append(it.icon);
     else if (it.icon) b.insertAdjacentHTML("beforeend", icon(it.icon));
-    b.insertAdjacentHTML("beforeend", `<span class="l">${esc(it.label)}</span>${it.key ? `<span class="k">${esc(it.key)}</span>` : ""}`);
+    b.insertAdjacentHTML("beforeend", `<span class="l"${it.bold ? ' style="font-weight:600"' : ""}>${esc(it.label)}</span>${it.key ? `<span class="k">${esc(it.key)}</span>` : ""}`);
     b.disabled = !!it.disabled;
     if (it.bookmark) b.addEventListener("pointerdown", (e) => dragBookmark(it.bookmark, b, e, { fromMenu: true })); // (to the bookmarks bar)
     b.addEventListener("click", () => {
@@ -1114,9 +1114,17 @@ function mainMenu(x, y) {
 
 // A web page's context menu (what's under the pointer: a link, a picture, a selection, a field).
 function contextMenu(tab, m) {
+  // (Where it was right-clicked: the view's own pixels, its zoom in them already.)
   const r = tab.box.getBoundingClientRect();
-  const x = r.left + m.x * Math.pow(1.2, tab.zoom), y = r.top + m.y * Math.pow(1.2, tab.zoom);
+  const x = r.left + m.x, y = r.top + m.y;
   const items = [];
+  // (A misspelled word right-clicked: the dictionary's words for it, one picked put in its place.)
+  if (m.misspelled) {
+    const words = (m.suggestions ?? []).slice(0, 6);
+    for (const w of words) items.push({ label: w, bold: true, run: () => tab.view.send({ replaceMisspelling: w }) });
+    if (!words.length) items.push({ label: "No suggestions", disabled: true, run: () => {} });
+    items.push({ label: `Add “${m.misspelled}” to the dictionary`, run: () => tab.view.send({ addToDictionary: m.misspelled }) }, null);
+  }
   if (m.link) {
     items.push(
       { label: "Open link in new tab", run: () => newTab(m.link, { background: true, after: tab }) },
