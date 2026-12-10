@@ -26,6 +26,7 @@ import { createLink } from "./link.js";
 import { AudioInfo, readAudio, readCover, writeAudio } from "./audio.js";
 import { feed, setDownloads } from "./downloadfeed.js";
 import { filesChanged } from "../musicview/library.js";
+import { ENGINE_KEYS } from "../../engine/engine-settings.js";
 
 export const UI_DIR = new URL("./ui/", import.meta.url);
 const DEFAULT_THEME = "overlay"; // see ~/.config/phil/themes (engine/themes.js)
@@ -1274,7 +1275,7 @@ export function createServer({ profile, controlSocket, restart }) {
     return !await onUsb(path);
   }
 
-  const ENGINE_SETTINGS = ["log", "sharedTextures"];
+  const ENGINE_SETTINGS = ENGINE_KEYS;
 
   async function readSettings() {
     try {
@@ -1290,7 +1291,7 @@ export function createServer({ profile, controlSocket, restart }) {
   // The theme is in the settings file (edited by hand, or set by pickTheme):
   // the page's other settings are saved around it. It's written out even when
   // unset, so the file shows where it goes.
-  // The engine's own settings (set by hand: "log", "sharedTextures") are kept as they are.
+  // The engine's own settings ("log", "sharedTextures", "webgpu", "chromiumFlags": engine-settings.js) are kept as they are.
   async function writeSettings(settings, { theme } = {}) {
     const now = await readSettings();
     theme ??= now.theme ?? DEFAULT_THEME;

@@ -4,6 +4,7 @@
 // so (?private=1 on what it asks): nothing it does is kept.
 //
 //   GET    /api/state               {settings, engines, bookmarks, zoom, adblock: {filters, cosmetic}, unblocked: {file, hosts}, incognito}
+//   GET|PUT /api/engine-settings    {sharedTextures, webgpu, chromiumFlags}: salir's, from its next start
 //   PUT    /api/settings            {key: value}: changed; the settings
 //   POST   /api/visit               {url, title, typed}: a page visited
 //   POST   /api/title               {url, title}: its title, as it came
@@ -54,6 +55,7 @@ import { createLoad } from "./load.js";
 import { createUserscripts } from "./userscripts.js";
 import * as sessions from "./sessions.js";
 import { buildInfo } from "../../engine/version.js";
+import { engineSettings, setEngineSettings } from "../../engine/engine-settings.js";
 import * as passwords from "./passwords.js";
 import { bravePasswords } from "./brave.js";
 import { processDetails, saveYourNotes, yourNotes } from "./processes.js";
@@ -230,6 +232,12 @@ export function createServer({ profile = {}, open = null, float = null, restart 
           });
         case "PUT /api/settings":
           return json(store.setSettings(await body()));
+        // The engine's (engine-settings.js: WebGPU, Chromium's switches, frames on the GPU): salir's,
+        // taken from its next start.
+        case "GET /api/engine-settings":
+          return json(await engineSettings());
+        case "PUT /api/engine-settings":
+          return json(await setEngineSettings(await body()));
         case "POST /api/visit": {
           const { url: page, title, typed } = await body();
           if (!priv) {

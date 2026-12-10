@@ -2350,6 +2350,33 @@ function confirmButton(button, run, ask = "Delete for good?") {
 // The Settings page's version: phil's and salir's, running and installed; an update installed (not
 // running yet: an engine keeps its salir, and itself, till it's restarted), Restart to update
 // (every window's tabs kept, opened again).
+// Settings' Advanced: the engine's (engine-settings.js), for salir as it next starts; Restart now,
+// once one's changed (the engine can restart: not a standalone one).
+async function advancedSettings() {
+  const box = page;
+  const [now, v] = await Promise.all([api("/api/engine-settings").catch(() => null), api("/api/version").catch(() => null)]);
+  if (!now || !$(".webgpu", box)) return;
+  const webgpu = $(".webgpu", box), flags = $(".flags", box), shared = $(".shared", box);
+  webgpu.checked = now.webgpu;
+  flags.value = now.chromiumFlags;
+  shared.checked = now.sharedTextures;
+  for (const el of [webgpu, flags, shared]) el.disabled = false;
+  const changed = async (changes) => {
+    await post("/api/engine-settings", changes, "PUT").catch((err) => notice(`It couldn't be saved: ${err.message}`));
+    for (const el of box.querySelectorAll(".restart-row")) el.hidden = false;
+    $(".restart-now", box).hidden = !v?.canRestart;
+    if (!v?.canRestart) $(".desc.restart-row", box).textContent = "Changed: applied when phil is started again";
+  };
+  webgpu.addEventListener("change", () => changed({ webgpu: webgpu.checked }));
+  flags.addEventListener("change", () => changed({ chromiumFlags: flags.value }));
+  shared.addEventListener("change", () => changed({ sharedTextures: shared.checked }));
+  $(".restart-now", box).addEventListener("click", (e) => {
+    e.currentTarget.disabled = true;
+    e.currentTarget.textContent = "Restarting…";
+    post("/api/restart", ownSession()).catch((err) => notice(`It couldn't restart: ${err.message}`));
+  });
+}
+
 async function versionRow() {
   const v = await api("/api/version").catch(() => null);
   const box = $(".settings", page);
@@ -3145,8 +3172,14 @@ function settingsPage() {
     ${row("From Brave", s.imported ? "Its bookmarks and history taken in; again adds what's new" : "Its bookmarks and history taken in", `<button class="import">Import</button>`)}
     ${row("History", "Where you've been, to search or clear", `<button class="history">History…</button>`)}
     ${row("Notifications", Object.keys(state.notifications).length ? "Sites allowed (on the desktop's notifications) or blocked; ×: asked again" : "Sites that ask are asked about once: allowed, they show on the desktop's notifications", `<div class="sites"></div>`)}
-    <p class="hint wide">${state.kept === false ? "This engine can't keep anything (another has the database open): history and bookmarks are only in memory here." : "History and bookmarks are kept in ~/.local/share/phil/browser.duckdb."}</p>
-  </div></div>`;
+    <p class="hint wide">${state.kept === false ? "An incognito engine keeps nothing: history and bookmarks are only in memory here." : "History and bookmarks are kept in phil's PostgreSQL database (~/.local/share/phil/postgres)."}</p>
+      <h2 class="wide advanced">Advanced</h2>
+    <p class="hint wide">For every window. Applied when phil next restarts.</p>
+    ${row("WebGPU", "Lets pages use the GPU through WebGPU (Chromium's enable-unsafe-webgpu, ignore-gpu-blocklist)", `<input type="checkbox" class="webgpu" disabled>`)}
+    ${row("Chromium switches", "Passed to Chromium as it starts, separated by spaces: name or name=value (features add to salir's)", `<input type="text" class="flags" spellcheck="false" placeholder="ignore-gpu-blocklist" disabled>`)}
+    ${row("Frames on the GPU", "Pages' frames shared with the window on the GPU; off: copied through memory (slower; if a driver misbehaves)", `<input type="checkbox" class="shared" disabled>`)}
+    <span class="name restart-row" hidden></span><span class="desc restart-row" hidden>Changed: not applied yet</span><span class="ctl restart-row" hidden><button class="restart-now">Restart now</button></span>
+</div></div>`;
   const save = (changes) => {
     Object.assign(state.settings, changes);
     put("/api/settings", changes);
@@ -3161,6 +3194,7 @@ function settingsPage() {
   $(".bar", page).addEventListener("change", (e) => save({ bookmarksBar: e.target.value }));
   $(".import", page).addEventListener("click", importBrave);
   $(".history", page).addEventListener("click", () => openInternal("history"));
+  advancedSettings();
   for (const [origin, allowed] of Object.entries(state.notifications)) {
     const site = document.createElement("div");
     site.className = "site";

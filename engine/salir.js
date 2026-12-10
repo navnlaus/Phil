@@ -28,6 +28,7 @@
 
 import { join } from "@std/path";
 import { createPlacer } from "./hyprland.js";
+import { chromiumFlags, engineSettings } from "./engine-settings.js";
 
 const IDLE_MS = 10 * 60 * 1000; // salir, with no windows, closed after this (a background engine's)
 
@@ -45,12 +46,6 @@ export async function findSalir() {
     if (dir && await isProgram(join(dir, "salir"))) return join(dir, "salir");
   }
   return null;
-}
-
-// The setting "sharedTextures" (~/.config/phil/settings.json): on unless false.
-async function sharedTextures() {
-  const config = Deno.env.get("XDG_CONFIG_HOME") || join(Deno.env.get("HOME") ?? "/", ".config");
-  return await Deno.readTextFile(join(config, "phil", "settings.json")).then((t) => JSON.parse(t).sharedTextures !== false, () => true);
 }
 
 /** phil's mpv plugin for salir: PHIL_SALIR_MPV, else installed (~/.local/lib/phil), else built here. */
@@ -131,9 +126,12 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
     // "sharedTextures": false in phil's settings: pages' frames through memory, not
     // shared on the GPU (salir's SALIR_SHARED_TEXTURES=0: slower; for a driver that
     // misbehaves with them).
-    const shared = await sharedTextures();
+    // "webgpu", "chromiumFlags": Chromium's switches (SALIR_CHROMIUM_FLAGS, the environment's too).
+    const settings = await engineSettings();
+    const shared = settings.sharedTextures, flags = chromiumFlags(settings);
     trace(shared ? "pages' frames shared on the GPU" : "pages' frames through memory (sharedTextures: false)");
-    const env = shared ? undefined : { SALIR_SHARED_TEXTURES: "0" };
+    if (flags) trace(`Chromium's switches: ${flags}`);
+    const env = { ...(shared ? {} : { SALIR_SHARED_TEXTURES: "0" }), ...(flags ? { SALIR_CHROMIUM_FLAGS: flags } : {}) };
     const child = new Deno.Command(program, { args, env, stdin: "piped", stdout: "piped", stderr: "inherit" }).spawn();
     const writer = child.stdin.getWriter();
     const encoder = new TextEncoder();
