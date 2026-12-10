@@ -23,7 +23,14 @@
     const q = new URLSearchParams(location.search);
     document.querySelector(".tab span").textContent = q.get("title") || "New tab";
     const img = document.querySelector(".tab img");
-    if (q.get("icon")) img.src = q.get("icon");
+    // (The tab's icon, a web page's word: not this server's own address, and no referrer: app.js favicon().)
+    let icon = null;
+    try {
+      const u = new URL(q.get("icon"));
+      if (/^(https?|data):$/.test(u.protocol) && (u.protocol === "data:" || u.host !== location.host)) icon = u.href;
+    } catch { /* none */ }
+    img.referrerPolicy = "no-referrer";
+    if (icon) img.src = icon;
     else img.remove();
     const label = document.querySelector(".label");
     label.textContent = q.get("label") || "New window";

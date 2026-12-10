@@ -187,7 +187,12 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
   async function inUse(dir) {
     const lock = await Deno.readLink(join(dir, "SingletonLock")).catch(() => null);
     const pid = /-(\d+)$/.exec(lock ?? "")?.[1];
-    return pid && await alive(pid) ? pid : null;
+    if (!pid || !await alive(pid)) return null;
+    // (And a salir: a lock left by a crash or a power cut names a pid that's another program's after a
+    // restart, which then "had the profile", and was the one killed by "Close them".)
+    // (By ps: Deno reads no other process's /proc without every permission.)
+    const ps = await new Deno.Command("ps", { args: ["-o", "comm=", "-p", pid], stdin: "null", stdout: "piped", stderr: "null" }).output().catch(() => null);
+    return !ps?.success || new TextDecoder().decode(ps.stdout).trim() === "salir" ? pid : null;
   }
 
   // The profile held by an older phil's salir (`pid`: one retired, its windows still open, or left

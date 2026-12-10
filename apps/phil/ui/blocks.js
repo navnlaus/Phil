@@ -162,10 +162,12 @@ export class Blocks {
       if (!doc.getSelection()?.toString()) this.term.focus();
     });
     doc.addEventListener("keydown", (e) => {
+      if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return; // (a key held for the next: the selection's still wanted)
       const text = doc.getSelection()?.toString();
       if (text && (e.ctrlKey || e.metaKey) && (e.key === "c" || e.key === "C" || e.key === "Insert")) {
         e.preventDefault();
         this.copy(text);
+        return;
       }
       doc.getSelection()?.removeAllRanges();
       this.term.focus();

@@ -210,14 +210,18 @@ export function show(ing, { scale = 1, toMetric = false } = {}) {
   return { amount, unit: unitWord(unit, typed, y ?? x), item: ing.unit ? ing.item : counted(ing.item, ing.amountTo ?? ing.amount, y ?? x), converted: false };
 }
 
-// What's counted ("2 eggs"), one or more of it now: "1 egg", "2 eggs". Only its first word, and only when it crosses one.
+// What's counted ("2 eggs"), one or more of it now: "1 egg", "2 eggs"; only when it crosses one. The
+// word that's counted: the last before a comma or bracket ("large egg", "asparagus spears"), or
+// before "of" ("cloves of garlic"); not the first ("2 larges egg").
 function counted(item, was, now) {
-  const m = /^([a-z]+)(?=$|[\s,])/.exec(item);
-  if (!m || (was > 1) === (now > 1)) return item;
-  const w = m[1];
+  if ((was > 1) === (now > 1)) return item;
+  const phrase = /^[^,(]*/.exec(item)[0], of = phrase.search(/\s+of\s/);
+  const m = /([a-z]+)$/.exec((of > 0 ? phrase.slice(0, of) : phrase).trimEnd());
+  if (!m) return item;
+  const w = m[1], at = m.index;
   const to = now > 1 ? (/(s|x|ch|sh|o)$/.test(w) ? `${w}es` : w.endsWith("y") && !/[aeiou]y$/.test(w) ? `${w.slice(0, -1)}ies` : `${w}s`)
     : /ies$/.test(w) ? `${w.slice(0, -3)}y` : /(ses|xes|ches|shes|oes)$/.test(w) ? w.slice(0, -2) : /[^s]s$/.test(w) ? w.slice(0, -1) : w;
-  return to + item.slice(w.length);
+  return item.slice(0, at) + to + item.slice(at + w.length);
 }
 
 // The unit as it was written, singular or plural for the amount now ("1½ teaspoons", "¾ teaspoon").

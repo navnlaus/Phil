@@ -52,13 +52,17 @@ export async function* frames(conn) {
     joined.set(pending);
     joined.set(chunk, pending.length);
     pending = joined;
-    while (pending.length >= 5) {
-      const length = new DataView(pending.buffer, pending.byteOffset).getUint32(1);
-      if (pending.length < 5 + length) break;
-      const type = pending[0], body = pending.slice(5, 5 + length);
-      pending = pending.slice(5 + length);
+    // (Each frame taken where it is, what's left copied once a chunk: not all that's left copied
+    // again for every frame, a terminal's replay of small ones gigabytes of it.)
+    let at = 0;
+    while (pending.length - at >= 5) {
+      const length = new DataView(pending.buffer, pending.byteOffset + at).getUint32(1);
+      if (pending.length - at < 5 + length) break;
+      const type = pending[at], body = pending.slice(at + 5, at + 5 + length);
+      at += 5 + length;
       yield { type, data: type === JSON_FRAME ? JSON.parse(new TextDecoder().decode(body)) : body };
     }
+    pending = pending.subarray(at);
   }
 }
 

@@ -28,7 +28,6 @@
 // the page itself.
 import { dirname, join } from "@std/path";
 import * as onvif from "./onvif.js";
-import * as tuya from "./tuya.js";
 
 const RESCAN_MS = 10 * 60 * 1000; // looked for again at most this often, unless asked
 const DETAILS_MS = 5 * 60 * 1000; // a camera's services and profiles: asked again after this
@@ -269,6 +268,7 @@ export function discover({ force = false } = {}) {
   scanning = (async () => {
     try {
       const known = await load();
+      const before = new Set(known.map((c) => c.id));
       const extra = known.filter((c) => c.added && !c.hidden && c.type !== "rtsp" && c.type !== "page").map((c) => `${c.host}:${c.port}`); // (not streams added by URL)
       const found = await onvif.discover({ extra });
       let changed = false;
@@ -299,7 +299,25 @@ export function discover({ force = false } = {}) {
           changed = true;
         }
       }
-      if (changed) await save(known);
+      // What the scan found, put into the list as it is now, not written over it as it was when the
+      // scan began (5 to 30 s before: a camera turned off, named or given its login meanwhile was put back).
+      if (changed) {
+        const now = await load(), foundBy = new Map(found.map((f) => [idOf(f.host, f.port), f]));
+        for (const c of known) {
+          const n = now.find((x) => x.id === c.id), f = foundBy.get(c.id);
+          if (!n) {
+            if (!before.has(c.id)) now.push(c); // (new; one that was there and isn't was removed meanwhile)
+            continue;
+          }
+          if (c.seen) n.seen = c.seen;
+          if (c.absent !== undefined) n.absent = c.absent;
+          if (f && !n.hidden) {
+            Object.assign(n, { url: f.url, auth: f.auth && !n.user, ...(f.model ? { manufacturer: f.manufacturer, model: f.model } : {}) });
+            if (!n.name && f.name) n.name = f.name;
+          }
+        }
+        await save(now);
+      }
       return list();
     } finally {
       scannedAt = Date.now();

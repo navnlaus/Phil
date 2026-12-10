@@ -33,7 +33,8 @@ export function literal(text) {
 
 /** The text that edits `node`'s value back to itself (see literal). */
 export function editText(node) {
-  if (node.type === "string") return literal(node.value).node.type === "string" && !/^\s*"/.test(node.value) ? node.value : JSON.stringify(node.value);
+  // (literal() has no node for text that begins as a list or object and isn't one, "[INFO] started": quoted, then.)
+  if (node.type === "string") return literal(node.value).node?.type === "string" && !/^\s*"/.test(node.value) ? node.value : JSON.stringify(node.value);
   if (isContainer(node)) return serialize(node, "  ");
   return String(node.value);
 }

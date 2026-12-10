@@ -209,7 +209,9 @@ export async function library(roots, { fixes = {}, watched = {}, remembered = {}
   const outer = (r) => roots.find((o) => o !== r && r.startsWith(o + "/"));
   for (const root of roots) {
     if (outer(root)) continue;
-    const found = await scan(root).catch(() => null);
+    // (There and empty, where there were videos: a mount point with its drive away. Away then, what's remembered shown.)
+    const scanned = await scan(root).catch(() => null);
+    const found = scanned && !scanned.length && remembered[root]?.length ? null : scanned;
     online[root] = !!found;
     for (const f of found ?? remembered[root] ?? []) files.push({ ...f, root, offline: !found });
   }

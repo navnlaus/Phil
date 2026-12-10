@@ -157,14 +157,23 @@ async function launch(argv) {
 // first window. Its output goes nowhere unless logging's on ("log": true in
 // the settings, or PHIL_LOG=1): then to <socket>.log. Returns once it answers,
 // so a failure to start is reported here.
-async function startEngine(job, socket) {
+// (`fatal`: the launcher's, which has nothing else to do; an engine starting the next one, its windows
+// still open, hears of it instead: thrown.)
+async function startEngine(job, socket, { fatal = true } = {}) {
+  const failed = () => {
+    if (fatal) Deno.exit(1);
+    throw new Error("the engine didn't start");
+  };
   await Deno.mkdir(socketDir(), { recursive: true, mode: 0o700 });
   const log = socket.replace(/\.sock$/, ".log");
   const logging = !!Deno.env.get("PHIL_LOG") || (await setting("log") === true && !job.profile?.incognito);
   if (!logging) await Deno.remove(log).catch(() => {}); // an earlier one's
+  // Added to, not begun again: an engine retired, still writing it, wrote on at its old place (a hole of
+  // zeros, its lines after the new one's). Begun again once it's long.
+  else if ((await Deno.stat(log).catch(() => null))?.size > 4 << 20) await Deno.rename(log, `${log}.old`).catch(() => {});
   const command = [...engineCommand(), "--serve", JSON.stringify(job)];
   const child = new Deno.Command("sh", {
-    args: ["-c", 'exec "$@" >"$0" 2>&1', logging ? log : "/dev/null", ...command],
+    args: ["-c", 'exec "$@" >>"$0" 2>&1', logging ? log : "/dev/null", ...command],
     stdin: "null",
     stdout: "null",
     stderr: "null",
@@ -183,12 +192,12 @@ async function startEngine(job, socket) {
         const output = await Deno.readTextFile(log).catch(() => "");
         console.error(`${NAME}: the engine stopped while starting (${log}):\n${output.trim().split("\n").slice(-15).join("\n")}`);
       }
-      Deno.exit(1);
+      return failed();
     }
     await new Promise((r) => setTimeout(r, 100));
   }
   console.error(`${NAME}: the engine didn't answer within 15 seconds; ${logging ? `see ${log}` : "run with PHIL_LOG=1 to see why"}`);
-  Deno.exit(1);
+  return failed();
 }
 
 // The engine: its windows (salir) driven from this thread, the servers in a
@@ -198,7 +207,7 @@ async function startEngine(job, socket) {
 // output kept (startEngine).
 async function setting(key) {
   const config = Deno.env.get("XDG_CONFIG_HOME") || join(Deno.env.get("HOME") ?? "/", ".config");
-  return await Deno.readTextFile(join(config, "phil", "settings.json")).then((t) => JSON.parse(t)[key] ?? null, () => null);
+  return await Deno.readTextFile(join(config, "phil", "settings.json")).then((t) => JSON.parse(t)[key] ?? null).catch(() => null); // (not there, or not JSON: none)
 }
 
 async function serve({ profile = {}, request = null, browser = false, standalone = false }) {
@@ -311,10 +320,10 @@ async function serve({ profile = {}, request = null, browser = false, standalone
   const handMusicOn = ({ start = false } = {}) => musicHanded ??= takeHandOver().then(async (h) => {
     const music = h?.musicview;
     if (!music || !instance) return void trace("no music to hand over");
-    if (start && !await ask(instance, { ping: true }).catch(() => null)) await startEngine({ profile, request: null }, instance);
+    if (start && !await ask(instance, { ping: true }).catch(() => null)) await startEngine({ profile, request: null }, instance, { fatal: false });
     const taken = await ask(instance, { to: "musicview", player: { cmd: "take-over", state: music } }, 20_000).catch(() => null);
     trace(taken?.ok ? "music handed over" : `music not handed over: ${taken?.error ?? "no engine took it"}`);
-  });
+  }).catch((err) => trace(`music not handed over: ${err.message}`)); // (the next engine not starting: this one's windows stay)
   server.onmessage = ({ data }) => {
     if (data.handedOver) return handedOver?.(data.handedOver);
     const message = data.control;

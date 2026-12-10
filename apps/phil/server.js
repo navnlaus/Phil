@@ -95,7 +95,7 @@ export function createServer({ profile, controlSocket, restart }) {
     // A copy done: the records left in it (files cut off before, finished now) go too.
     clearUnder: async (target) => {
       const all = await hooks.all().catch(() => ({}));
-      for (const path of Object.keys(all)) if (path.startsWith(target + "/") && all[path].copying) await hooks.set(path, { copying: "" }).catch(() => {});
+      await hooks.setMany(Object.keys(all).filter((path) => path.startsWith(target + "/") && all[path].copying), () => ({ copying: "" })).catch(() => {});
     },
   };
 
@@ -192,11 +192,13 @@ export function createServer({ profile, controlSocket, restart }) {
 
   // The sidebar's places, with the description each has in its Properties (shown in place of its name),
   // and the icon picked there (`customIcon`, one of vendor/lucide-sprite.svg's).
-  const describedPlaces = async () =>
-    Promise.all((await places(await sidebarFolders())).map(async (p) => {
-      const meta = p.path ? await hooks.get(p.path).catch(() => null) : null;
+  const describedPlaces = async () => {
+    const all = await hooks.all().catch(() => ({})); // (read once, not once a place)
+    return (await places(await sidebarFolders())).map((p) => {
+      const meta = p.path ? all[p.path] : null;
       return { ...p, ...(meta?.description ? { description: meta.description } : {}), ...(meta?.icon ? { customIcon: meta.icon } : {}), ...(meta?.media ? { mediaFolder: true } : {}), ...(meta?.music ? { musicFolder: true } : {}) };
-    }));
+    });
+  };
   // Files copied or cut (Ctrl+C / Ctrl+X), for every window: pasting goes by the
   // desktop's clipboard, which has their paths as text (`text`) while they're it.
   let fileClipboard = null;
@@ -220,9 +222,9 @@ export function createServer({ profile, controlSocket, restart }) {
     setDownloads("browser", list); // (for mediaview's server: downloadfeed.js)
     downloadsChanged("browser", list);
     for (const socket of sockets) if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ browserDownloads: list }));
-    browserWriting = list.map((d) => d.path);
+    browserWriting = list.map((d) => d.path).filter(Boolean); // (one not placed yet: none; "" was every file's start)
     thumbs.downloading([...pandaWriting, ...browserWriting]); // (no thumbnails of them till they're done)
-    const now = new Map(list.filter((d) => !basename(d.path).startsWith(d.name)).map((d) => [d.path, d.name]));
+    const now = new Map(list.filter((d) => d.path && !basename(d.path).startsWith(d.name)).map((d) => [d.path, d.name]));
     for (const [path, name] of now) {
       if (describedPartials.get(path) === name) continue;
       const meta = await hooks.get(path).catch(() => ({}));
@@ -383,7 +385,7 @@ export function createServer({ profile, controlSocket, restart }) {
       case "GET /api/phone-mounts": // the phones' gvfs mount points: {path: name}
         return json(link ? await link.mountNames() : {});
       case "GET /api/qr": { // ?text=: a QR code of it (qrencode), SVG
-        const out = await new Deno.Command("qrencode", { args: ["-t", "SVG", "-m", "1", "-o", "-", url.searchParams.get("text") ?? ""], stdin: "null", stdout: "piped", stderr: "null" }).output().catch(() => null);
+        const out = await new Deno.Command("qrencode", { args: ["-t", "SVG", "-m", "1", "-o", "-", "--", url.searchParams.get("text") ?? ""], stdin: "null", stdout: "piped", stderr: "null" }).output().catch(() => null);
         if (!out?.success) return text(404, "No qrencode");
         return new Response(out.stdout, { headers: { "content-type": "image/svg+xml", "cache-control": "no-cache" } });
       }
@@ -547,7 +549,7 @@ export function createServer({ profile, controlSocket, restart }) {
         const result = await rename(body);
         await renamed(result.path);
         await hooks.moved(body.path, result.path);
-        await movedPositions(body.path, result.path).catch(() => {});
+        await movedPositions([[body.path, result.path]]).catch(() => {});
         thumbs.carry(body.path, result.path).catch(() => {});
         return json(result);
       }
@@ -613,11 +615,8 @@ export function createServer({ profile, controlSocket, restart }) {
       case "POST /api/tags": { // {paths, tags}: tags added by hand to the selected pictures
         const body = await req.json();
         const tags = cleanTags(body.tags);
-        const all = await hooks.all();
-        for (const p of body.paths ?? []) {
-          requirePath(p);
-          await hooks.set(p, { tags: [...new Set([...(all[p]?.tags ?? []), ...tags])] });
-        }
+        const paths = (body.paths ?? []).map((p) => requirePath(p));
+        await hooks.setMany(paths, (meta) => ({ tags: [...new Set([...(meta.tags ?? []), ...tags])] }));
         await addTagsToLists(body.paths ?? [], tags);
         return json({ ok: true, tags });
       }
@@ -1221,26 +1220,26 @@ export function createServer({ profile, controlSocket, restart }) {
   // The metadata of what was deleted or moved (the paths without an error) follows it.
   async function movedHooks(paths, { errors = [] }, to) {
     const failed = new Set(errors.map((e) => e.path));
-    for (const path of paths) {
-      if (failed.has(path)) continue;
-      await hooks.moved(path, to(path)).catch(() => {});
-      await movedPositions(path, to(path)).catch(() => {});
-    }
+    const pairs = paths.filter((path) => !failed.has(path)).map((path) => [path, to(path)]); // (each file read and written once, not once a path)
+    await hooks.movedMany(pairs).catch(() => {});
+    await movedPositions(pairs).catch(() => {});
   }
 
   // Where each video was left, and which were watched (videoplayer's, by path:
   // mediaview shows them) follow a move or rename, or go with a delete (`to` null).
   const positionsFile = join(dirname(config.stateFile), "videoplayer-positions.json");
-  async function movedPositions(from, to) {
-    if (config.incognito) return;
-    const all = await Deno.readTextFile(positionsFile).then(JSON.parse, () => null);
-    if (!all) return;
+  async function movedPositions(pairs) {
+    if (config.incognito || !pairs.length) return;
+    const all = await Deno.readTextFile(positionsFile).then(JSON.parse).catch(() => null);
+    if (!all || typeof all !== "object") return;
     let changed = false;
-    for (const path of Object.keys(all)) {
-      if (path !== from && !path.startsWith(from + "/")) continue;
-      if (to) all[to + path.slice(from.length)] = all[path];
-      delete all[path];
-      changed = true;
+    for (const [from, to] of pairs) {
+      for (const path of Object.keys(all)) {
+        if (path !== from && !path.startsWith(from + "/")) continue;
+        if (to) all[to + path.slice(from.length)] = all[path];
+        delete all[path];
+        changed = true;
+      }
     }
     if (!changed) return;
     const tmp = `${positionsFile}.${crypto.randomUUID().slice(0, 8)}.tmp`;
@@ -1296,7 +1295,12 @@ export function createServer({ profile, controlSocket, restart }) {
     const now = await readSettings();
     theme ??= now.theme ?? DEFAULT_THEME;
     delete settings.theme;
-    for (const key of ENGINE_SETTINGS) if (key in now && !(key in settings)) settings[key] = now[key];
+    // (The file's, whatever the page sent: it sends all it had when it loaded, and WebGPU turned off
+    // in the browser's settings since was turned on again by the next zoom or sort in a window opened before.)
+    for (const key of ENGINE_SETTINGS) {
+      if (key in now) settings[key] = now[key];
+      else delete settings[key];
+    }
     await Deno.mkdir(dirname(config.settingsFile), { recursive: true });
     const tmp = `${config.settingsFile}.${crypto.randomUUID().slice(0, 8)}.tmp`;
     await Deno.writeTextFile(tmp, JSON.stringify({ theme, ...settings }, null, 2) + "\n");
@@ -1897,7 +1901,9 @@ async function deletePaths(paths, { report = () => {}, forget = async () => {} }
         continue;
       }
       try {
-        if (counts[i] < 200) await Deno.remove(path, { recursive: true });
+        // A folder: by rm, which stays on its file system (what find counted, -xdev: a drive mounted in it is
+        // one entry, and Deno's recursive remove would empty that drive too).
+        if (counts[i] === 1 && !"d?".includes(listed[i][0].type)) await Deno.remove(path);
         else await removeCounting(path, job, () => (gone++, progress()));
       } catch (err) {
         errors.push({ path, error: job.cancelled ? "cancelled" : err.message });
@@ -2025,7 +2031,7 @@ async function transfer({ op, paths = [], dest, resume = false, target: resumeTa
   transfers.set(id, job);
   const destFs = await fsOf(dest);
   // What goes where, checked first; then the sizes, for the progress.
-  const items = [];
+  const items = [], taken = new Set(); // taken: this batch's targets ("photo" and "photo 2" copied here: not both "photo 3")
   for (const src of paths) {
     try {
       requirePath(src);
@@ -2035,7 +2041,8 @@ async function transfer({ op, paths = [], dest, resume = false, target: resumeTa
       if (dirname(src) === dest && !copyHere) throw new Error("it's already in that folder");
       // Resuming: the very one that was being made (a copy here had a number: "photo 2").
       const target = resume && resumeTarget && dirname(resumeTarget) === dest ? resumeTarget
-        : copyHere ? await freeName(src) : join(dest, basename(src));
+        : copyHere ? await freeName(src, taken) : join(dest, basename(src));
+      if (taken.has(target)) throw new Error("another of these has that name");
       const there = await Deno.lstat(target).then(() => true, () => false);
       // A copy of this very item that was cut off (its record says so): copying it again goes on with it.
       const resuming = there && (await track.get(target))?.from === src;
@@ -2043,6 +2050,7 @@ async function transfer({ op, paths = [], dest, resume = false, target: resumeTa
       if (liveTargets.has(target)) throw new Error("it's being copied there already");
       const sameFs = (await fsOf(dirname(src))).dev === destFs.dev;
       const quick = !resuming && sameFs && (op === "move" || CLONING_FS.test(destFs.type));
+      taken.add(target);
       items.push({ src, target, quick, resuming });
     } catch (err) {
       errors.push({ path: src, error: err.message });
@@ -2327,6 +2335,8 @@ async function rsync(src, target, { move, posix, job, progress }) {
   // left running unseen. setpriv execs rsync, so the pid is rsync's (pausing signals it and its helpers).
   const [cmd, ...pre] = (await hasSetpriv) ? ["setpriv", "--pdeathsig", "TERM", "--", "rsync"] : ["rsync"];
   const child = (job.child = new Deno.Command(cmd, { args: [...pre, ...args], stdin: "null", stdout: "piped", stderr: "piped" }).spawn());
+  // Paused or stopped while there was no rsync to tell (what's there being compared): this one, then.
+  if (job.cancelled || job.paused) child.kill("SIGTERM");
   const stderr = new Response(child.stderr).text();
   // A file's name (as it's in the folder; a file of its own: its name), then its progress lines.
   const where = (name) => (folder ? { file: join(target, name), from: join(src, name) } : { file: target, from: src });
@@ -2361,7 +2371,7 @@ async function rsync(src, target, { move, posix, job, progress }) {
 
 // A name for a copy of `path` beside it: the next number after the name, before
 // the extension ("photo.jpg" → "photo 2.jpg"; "photo 2.jpg" → "photo 3.jpg").
-async function freeName(path) {
+async function freeName(path, taken = new Set()) {
   const name = basename(path);
   const isFolder = await isDir(path) && !(await Deno.lstat(path)).isSymlink;
   const dot = isFolder ? -1 : name.lastIndexOf(".");
@@ -2369,7 +2379,7 @@ async function freeName(path) {
   const [, base, number] = stem.match(/^(.*?) (\d+)$/) ?? [, stem, "1"];
   for (let n = Number(number) + 1; ; n++) {
     const target = join(dirname(path), `${base} ${n}${ext}`);
-    if (!(await Deno.lstat(target).then(() => true, () => false))) return target;
+    if (!taken.has(target) && !(await Deno.lstat(target).then(() => true, () => false))) return target;
   }
 }
 

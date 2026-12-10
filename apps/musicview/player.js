@@ -216,7 +216,7 @@ export class Player {
     const item = this.queue[this.at];
     if (!item) return false;
     if (item.station && !ended) return false; // (a station plays on)
-    if (ended && this.repeat === "one") return this.playAt(this.at);
+    if (ended && this.repeat === "one" && !this.#failed) return this.playAt(this.at);
     let i = this.at + 1;
     if (i >= this.queue.length) {
       if (this.repeat !== "all") return ended ? this.stop() : false;
@@ -284,8 +284,15 @@ export class Player {
     return path;
   }
 
-  async #start() {
-    if (this.#mpv) return this.#mpv;
+  // (One start at a time: two commands as it started, a song double-clicked, each made an mpv, one
+  // playing unheard of or both at once.)
+  #starting = null;
+  #failed = 0; // songs that couldn't be played, in a row
+  #start() {
+    if (this.#mpv) return Promise.resolve(this.#mpv);
+    return this.#starting ??= this.#startNow().finally(() => (this.#starting = null));
+  }
+  async #startNow() {
     this.socketPath ??= await this.#socketPath();
     await Deno.remove(this.socketPath).catch(() => {});
     const args = ["--idle=yes", "--no-video", "--no-terminal", "--audio-display=no", "--force-window=no", `--volume=${this.volume}`,
@@ -340,6 +347,13 @@ export class Player {
         }
       }
     } catch { /* closed */ }
+    // mpv's gone by itself (quit by its MPRIS player, killed, crashed: the shell around it stays till
+    // its stdin's closed, so its end says nothing): let go, paused as it now is; played again, a new one.
+    if (this.#mpv?.conn !== conn) return;
+    const mpv = this.#mpv;
+    this.#mpv = null;
+    mpv.stdin.close().catch(() => {});
+    if (this.at >= 0 && !this.paused) (this.paused = true), this.#changed();
   }
 
   #onMessage(m) {
@@ -363,8 +377,12 @@ export class Player {
     } else if (m.event === "end-file") { // ("stop": the one another replaced, or a station paused)
       if (m.reason !== "eof" && m.reason !== "error") return;
       // A song ended, or can't be played: the next; a station: played again.
-      if (this.queue[this.at]?.station) !this.paused && this.#reconnect();
-      else this.next({ ended: true });
+      if (this.queue[this.at]?.station) return void (!this.paused && this.#reconnect());
+      // (Ones that can't be played, one after another: once through the queue, then no more. Its
+      // drive away, or the file gone with repeat on, was tried for good, thousands of times a second.)
+      this.#failed = m.reason === "error" ? this.#failed + 1 : 0;
+      if (this.#failed > this.queue.length) return void ((this.#failed = 0), (this.paused = true), this.#changed());
+      this.next({ ended: true }).catch(() => {});
     }
   }
 }

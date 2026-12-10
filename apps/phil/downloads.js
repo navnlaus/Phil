@@ -126,7 +126,7 @@ export function watchDownloads(onChange) {
         const answer = await request({ action: "get_config" });
         if (answer.status === "config") return { running: true, config: configOf(answer) };
       } catch { /* not running */ }
-      const config = await Deno.readTextFile(CONFIG).then(JSON.parse, () => null);
+      const config = await Deno.readTextFile(CONFIG).then(JSON.parse).catch(() => null);
       return { running: false, config: config && configOf(config) };
     },
     /**
@@ -149,7 +149,7 @@ export function watchDownloads(onChange) {
         if (answer.status === "error") throw new Error(answer.message ?? "panda-dl couldn't");
       } else {
         // All its fields (it reads none of the file if one is missing), as it writes them.
-        const all = { ...DEFAULTS, ...(await Deno.readTextFile(CONFIG).then(JSON.parse, () => ({}))), ...next };
+        const all = { ...DEFAULTS, ...(await Deno.readTextFile(CONFIG).then(JSON.parse).catch(() => ({}))), ...next };
         await Deno.mkdir(dirname(CONFIG), { recursive: true });
         await Deno.writeTextFile(CONFIG, JSON.stringify(all, null, 2));
       }

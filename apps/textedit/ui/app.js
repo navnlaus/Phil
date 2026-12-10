@@ -46,7 +46,9 @@ async function openFile(path) {
   // The text box turns \r\n into \n (so a Windows file looked changed as soon
   // as it was opened): it's compared as that, and saved with \r\n again.
   const text = file.missing ? "" : file.text;
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  // (Most of its lines' ending: one \r\n pasted into a file of \n made every line \r\n at the next save.)
+  const crlf = text.split("\r\n").length - 1;
+  const eol = crlf > text.split("\n").length - 1 - crlf ? "\r\n" : "\n";
   Object.assign(doc, { path: file.path, mtime: file.missing ? null : file.mtime, saved: text.replace(/\r\n?/g, "\n"), eol, encoding: file.encoding ?? "utf-8", bom: !!file.bom, document: file.document ?? null });
   showReadOnly();
   ta.value = doc.saved;

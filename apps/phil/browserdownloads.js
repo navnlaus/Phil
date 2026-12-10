@@ -213,7 +213,7 @@ export function watchBrowserDownloads(onChange, { incognito = false } = {}) {
         if (!e.isFile || !e.name.endsWith(".json")) continue;
         const file = join(reportsDir(), e.name);
         seen.add(file);
-        const r = await Deno.readTextFile(file).then(JSON.parse, () => null);
+        const r = await Deno.readTextFile(file).then(JSON.parse).catch(() => null); // (one half written: not this time)
         if (!r || typeof r !== "object" || typeof r.name !== "string") continue;
         if (r.pid && !alive(r.pid)) {
           await Deno.remove(file).catch(() => {});
@@ -244,11 +244,13 @@ export function watchBrowserDownloads(onChange, { incognito = false } = {}) {
 
   function publish() {
     const now = Date.now();
+    const place = (v) => (typeof v === "string" && v.startsWith("/") ? v : null); // (a report's paths: whole ones, or none)
     const fromReports = [...reports].filter(([, r]) => !!r.incognito === incognito).map(([file, r]) => {
       const total = Number(r.total) > 0 ? Number(r.total) : null, bytes = Number(r.bytes) || 0;
+      const target = place(r.target), path = place(r.path) ?? target;
       return {
-        id: `report:${r.id ?? file}`, report: file, app: String(r.app ?? "Download"), name: r.name, target: r.target ?? null,
-        path: r.path ?? r.target ?? null, dir: r.target ? dirname(r.target) : r.path ? dirname(r.path) : null,
+        id: `report:${r.id ?? file}`, report: file, app: String(r.app ?? "Download"), name: r.name, target,
+        path, dir: target ? dirname(target) : path ? dirname(path) : null,
         bytes, total, percent: Number.isFinite(r.percent) ? Math.floor(r.percent * 10) / 10 : total ? Math.floor((bytes / total) * 1000) / 10 : null,
         speed: Number(r.speed) || 0, eta: Number.isFinite(r.eta) ? r.eta : null, started: r.started ?? null,
         state: r.state === "downloading" || r.state == null ? "downloading" : String(r.state), stoppable: !!r.stoppable && !!r.pid, stopKeeps: !!r.stopKeeps,

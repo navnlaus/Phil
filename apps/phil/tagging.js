@@ -232,7 +232,7 @@ export class Tagging {
   async summary(dir) {
     if (!this.#summaries.has(dir)) {
       const file = this.#summaryFile(dir);
-      this.#summaries.set(dir, file ? (await Deno.readTextFile(file).then(JSON.parse, () => ({}))).tags ?? [] : []);
+      this.#summaries.set(dir, file ? (await Deno.readTextFile(file).then(JSON.parse).catch(() => ({}))).tags ?? [] : []);
     }
     return this.#summaries.get(dir);
   }
@@ -321,7 +321,7 @@ export class Tagging {
   // `key`'s data, from `file` the first time (incognito: none, kept in memory).
   async #load(key, file) {
     if (!this.#memory.has(key)) {
-      this.#memory.set(key, file ? await Deno.readTextFile(file).then(JSON.parse, () => ({})) : {});
+      this.#memory.set(key, file ? await Deno.readTextFile(file).then(JSON.parse).catch(() => ({})) : {});
     }
     return this.#memory.get(key);
   }

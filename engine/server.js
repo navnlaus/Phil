@@ -113,9 +113,10 @@ function serve(name, apps, { token, quit, tls }) {
   });
 
   // A request refused: logged (why, and when), as it's told so.
-  function refused(req, url, why, say) {
+  // (`session`: its cookie's what's missing: the page gets it again and asks once more, kit.js; told apart from an app's own 403.)
+  function refused(req, url, why, say, session = false) {
     console.error(`${name}: refused ${req.method} ${url.pathname} at ${new Date().toTimeString().slice(0, 8)}: ${why}`);
-    return text(403, say);
+    return session ? new Response(say, { status: 403, headers: { "content-type": "text/plain; charset=utf-8", "x-phil-session": "none" } }) : text(403, say);
   }
 
   function handle(req) {
@@ -136,7 +137,7 @@ function serve(name, apps, { token, quit, tls }) {
       // (What it had: phil's cookies' names, not their values; whether its own was there with another value.)
       const names = cookies.map((c) => c.split("=")[0]).filter(Boolean);
       const own = cookies.some((c) => c.startsWith(`${cookie}=`)) ? `${cookie} there, another value` : `no ${cookie}`;
-      return refused(req, url, `${own}; ${names.length} cookies: ${names.slice(0, 12).join(" ")}${names.length > 12 ? " …" : ""}`, "Forbidden: open the URL printed by the app");
+      return refused(req, url, `${own}; ${names.length} cookies: ${names.slice(0, 12).join(" ")}${names.length > 12 ? " …" : ""}`, "Forbidden: open the URL printed by the app", true);
     }
     if (req.headers.get("upgrade") === "websocket" && req.headers.get("origin") !== `${scheme}://${host}`) {
       return text(400, "Bad request");

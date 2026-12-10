@@ -25,6 +25,9 @@ const SCHEMA = `
 `;
 const INSERT = `INSERT INTO totals (path, parent, bytes, own, mtime, dev, at) VALUES (?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT (path) DO UPDATE SET parent = excluded.parent, bytes = excluded.bytes, own = excluded.own, mtime = excluded.mtime, dev = excluded.dev, at = excluded.at`;
+// Many rows in a statement (a walk's: one each held the servers' thread, every app's, for seconds on a big drive).
+const INSERT_MANY = `INSERT INTO totals SELECT * FROM json_populate_recordset(NULL::totals, ?::json)
+  ON CONFLICT (path) DO UPDATE SET parent = excluded.parent, bytes = excluded.bytes, own = excluded.own, mtime = excluded.mtime, dev = excluded.dev, at = excluded.at`;
 
 // A schema of its own on the private server (tmpfs: memory), for a session (incognito's, once it
 // changes something; or the shared one unreachable), named by its engine (pid), dropped with
@@ -156,6 +159,12 @@ export class FolderTotals {
 
   #put(path, bytes, own, mtime, dev, at = Date.now()) {
     this.#run(INSERT, path, dirname(path), bytes, own, mtime, dev, at);
+  }
+
+  #putMany(rows, at) {
+    const byPath = new Map(rows.map((r) => [r.path, { path: r.path, parent: dirname(r.path), bytes: r.bytes, own: r.own, mtime: r.mtime, dev: r.dev, at }])); // (a path once a statement)
+    const all = [...byPath.values()];
+    for (let i = 0; i < all.length; i += 5000) this.#run(INSERT_MANY, JSON.stringify(all.slice(i, i + 5000)));
   }
 
   /** The total known for `path` (bytes), or null; `stale` when it should be worked out again. */
@@ -321,8 +330,8 @@ export class FolderTotals {
         inside += bytes;
       }
     } catch { /* can't be read: as du, nothing in it counted */ }
-    for (const { path } of this.#q("SELECT path FROM totals WHERE parent = ?").all(dir)) {
-      if (!folders.has(path)) this.#forgetUnder(path); // gone
+    for (const { path } of this.#q("SELECT path FROM totals WHERE parent = ? AND dev = ?").all(dir, dev)) {
+      if (!folders.has(path)) this.#forgetUnder(path, dev); // gone (not a drive mounted here: its totals are its own)
     }
     this.#put(dir, own + inside, own, st.mtime?.getTime() ?? 0, dev);
     return own + inside;
@@ -406,8 +415,8 @@ export class FolderTotals {
     const at = Date.now();
     this.#run("BEGIN");
     try {
-      for (const top of tops) this.#forgetUnder(top.path);
-      for (const r of rows) this.#put(r.path, r.bytes, r.own, r.mtime, r.dev, at);
+      for (const top of tops) this.#forgetUnder(top.path, top.dev);
+      this.#putMany(rows, at);
       this.#run("COMMIT");
     } catch {
       this.#run("ROLLBACK");
@@ -422,8 +431,8 @@ export class FolderTotals {
     const at = Date.now();
     this.#run("BEGIN");
     try {
-      this.#forgetUnder(path);
-      for (const r of rows) this.#put(r.path, r.bytes, r.own, r.mtime, r.dev, at);
+      this.#forgetUnder(path, rows.at(-1).dev);
+      this.#putMany(rows, at);
       this.#run("COMMIT");
     } catch {
       this.#run("ROLLBACK");
@@ -479,10 +488,12 @@ export class FolderTotals {
     }
   }
 
-  // `path` and everything under it.
-  #forgetUnder(path) {
+  // `path` and everything under it; with `dev`, what's on that file system only (read again, or walked: a drive
+  // mounted in it was never read by that, and what's known of it stays, not walked again for minutes).
+  #forgetUnder(path, dev = null) {
     const [from, to] = under(path);
-    this.#run("DELETE FROM totals WHERE path = ? OR (path >= ? AND path < ?)", path, from, to);
+    if (dev === null) this.#run("DELETE FROM totals WHERE path = ? OR (path >= ? AND path < ?)", path, from, to);
+    else this.#run("DELETE FROM totals WHERE (path = ? OR (path >= ? AND path < ?)) AND dev = ?", path, from, to, dev);
   }
 
   // `from` and everything under it is now at `to`.

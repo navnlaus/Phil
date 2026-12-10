@@ -135,7 +135,7 @@ export function createServer({ profile = {}, controlSocket = null }) {
   // ones not there now (a drive unplugged) when they were last seen.
   async function mediaLibrary() {
     const roots = await mediaRoots();
-    const watched = await Deno.readTextFile(positionsFile).then(JSON.parse, () => ({}));
+    const watched = await Deno.readTextFile(positionsFile).then(JSON.parse).catch(() => ({}));
     const downloads = mediaDownloads(roots);
     const remembered = store.remembered();
     const lib = await library(roots, { fixes: store.fixes(), watched, remembered, downloads });
@@ -153,7 +153,7 @@ export function createServer({ profile = {}, controlSocket = null }) {
       switch (`${req.method} ${url.pathname}`) {
         case "GET /api/media": { // (and where a missing episode's link searches: phil's Preferences, mediaSearchUrl)
           const last = url.searchParams.get("cached") === "1" ? store.last() : null;
-          const settings = await Deno.readTextFile(config.settingsFile).then(JSON.parse, () => ({}));
+          const settings = await Deno.readTextFile(config.settingsFile).then(JSON.parse).catch(() => ({}));
           const searchUrl = /^https?:\/\/\S+$/.test(settings.mediaSearchUrl ?? "") ? settings.mediaSearchUrl : null;
           return json({ ...(last ? { imdb: imdb.status(), cached: true, ...last } : await mediaLibrary()), searchUrl });
         }

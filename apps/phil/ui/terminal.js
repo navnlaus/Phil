@@ -200,7 +200,8 @@ class Shell {
       const action = clipboardAction(e);
       if (action && e.type === "keydown") {
         e.preventDefault();
-        if (action === "paste") pasteText().then((text) => text && this.term.paste(text));
+        // (Without its control characters: an Esc[201~ in what's pasted ended the bracketed paste, and the rest was typed, Enter and all.)
+        if (action === "paste") pasteText().then((text) => (text = text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")) && this.term.paste(text));
         else if (this.term.hasSelection()) copyText(this.term.getSelection());
       }
       return !action;
@@ -332,7 +333,7 @@ class Shell {
   // Enter: the line it's pressed on, to the host (what's run, over ssh too: the sidebar's
   // Processes); Ctrl+C: nothing (whatever ran is stopped).
   noteLine(data) {
-    if (!this.isRunning || (data !== "\x03" && !/\r/.test(data))) return;
+    if (!this.isRunning || data.startsWith("\x1b[200~") || (data !== "\x03" && !/\r/.test(data))) return; // (a paste's lines aren't Enter)
     const buf = this.term.buffer.active;
     const line = data === "\x03" ? "" : buf.getLine(buf.baseY + buf.cursorY)?.translateToString(true).trim() ?? "";
     this.ws.send(JSON.stringify({ line }));
@@ -347,7 +348,7 @@ class Shell {
       this.typedAt = { x: buf.cursorX, row, rest: this.textFrom(row, buf.cursorX) };
     }
     this.idle = false;
-    if (/[\r\n]/.test(data)) this.running = true;
+    if (/[\r\n]/.test(data) && !data.startsWith("\x1b[200~")) this.running = true; // (not a paste's lines, bracketed: the shell only puts them in)
   }
 
   // The screen's text from (row, x) to the end of the buffer.

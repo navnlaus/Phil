@@ -61,9 +61,9 @@ export function createServer({ profile = {} } = {}) {
   let settings = null; // read once, then this
   let positions = null; // incognito's: path -> {t, at} (otherwise the file, read each time: phil changes it too, when videos move)
   const readSettings = async () =>
-    settings ??= { ...DEFAULTS, ...await Deno.readTextFile(SETTINGS_FILE).then(JSON.parse, () => ({})) };
+    settings ??= { ...DEFAULTS, ...await Deno.readTextFile(SETTINGS_FILE).then(JSON.parse).catch(() => ({})) };
   const readPositions = async () =>
-    incognito ? (positions ??= new Map()) : new Map(Object.entries(await Deno.readTextFile(POSITIONS_FILE).then(JSON.parse, () => ({}))));
+    incognito ? (positions ??= new Map()) : new Map(Object.entries(await Deno.readTextFile(POSITIONS_FILE).then(JSON.parse).catch(() => ({}))));
 
   async function savePositions(list) {
     if (incognito) return;
@@ -109,7 +109,7 @@ export function createServer({ profile = {} } = {}) {
           if (!incognito) {
             // Only what differs from the defaults goes in the file (and what the file had that
             // the player doesn't know, kept).
-            const saved = await Deno.readTextFile(SETTINGS_FILE).then(JSON.parse, () => ({}));
+            const saved = await Deno.readTextFile(SETTINGS_FILE).then(JSON.parse).catch(() => ({}));
             const out = { ...saved };
             for (const [k, v] of Object.entries(settings)) {
               if (JSON.stringify(v) === JSON.stringify(DEFAULTS[k])) delete out[k];

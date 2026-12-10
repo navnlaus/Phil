@@ -147,8 +147,13 @@ function formatSize(bytes) {
   return `${n.toFixed(n < 10 ? 1 : 0)} ${units[i]}`;
 }
 
+// (Formatters made once: toLocaleString with options makes one each call, 40 µs a time, twice a file
+// at every drawing of a folder: 8 s for 100,000 files.)
+const DATE_TIME = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const DATE_THIS_YEAR = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const DATE_OTHER_YEAR = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 function formatDate(ms) {
-  return ms ? new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
+  return ms ? DATE_TIME.format(ms) : "";
 }
 
 async function api(path, options) {
@@ -960,7 +965,9 @@ function render(selectPath = state.view[state.selected]?.path) {
   state.marked = new Set();
   const idx = state.view.findIndex((e) => e.path === selectPath);
   if (idx !== -1) select(idx, { scroll: false });
-  if (marked.size > 1) setMarked([...marked].filter((p) => tiles.has(p))); // survive re-sort/filter
+  // (Survive re-sort/filter: several, or one that isn't the cursor's: Ctrl+clicked down to one, the
+  // next refresh selected the cursor's instead, and Delete offered that.)
+  if (marked.size > 1 || (marked.size === 1 && !marked.has(selectPath))) setMarked([...marked].filter((p) => tiles.has(p)));
   updateStatus();
   showTransfers();
   markClipboard();
@@ -1261,7 +1268,7 @@ function formatShortDate(ms) {
   if (!ms) return "";
   const date = new Date(ms);
   const thisYear = date.getFullYear() === new Date().getFullYear();
-  return date.toLocaleDateString(undefined, thisYear ? { month: "short", day: "numeric" } : { dateStyle: "medium" });
+  return (thisYear ? DATE_THIS_YEAR : DATE_OTHER_YEAR).format(date);
 }
 
 // "3 folders · 17 files · 56 MB / 1.2 GB": the size of the files in it, then

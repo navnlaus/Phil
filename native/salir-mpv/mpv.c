@@ -297,6 +297,36 @@ static void wake(void *ctx) {
   p->host->request_frame(p->host->ctx);
 }
 
+/* What a page may ask of it: a player's, no more. mpv's commands and options reach further than a
+ * page should (run and subprocess: programs; load-script, input-commands, include; files written:
+ * stream-record, log-file, screenshot-to-file), and a page isn't the user: these few, as phil's
+ * pages use them (videoplayer's, camview's). */
+static int one_of(const char *s, const char *const *list) {
+  for (; *list; list++)
+    if (!strcmp(s, *list)) return 1;
+  return 0;
+}
+static const char *const COMMANDS[] = {"loadfile", "stop", "seek", "frame-step", "frame-back-step", NULL};
+static const char *const PROPERTIES[] = {"pause", "volume", "mute", "speed", "video-crop", "sid", "aid", "sub-visibility", "loop-file", NULL};
+static const char *const NOT_OPTIONS[] = {
+  "input", "lock", /* (salir's own) */
+  "config", "config-dir", "include", "script", "scripts", "script-opts", "load-scripts", "input-conf", "input-commands", "input-ipc-server",
+  "input-ipc-client", "ytdl", "ytdl-raw-options", "ytdl-format", "stream-record", "record-file", "log-file", "dump-stats", "watch-later-dir",
+  "watch-later-directory", "screenshot-dir", "screenshot-directory", "screenshot-template", "o", "of", "ovc", "oac", "stream-dump", NULL,
+};
+/* loadfile <what> [how [index [options]]]: its options a place to start at only (start=N). */
+static int command_allowed(const mpv_node *n) {
+  const mpv_node_list *l = n->u.list;
+  if (l->num < 1 || l->values[0].format != MPV_FORMAT_STRING || !one_of(l->values[0].u.string, COMMANDS)) return 0;
+  if (strcmp(l->values[0].u.string, "loadfile")) return 1;
+  if (l->num > 5) return 0;
+  if (l->num == 5) {
+    const mpv_node *o = &l->values[4];
+    if (o->format != MPV_FORMAT_STRING || (*o->u.string && (strncmp(o->u.string, "start=", 6) || strchr(o->u.string, ',')))) return 0;
+  }
+  return 1;
+}
+
 static void *create(const salir_host *host, const char *options) {
   struct player *p = calloc(1, sizeof *p);
   p->host = host;
@@ -306,6 +336,11 @@ static void *create(const salir_host *host, const char *options) {
   const char *defaults[][2] = {
     {"vo", "libmpv"}, {"hwdec", "auto-safe"}, {"config", "no"}, {"terminal", "no"}, {"input-default-bindings", "no"},
     {"input-vo-keyboard", "no"}, {"osc", "no"}, {"idle", "yes"}, {"keep-open", "yes"}, {"ytdl", "no"},
+    /* None of mpv's own scripts (stats, console, menus: no key reaches them; a Lua state each, a camera's every tile). */
+    {"load-scripts", "no"}, {"load-stats-overlay", "no"}, {"load-osd-console", "no"}, {"load-auto-profiles", "no"}, {"load-select", "no"},
+    {"load-commands", "no"}, {"load-positioning", "no"}, {"load-context-menu", "no"},
+    /* A frame's told of when it's due, not before (render() doesn't wait for its time: below). */
+    {"video-timing-offset", "0"},
   };
   for (size_t i = 0; i < sizeof defaults / sizeof *defaults; i++) mpv_set_option_string(p->mpv, defaults[i][0], defaults[i][1]);
   /* The element's attributes (options): mpv's options (but salir's own: input, lock). */
@@ -313,7 +348,7 @@ static void *create(const salir_host *host, const char *options) {
   if (parse_value(options, &opts) && opts.format == MPV_FORMAT_NODE_MAP) {
     for (int i = 0; i < opts.u.list->num; i++) {
       const char *key = opts.u.list->keys[i];
-      if (!strcmp(key, "input") || !strcmp(key, "lock")) continue;
+      if (one_of(key, NOT_OPTIONS)) continue;
       mpv_node *v = &opts.u.list->values[i];
       if (v->format == MPV_FORMAT_STRING) mpv_set_option_string(p->mpv, key, v->u.string);
       else mpv_set_option(p->mpv, key, MPV_FORMAT_NODE, v);
@@ -339,7 +374,10 @@ static void render(void *embed, uint32_t fbo, int width, int height) {
   mpv_render_context_update(p->render);
   mpv_opengl_fbo target = {.fbo = (int)fbo, .w = width, .h = height};
   int flip = 1; /* (salir shows the framebuffer as a window shows GL's) */
-  mpv_render_param params[] = {{MPV_RENDER_PARAM_OPENGL_FBO, &target}, {MPV_RENDER_PARAM_FLIP_Y, &flip}, {0}};
+  /* Not waited in for the frame's time (libmpv's default: up to video-timing-offset, 50 ms): this is
+   * salir's own thread, every window's and page's; each frame of a video held them all till it was due. */
+  int block = 0;
+  mpv_render_param params[] = {{MPV_RENDER_PARAM_OPENGL_FBO, &target}, {MPV_RENDER_PARAM_FLIP_Y, &flip}, {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &block}, {0}};
   mpv_render_context_render(p->render, params);
 }
 
@@ -353,7 +391,7 @@ static void message(void *embed, const char *json) {
   const mpv_node *n;
   if ((n = get(&m, "command")) && n->format == MPV_FORMAT_NODE_ARRAY) {
     mpv_node result;
-    const int r = mpv_command_node(p->mpv, (mpv_node *)n, &result);
+    const int r = command_allowed(n) ? mpv_command_node(p->mpv, (mpv_node *)n, &result) : MPV_ERROR_INVALID_PARAMETER;
     if (r < 0) {
       struct buf b = {0};
       puts_(&b, "{\"error\":");
@@ -365,7 +403,8 @@ static void message(void *embed, const char *json) {
     } else mpv_free_node_contents(&result);
   }
   if ((n = get(&m, "set")) && n->format == MPV_FORMAT_NODE_MAP)
-    for (int i = 0; i < n->u.list->num; i++) mpv_set_property(p->mpv, n->u.list->keys[i], MPV_FORMAT_NODE, &n->u.list->values[i]);
+    for (int i = 0; i < n->u.list->num; i++)
+      if (one_of(n->u.list->keys[i], PROPERTIES)) mpv_set_property(p->mpv, n->u.list->keys[i], MPV_FORMAT_NODE, &n->u.list->values[i]);
   if ((n = get(&m, "observe")) && n->format == MPV_FORMAT_NODE_ARRAY)
     for (int i = 0; i < n->u.list->num; i++)
       if (n->u.list->values[i].format == MPV_FORMAT_STRING) mpv_observe_property(p->mpv, 0, n->u.list->values[i].u.string, MPV_FORMAT_NODE);

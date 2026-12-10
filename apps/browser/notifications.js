@@ -4,6 +4,7 @@
 // (gdbus: CloseNotification). One with a tag another of its site's has takes its place.
 
 import { join } from "@std/path";
+import { hyprJson } from "./hyprland.js";
 
 export function createNotifier({ cacheDir }) {
   const shown = new Map(); // a page's id -> {desktop (its id there), key}
@@ -79,22 +80,11 @@ export function createNotifier({ cacheDir }) {
   };
 }
 
-/** The Hyprland window titled `title` brought forward (a notification clicked: its tab's window). */
-// Hyprland's: its windows (clients), the pointer, the monitors' workspaces shown.
-async function hyprctl(...args) {
-  const out = await new Deno.Command("hyprctl", { args, stdin: "null", stdout: "piped", stderr: "null" }).output().catch(() => null);
-  if (!out?.success) return null;
-  try {
-    return JSON.parse(new TextDecoder().decode(out.stdout));
-  } catch {
-    return null;
-  }
-}
-
 /** The window under the pointer (Hyprland's, on a workspace shown; the topmost: the one used
  *  last): {title, address, class, x, y} (the pointer in it, logical pixels), or null. */
 export async function windowAtPointer() {
-  const [clients, cursor, monitors] = await Promise.all([hyprctl("clients", "-j"), hyprctl("cursorpos", "-j"), hyprctl("monitors", "-j")]);
+  // (Hyprland's socket, not three processes: asked ten times a second as a tab's dragged over the windows.)
+  const [clients, cursor, monitors] = await Promise.all([hyprJson("clients"), hyprJson("cursorpos"), hyprJson("monitors")]);
   if (!Array.isArray(clients) || !cursor || !Array.isArray(monitors)) return null;
   const shown = new Set(monitors.flatMap((m) => [m.activeWorkspace?.id, m.specialWorkspace?.id]).filter((id) => id));
   const under = clients

@@ -64,7 +64,7 @@ export async function saveStream(url, { title = "", referrer = "", userAgent = "
       }
       // (Its size to be: as far as it's come, by the time it's come to.)
       if (time && duration) j.total = Math.round(j.received / Math.max(0.01, Number(time) / 1e6 / duration));
-      j.state = "progress";
+      if (j.state !== "canceled") j.state = "progress"; // (its last lines after it was stopped: stopped still, not "failed")
       if (Date.now() - last > 250) (last = Date.now()), j.onChange(j);
     }
   })().catch(() => {});
@@ -95,15 +95,17 @@ export async function saveWithYtdlp(page, { cookies = null, referrer = "", userA
   await Deno.mkdir(dir, { recursive: true });
   const j = job("ytdlp", page, onChange);
   j.url = page;
+  // (Its file's name, told as it starts too: the row's, and what's looked for to clear away if it's stopped.)
+  const named = title ? `${safeName(title).replace(/%/g, "%%")}.%(ext)s` : "%(title).150B [%(id)s].%(ext)s";
   const args = [
-    "--newline", "--no-colors", "--no-playlist", "--no-mtime", "-P", dir, "-o", title ? `${safeName(title).replace(/%/g, "%%")}.%(ext)s` : "%(title).150B [%(id)s].%(ext)s",
+    "--newline", "--no-colors", "--no-playlist", "--no-mtime", "-P", dir, "-o", named,
     ...(referrer ? ["--referer", referrer] : []),
     ...(userAgent ? ["--user-agent", userAgent] : []),
     // (Some servers refuse a request without the languages a browser asks for: a bot's.)
     ...(languages ? ["--add-header", `Accept-Language:${languages}`] : []),
     ...(title ? ["--merge-output-format", "mp4"] : []),
     "--progress-template", "download:PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s",
-    "--print", "before_dl:NAME %(title).150B [%(id)s].%(ext)s", "--print", "after_move:PATH %(filepath)s",
+    "--print", `before_dl:NAME ${named}`, "--print", "after_move:PATH %(filepath)s",
     ...(cookies ? ["--cookies-from-browser", `chromium:${cookies}`] : []),
     page,
   ];
@@ -124,7 +126,7 @@ export async function saveWithYtdlp(page, { cookies = null, referrer = "", userA
           j.received = done + got;
           j.total = Math.max(j.total, done + total);
           j.speed = Number(m[4]) || 0;
-          j.state = "progress";
+          if (j.state !== "canceled") j.state = "progress";
           if (Date.now() - last > 250) (last = Date.now()), j.onChange(j);
         }
       }

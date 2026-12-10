@@ -196,6 +196,16 @@ export function createServer({ profile = {}, open = null, float = null, appWindo
     }, 3000);
   };
   const started = new Map(); // a download's id -> when it began
+  // A download's row kept as its state changes, and every 5 s as it goes on: not at each progress
+  // message (four a second each, a write the database waits to have on disk, on the thread every app's server shares).
+  const keptDownloads = new Map(); // id -> {state, at}
+  const keepDownload = (d) => {
+    const was = keptDownloads.get(d.id), over = ["complete", "interrupted", "canceled"].includes(d.state);
+    if (was?.state === d.state && !over && Date.now() - was.at < 5000) return;
+    if (over) keptDownloads.delete(d.id);
+    else keptDownloads.set(d.id, { state: d.state, at: Date.now() });
+    store.download(d);
+  };
   // Videos being saved (videosave.js), by id; and whether their programs are here.
   const jobs = new Map();
   const tools = Promise.all([have("ffmpeg"), have("yt-dlp")]).then(([ffmpeg, ytdlp]) => ({ ffmpeg, ytdlp }));
@@ -204,7 +214,7 @@ export function createServer({ profile = {}, open = null, float = null, appWindo
   const jobChanged = (window, priv) => (j) => {
     const d = { id: j.id, url: j.url, name: j.name, path: j.path, received: j.received, total: j.total, speed: j.speed, state: j.state, error: j.error, started: j.started };
     windows.get(window)?.send({ job: d });
-    if (!priv) store.download({ ...d, id: `job:${j.id}` });
+    if (!priv) keepDownload({ ...d, id: `job:${j.id}` });
     report({ ...d, id: `job:${j.id}`, pid: j.child?.pid, stoppable: true }, priv);
     if (["complete", "interrupted", "canceled"].includes(j.state)) setTimeout(() => jobs.delete(j.id), 60_000);
   };
@@ -262,9 +272,11 @@ export function createServer({ profile = {}, open = null, float = null, appWindo
         }
         case "GET /api/suggest": {
           const q = (url.searchParams.get("q") ?? "").trim();
-          const bookmarks = q ? store.bookmarks().filter((b) => !b.folder && `${b.title} ${b.url}`.toLowerCase().includes(q.toLowerCase())).slice(0, 4) : [];
-          const searches = q && store.settings().suggest && !priv ? await searchSuggestions(q) : [];
-          return json({ pages: store.matches(q), bookmarks, searches });
+          // (?part=local, searches: one or the other; the page asks for each, its own not waiting on the search engine's.)
+          const part = url.searchParams.get("part");
+          const bookmarks = q && part !== "searches" ? store.bookmarks().filter((b) => !b.folder && `${b.title} ${b.url}`.toLowerCase().includes(q.toLowerCase())).slice(0, 4) : [];
+          const searches = q && part !== "local" && store.settings().suggest && !priv ? await searchSuggestions(q) : [];
+          return json({ pages: part !== "searches" ? store.matches(q) : [], bookmarks, searches });
         }
         case "GET /api/top":
           return json({ sites: store.topSites() });
@@ -285,8 +297,9 @@ export function createServer({ profile = {}, open = null, float = null, appWindo
           const d = await body();
           const key = `${d.window ?? ""}:${d.id}`;
           if (!started.has(key)) started.set(key, Date.now());
-          if (!priv) store.download({ ...d, id: key, started: started.get(key) });
+          if (!priv) keepDownload({ ...d, id: key, started: started.get(key) });
           await report({ ...d, id: key, started: started.get(key) }, priv);
+          if (["complete", "interrupted", "canceled"].includes(d.state)) setTimeout(() => started.delete(key), 60_000); // (over: not kept for good)
           return json({ ok: true });
         }
         case "POST /api/save-video": {

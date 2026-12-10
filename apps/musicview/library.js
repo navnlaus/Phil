@@ -160,6 +160,9 @@ export async function scan(library, roots, { progress = () => {}, signal } = {})
     const known = library.known(root);
     const found = [];
     await walk(root, found, signal);
+    // (A folder that's there and empty, where there were songs: a drive's mount point with the drive
+    // away, a share that's down. Away then, its songs kept: not all forgotten, each read again once it's back.)
+    if (known.size && !found.length) continue;
     const here = new Set(found.map((f) => f.path));
     const gone = [...known.keys()].filter((p) => !here.has(p));
     library.remove(gone);

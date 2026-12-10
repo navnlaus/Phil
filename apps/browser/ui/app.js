@@ -26,7 +26,7 @@ const api = async (path, opts = {}) => {
   try {
     res = await fetch(path + (path.includes("?") ? q.replace("?", "&") : q), { ...opts, headers: { "content-type": "application/json" }, signal: opts.signal ?? AbortSignal.timeout(20_000) });
   } catch (err) {
-    if (failed.length < 50) failed.push({ path: path.split("?")[0], at: new Date(started).toTimeString().slice(0, 8), after: Date.now() - started, error: err.name === "TimeoutError" ? "no answer in 20 s" : err.message });
+    if (err.name !== "AbortError" && failed.length < 50) failed.push({ path: path.split("?")[0], at: new Date(started).toTimeString().slice(0, 8), after: Date.now() - started, error: err.name === "TimeoutError" ? "no answer in 20 s" : err.message });
     throw err;
   }
   if (failed.length && !path.startsWith("/api/client-log")) post("/api/client-log", { failed: failed.splice(0) }).catch(() => {});
@@ -96,13 +96,23 @@ const hostOf = (url) => {
 };
 const shown = (url) => (url && !internalOf(url) && !/^about:blank$/.test(url) ? url : "");
 
+// A site's icon: its page's own (what the page says it is: any address), else its /favicon.ico. Fetched by
+// this page, the browser's own: with no referrer (it's this page's address, its server's port: not the
+// site's to know), and never from this server itself (an icon named as one of phil's own addresses was
+// asked for with this page's session: any GET of any app's, at a web page's word).
 function favicon(url, icon, cls = "favicon") {
   const host = hostOf(url);
-  if (icon || /^https?:/.test(url)) {
+  let src = null;
+  try {
+    const u = new URL(icon || `${new URL(url).origin}/favicon.ico`);
+    if (/^(https?|data|blob):$/.test(u.protocol) && (u.protocol === "data:" || u.protocol === "blob:" || u.host !== location.host)) src = u.href;
+  } catch { /* not an address */ }
+  if (src && (icon || /^https?:/.test(url))) {
     const img = document.createElement("img");
     img.className = cls;
     img.alt = "";
-    img.src = icon || `${new URL(url).origin}/favicon.ico`;
+    img.referrerPolicy = "no-referrer";
+    img.src = src;
     img.onerror = () => img.replaceWith(letter(host));
     return img;
   }
@@ -645,7 +655,12 @@ function pageButton(b) {
 function updateTabElement(tab, el = tab.el) {
   const ic = $(".ic", el);
   const own = { newtab: "plus", ...PAGE_ICONS }[internalOf(tab.url)] ?? "globe";
-  ic.replaceChildren(tab.loading ? Object.assign(document.createElement("span"), { className: "spinner" }) : tab.view ? favicon(tab.url, tab.icon) : document.createRange().createContextualFragment(icon(own)));
+  // (Made again only when it's another: each title, sound and load message came here, a new <img> each time, its spinner begun again.)
+  const key = tab.loading ? "loading" : tab.view ? `icon ${tab.icon || hostOf(tab.url)}` : `own ${own}`;
+  if (ic.dataset.key !== key) {
+    ic.dataset.key = key;
+    ic.replaceChildren(tab.loading ? Object.assign(document.createElement("span"), { className: "spinner" }) : tab.view ? favicon(tab.url, tab.icon) : document.createRange().createContextualFragment(icon(own)));
+  }
   const title = tab.title || (tab.view ? shown(tab.url) : pageTitle(tab)) || "New tab";
   // (Its load instead, while it's asked for: View load.)
   $(".title", el).textContent = tab.showLoad ? tab.loadText ?? "…" : title;
@@ -934,14 +949,30 @@ $("#btn-menu").addEventListener("click", (e) => {
 
 // ---------------------------------------------------------------- suggestions
 
-let suggestSeq = 0;
+let suggestSeq = 0, suggestAsked = null;
 
+// What's typed: its own pages and bookmarks at once; the search engine's suggestions as they come
+// (asked apart, and not waited for: they were, a second and a half at worst, with each key typed
+// asking again and the last answer's the one shown). The ones asked for before, dropped.
 async function suggest(text) {
   const seq = ++suggestSeq;
   const t = text.trim();
+  suggestAsked?.abort();
   if (!t) return closeSuggest();
-  const local = await api(`/api/suggest?q=${encodeURIComponent(t)}`).catch(() => ({ pages: [], bookmarks: [], searches: [] }));
-  if (seq !== suggestSeq || document.activeElement !== address) return;
+  const { signal } = (suggestAsked = new AbortController());
+  const ask = (part) => api(`/api/suggest?part=${part}&q=${encodeURIComponent(t)}`, { signal }).catch(() => ({}));
+  const stale = () => seq !== suggestSeq || document.activeElement !== address;
+  const searches = ask("searches");
+  const local = await ask("local");
+  if (stale()) return;
+  showSuggestions(t, { pages: local.pages ?? [], bookmarks: local.bookmarks ?? [], searches: [] });
+  const more = (await searches).searches ?? [];
+  // (Not under a suggestion already gone down to with the arrows.)
+  if (stale() || !more.length || $("#suggest .sel") !== $("#suggest").firstElementChild) return;
+  showSuggestions(t, { pages: local.pages ?? [], bookmarks: local.bookmarks ?? [], searches: more });
+}
+
+function showSuggestions(t, local) {
   const box = $("#suggest");
   const items = [];
   const typed = addressFor(t);
@@ -1239,7 +1270,20 @@ function nextDialog() {
 // its box ticked) in a normal window.
 async function authDialog(tab, a) {
   const box = $("#auth-dialog");
-  if (box.open) return void tab.view?.send({ auth: { id: a.id, cancel: true } }); // (one at a time)
+  // (One at a time; taken before anything's waited for: two asked together both got past "is it
+  // open", the first never answered and the pages left without the pointer.)
+  if (box.open || authAsking) return void tab.view?.send({ auth: { id: a.id, cancel: true } });
+  authAsking = true;
+  try {
+    await askAuth(tab, a, box);
+  } catch (err) {
+    authAsking = false;
+    tab.view?.send({ auth: { id: a.id, cancel: true } });
+    throw err;
+  }
+}
+let authAsking = false;
+async function askAuth(tab, a, box) {
   if (tab !== state.here) select(tab);
   let origin;
   try {
@@ -1269,6 +1313,7 @@ async function authDialog(tab, a) {
   box.showModal();
   (user.value ? pass : user).focus();
   box.onclose = () => {
+    authAsking = false;
     overlay(false);
     const ok = box.returnValue === "ok";
     tab.view?.send({ auth: ok ? { id: a.id, username: user.value, password: pass.value } : { id: a.id, cancel: true } });
@@ -2002,9 +2047,8 @@ function openInternal(name, arg = null) {
   tab.arg = arg;
   updateTabElement(tab);
   renderTabs();
-  select(tab, { focusPage: false });
+  select(tab, { focusPage: false }); // (which draws it: show())
   keyboardToPage();
-  renderPage(tab);
 }
 
 // ---------------------------------------------------------------- downloads, through phil
@@ -2031,8 +2075,6 @@ async function handOff(tab, { url, name }) {
 const MUSIC = "/engine/embed/musicview/api";
 const musicListeners = new Set(); // (each told the player's state as it changes)
 let musicNow = null;
-const musicText = (now) => (now?.song ? [now.song.title || now.song.path?.split("/").pop(), now.song.artist].filter(Boolean).join(" — ")
-  : [now?.station?.name, typeof now?.playing === "string" ? now.playing : now?.playing?.title].filter(Boolean).join(" — "));
 const musicCmd = (cmd, more = {}) => fetch(`${MUSIC}/player`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cmd, ...more }) }).then((r) => r.json()).then(musicChanged).catch(() => {});
 function musicChanged(p) {
   musicNow = p;

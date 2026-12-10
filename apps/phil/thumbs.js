@@ -450,8 +450,12 @@ export class Thumbnailer {
       return await this.keep(job, dest);
     } catch (err) {
       await Deno.remove(dest).catch(() => {});
-      await Deno.writeFile(join(dir, key + ".fail"), new Uint8Array()).catch(() => {});
-      if (fp) await Deno.writeFile(byContent + ".fail", new Uint8Array()).catch(() => {});
+      // Marked as one that can't be made only when its program ran and couldn't: not when it isn't installed,
+      // or was stopped for taking too long (a drive asleep, gone): tried again another time.
+      if (!err.passing) {
+        await Deno.writeFile(join(dir, key + ".fail"), new Uint8Array()).catch(() => {});
+        if (fp) await Deno.writeFile(byContent + ".fail", new Uint8Array()).catch(() => {});
+      }
       throw new Error(`${err.message} (${path})`);
     } finally {
       if (frame) await Deno.remove(frame).catch(() => {});
@@ -470,11 +474,12 @@ const stemOf = (path) => path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]*$
 async function run(cmd, args, output, idle = false) {
   const signal = AbortSignal.timeout(JOB_TIMEOUT_MS); // killed then: see JOB_TIMEOUT_MS
   const result = await new Deno.Command("nice", { args: idle ? ["-n", "19", "ionice", "-c", "3", cmd, ...args] : ["-n", "10", cmd, ...args], stdin: "null", stdout: "null", stderr: "piped", signal }).output().catch((err) => {
-    throw signal.aborted ? new Error(`${cmd} took longer than ${JOB_TIMEOUT_MS / 1000} s`) : err;
+    throw Object.assign(signal.aborted ? new Error(`${cmd} took longer than ${JOB_TIMEOUT_MS / 1000} s`) : err, { passing: true }); // (or nice itself isn't there)
   });
-  if (signal.aborted) throw new Error(`${cmd} took longer than ${JOB_TIMEOUT_MS / 1000} s`);
+  if (signal.aborted) throw Object.assign(new Error(`${cmd} took longer than ${JOB_TIMEOUT_MS / 1000} s`), { passing: true });
   if (!result.success || (output && !(await exists(output)))) {
     const msg = new TextDecoder().decode(result.stderr).split("\n").filter((l) => l && !l.includes("WARNING")).at(-1);
-    throw new Error(`${cmd} failed: ${msg ?? "no output"}`);
+    // (126, 127: nice, or ionice, couldn't run it: not installed.)
+    throw Object.assign(new Error(`${cmd} failed: ${msg ?? "no output"}`), { passing: result.code === 126 || result.code === 127 });
   }
 }

@@ -130,7 +130,12 @@ class MpvVideo extends EventTarget {
     return this.#p.pause !== false;
   }
   play() {
-    this.#p.pause = false;
+    // (Playing as soon as it's asked, as it reads; and told so here: mpv's own word for it then
+    // changes nothing, and "play" was never heard: no place saved as it played, the button still ▶.)
+    if (this.#p.pause !== false) {
+      this.#p.pause = false;
+      this.#fire("play", ...(this.readyState < 3 ? [] : ["playing"]));
+    }
     this.#send({ set: { pause: false } });
     return Promise.resolve();
   }

@@ -17,6 +17,7 @@ export class Hooks {
   #onRun;
   #watched = new Map(); // folder -> { count, close, generation }
   #running = new Set();
+  #queue = Promise.resolve(); // its changes, one after another (each reads the file, changes it and writes it: of two at once, one's was lost)
 
   /**
    * `file`: metadata.json. `persist`: false for incognito (changes last the
@@ -44,28 +45,55 @@ export class Hooks {
   }
 
   /** Changes `path`'s metadata; empty values remove keys (and the path, when none are left). */
-  async set(path, changes) {
-    const all = await this.all();
-    const meta = Object.fromEntries(Object.entries({ ...all[path], ...changes }).filter(([, v]) => v));
-    if (Object.keys(meta).length) all[path] = meta;
-    else delete all[path];
-    await this.#save(all);
-    this.#rewatch(dirname(path));
+  set(path, changes) {
+    return this.setMany([path], () => changes);
+  }
+
+  /** Several paths' at once (the file read and written once): `changesOf(meta, path)` gives each one's changes. */
+  setMany(paths, changesOf) {
+    return this.#serial(async () => {
+      if (!paths.length) return;
+      const all = await this.all();
+      for (const path of paths) {
+        const meta = Object.fromEntries(Object.entries({ ...all[path], ...changesOf(all[path] ?? {}, path) }).filter(([, v]) => v));
+        if (Object.keys(meta).length) all[path] = meta;
+        else delete all[path];
+      }
+      await this.#save(all);
+      for (const dir of new Set(paths.map((p) => dirname(p)))) this.#rewatch(dir);
+    });
   }
 
   /** After a rename or move (`to`), or a delete (`to` null): the metadata goes along, or away. */
-  async moved(from, to) {
-    const all = await this.all();
-    let changed = false;
-    for (const path of Object.keys(all)) {
-      if (path !== from && !path.startsWith(from + "/")) continue;
-      if (to) all[to + path.slice(from.length)] = all[path];
-      delete all[path];
-      changed = true;
-    }
-    if (!changed) return;
-    await this.#save(all);
-    for (const dir of [dirname(from), to && dirname(to)]) if (dir) this.#rewatch(dir);
+  moved(from, to) {
+    return this.movedMany([[from, to]]);
+  }
+
+  /** Several of those ([[from, to]]), the file read and written once. */
+  movedMany(pairs) {
+    return this.#serial(async () => {
+      if (!pairs.length) return;
+      const all = await this.all();
+      const dirs = new Set();
+      for (const [from, to] of pairs) {
+        for (const path of Object.keys(all)) {
+          if (path !== from && !path.startsWith(from + "/")) continue;
+          if (to) all[to + path.slice(from.length)] = all[path];
+          delete all[path];
+          dirs.add(dirname(from));
+          if (to) dirs.add(dirname(to));
+        }
+      }
+      if (!dirs.size) return;
+      await this.#save(all);
+      for (const dir of dirs) this.#rewatch(dir);
+    });
+  }
+
+  #serial(change) {
+    const done = this.#queue.then(change);
+    this.#queue = done.catch(() => {});
+    return done;
   }
 
   async #save(all) {

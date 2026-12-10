@@ -104,6 +104,7 @@ async function show(index) {
   const e = state.videos[index];
   if (!e) return;
   savePosition();
+  state.info = null; // (the one before's: a place saved while this one's loading would be its time, under this one's name)
   state.index = index;
   const token = ++state.token;
   $("#name").textContent = e.name;

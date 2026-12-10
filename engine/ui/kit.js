@@ -25,7 +25,8 @@ if (sessionToken) {
   };
   globalThis.fetch = async function fetch(input, init) {
     const res = await nativeFetch(input, init);
-    if (res.status !== 403 || !own(input) || input instanceof Request) return res;
+    // (The session's refusal only: an app's own 403, a folder that can't be read, a camera's wrong password, isn't asked twice.)
+    if (res.status !== 403 || res.headers.get("x-phil-session") !== "none" || !own(input) || input instanceof Request) return res;
     await heal();
     return nativeFetch(input, init);
   };

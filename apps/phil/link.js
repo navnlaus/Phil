@@ -191,8 +191,9 @@ export function createLink({ configDir, broadcast, thumbs, list, summary: summar
     switch (route) {
       case "GET /link/info": // (anyone) its name, and whether it's pairing
         return json({ name: await hostname(), pairing: !!pairingNow(), v: 1 });
-      case "POST /link/pair":
-        return json(await pair(await req.json(), remote));
+      case "POST /link/pair": // (anyone, while pairing: its body small, and not read at all otherwise)
+        if (!pairingNow()) throw httpError(403, "phil isn't pairing now: open \"Add a phone…\" there first");
+        return json(await pair(await smallJson(req), remote));
       case "GET /app": // (anyone, while pairing) the app: typed in the phone's browser
       case "GET /phil.apk":
         if (!pairingNow() || !apk) return text(404, "Not found");
@@ -318,7 +319,7 @@ export function createLink({ configDir, broadcast, thumbs, list, summary: summar
     phone.addresses = (Array.isArray(body.addresses) ? body.addresses : []).filter((a) => typeof a === "string" && /^[\d.]+$/.test(a)).slice(0, 8);
     phone.remote = remote;
     phone.seen = Date.now();
-    if (body.name) phone.name = clean(body.name) || phone.name;
+    if (body.name && !phone.named) phone.name = clean(body.name) || phone.name; // (named here, Rename…: that name stays)
     if (body.model) phone.model = clean(body.model);
     phone.battery = body.battery && Number.isFinite(body.battery.percent) ? { percent: Math.round(body.battery.percent), charging: !!body.battery.charging } : null;
     phone.storage = body.storage && Number.isFinite(body.storage.free) && Number.isFinite(body.storage.total) ? { free: body.storage.free, total: body.storage.total } : null;
@@ -430,7 +431,12 @@ export function createLink({ configDir, broadcast, thumbs, list, summary: summar
   // phone's forgotten or the PC restarts; it connects again when the phone's back.
   async function sshfsMount(phone, host) {
     const { port, user, password, publicKey } = phone.sftp;
-    const dir = join(runtimeDir(), "phil", "phones", clean(phone.name).replace(/\//g, "-") || phone.id);
+    if (!/^[\w.][\w.-]*$/.test(String(user))) throw httpError(400, "That isn't a user name"); // (sshfs's first argument starts with it)
+    // Its folder: its name, with its id when the name isn't its alone (two "Pixel 8": one's mount was taken for the other's) or no folder's name.
+    const folder = (p) => clean(p.name).replace(/\//g, "-");
+    const named = /^\.{0,2}$/.test(folder(phone)) ? "" : folder(phone);
+    const alone = named && !(phones ?? []).some((p) => p !== phone && folder(p) === named);
+    const dir = join(runtimeDir(), "phil", "phones", alone ? named : `${named} ${phone.id}`.trim());
     for (const [h, old] of Object.entries(phone.mounts ?? {})) {
       if (old.includes("/gvfs/")) await new Deno.Command("gio", { args: ["mount", "-u", `sftp://${user}@${h}:${port}/`], stdin: "null", stdout: "null", stderr: "null" }).output().catch(() => {});
     }
@@ -474,6 +480,7 @@ export function createLink({ configDir, broadcast, thumbs, list, summary: summar
     const phone = (await load()).find((p) => p.id === id);
     if (!phone) throw httpError(404, "No such phone");
     phone.name = clean(name) || phone.name;
+    phone.named = true; // (its check-ins say the phone's own name: not put back)
     await save();
     changed();
     return { ok: true };
@@ -714,6 +721,22 @@ async function freeName(path) {
 const attachment = (name) => `attachment; filename="${name.replace(/["\\\r\n]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}`;
 // deno-lint-ignore no-control-regex
 const clean = (s) => String(s ?? "").replace(/[\0-\x1f]/g, "").trim().slice(0, 80);
+
+// A request's JSON, `max` bytes of it at most (asked of anyone on the network: not read whole into memory whatever its size).
+async function smallJson(req, max = 64 * 1024) {
+  const tooBig = () => Object.assign(new Error("That's too much"), { status: 413 });
+  if (Number(req.headers.get("content-length") ?? 0) > max) throw tooBig();
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req.body ?? []) {
+    if ((size += chunk.length) > max) throw tooBig();
+    chunks.push(chunk);
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) bytes.set(chunk, at), (at += chunk.length);
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
 const jsonError = (err) => new Response(JSON.stringify({ error: err.message }), { status: err.status ?? 500, headers: { "content-type": "application/json" } });
 
 const tokenOf = (req) => /^Bearer (\S+)$/.exec(req.headers.get("authorization") ?? "")?.[1] ?? null;

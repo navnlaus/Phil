@@ -53,7 +53,7 @@ function run(cmd, args) {
 }
 
 // Whether the server at `socket` takes connections.
-const answers = (socket) => run("pg_isready", ["-q", "-h", socket]).ok;
+const answers = (socket) => run("pg_isready", ["-q", "-h", socket, "-d", "phil"]).ok;
 
 function init(data) {
   Deno.mkdirSync(data, { recursive: true, mode: 0o700 });

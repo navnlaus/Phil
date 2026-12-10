@@ -44,7 +44,7 @@ export function watchThemes() {
 
 /** The theme in use: phil's setting, if there's such a theme; else the default. */
 export async function currentTheme() {
-  const name = await Deno.readTextFile(settingsFile()).then((s) => JSON.parse(s).theme, () => null);
+  const name = await Deno.readTextFile(settingsFile()).then((s) => JSON.parse(s).theme).catch(() => null); // (not there, or not JSON, half written: the default)
   return typeof name === "string" && (await themeNames()).includes(name) ? name : DEFAULT_THEME;
 }
 
@@ -59,7 +59,7 @@ export async function installThemes() {
   const report = { copied: [], updated: [], removed: [], kept: [] };
   await Deno.mkdir(dir, { recursive: true });
   const recordFile = join(dir, ".builtin.json");
-  const record = await Deno.readTextFile(recordFile).then(JSON.parse, () => ({})); // name -> hash of the copy made
+  const record = await Deno.readTextFile(recordFile).then(JSON.parse).catch(() => ({})); // name -> hash of the copy made
   let changed = false;
   for (const name of BUILTIN_FILES) {
     const builtin = await Deno.readFile(new URL(name, BUILTIN));

@@ -31,7 +31,7 @@ async function build(dir) {
   // Downloaded again only when IMDb has newer ones (the dates of the last, in
   // downloaded.json; the files themselves go once they're read).
   const datesFile = join(dir, "downloaded.json");
-  const dates = await Deno.readTextFile(datesFile).then(JSON.parse, () => ({}));
+  const dates = await Deno.readTextFile(datesFile).then(JSON.parse).catch(() => ({}));
   const fresh = {};
   for (const name of FILES) {
     const res = await fetch(BASE + name, { method: "HEAD" });
