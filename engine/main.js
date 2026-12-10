@@ -235,6 +235,12 @@ async function serve({ profile = {}, request = null, browser = false, standalone
     trace,
     // A page asking for another app's window over itself (kit.js openOver).
     onOpenRequest: (opener, { app, params, request }) => openWindow({ open: { ...params, app } }, { over: { opener, request } }),
+    // (A link an app window (the browser's "Open as app window") opens elsewhere: a tab in the
+    // browser's last window, or a browser window if none's open.)
+    onWebPopup: async (url) => {
+      const told = instance ? await ask(instance, { to: "browser", open: [url] }).catch(() => null) : null;
+      if (!told?.ok) openWindow({ open: { app: "browser", urls: [url] } });
+    },
   });
 
   const { urls, control } = await serverReady;
@@ -322,6 +328,11 @@ async function serve({ profile = {}, request = null, browser = false, standalone
       u.pathname = path;
       for (const [k, v] of Object.entries(params)) u.searchParams.set(k, String(v));
       windows.openFloat(u.href, { appId: "phil-tab-drag", width, height });
+    }
+    else if (message.appWindow) {
+      // {url, profile}: a web page in a window of its own (the browser's "Open as app window").
+      const { url, profile: web } = message.appWindow;
+      if (/^(https?|file):/i.test(String(url))) windows.openWebWindow(String(url), { appId: `phil-app${profile.incognito ? "-incognito" : ""}`, profile: String(web || "default") });
     }
     else if (message.retire) {
       windows.retire(retired = true);

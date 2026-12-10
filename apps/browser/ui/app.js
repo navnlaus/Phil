@@ -1111,6 +1111,9 @@ function mainMenu(x, y) {
     { label: "Print (to a PDF)", key: "Ctrl+P", icon: "printer", run: print, disabled: !tab?.view },
     { label: "Save page", key: "Ctrl+S", icon: "file-down", run: () => startDownload(tab, tab.url), disabled: !tab?.view },
     state.tools?.ytdlp ? { label: "Save the page's video (yt-dlp)", icon: "download", run: () => savePageVideo(tab), disabled: !tab?.view } : undefined,
+    // (The page in a window of its own, Chromium's: nothing of salir's between it and the screen,
+    // as fast as in Chrome (a heavy WebGPU page); no browser around it. Its links: tabs here.)
+    { label: "Open as app window", icon: "app-window", run: () => openAppWindow(tab), disabled: !tab?.view || !/^(https?|file):/i.test(tab?.url ?? "") },
     { label: "Fullscreen", key: "F11", icon: "maximize", run: () => fullscreen(!document.body.classList.contains("fullscreen")) },
     { label: "Developer tools", key: "F12", icon: "square-terminal", run: () => tab.view.send({ devtools: true }), disabled: !tab?.view },
     null,
@@ -1119,6 +1122,12 @@ function mainMenu(x, y) {
     null,
     { label: "Exit", icon: "power", run: () => post("/api/exit", ownSession()).catch((err) => notice(`It couldn't exit: ${err.message}`)) },
   ], { right: true });
+}
+
+// `tab`'s page in a window of its own (the engine's: Chromium's own window, in this window's web
+// profile: its logins; a private window's, in memory with it). Loaded again there, not moved.
+function openAppWindow(tab) {
+  post("/api/app-window", { url: tab.url, profile: PRIVATE || state.incognito ? `private-${WINDOW_ID}` : "default" }).catch((err) => notice(`It couldn't be opened: ${err.message}`));
 }
 
 // A web page's context menu (what's under the pointer: a link, a picture, a selection, a field).

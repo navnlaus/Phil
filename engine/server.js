@@ -41,6 +41,8 @@ async function start({ profile, controlSocket, tls }) {
   const open = (request) => self.postMessage({ control: { open: request } });
   // (A small window of its own on an app's page, floating where the app moves it: a tab dragged out.)
   const float = (request) => self.postMessage({ control: { float: request } });
+  // (A web page in a window of its own, Chromium's: the browser's "Open as app window".)
+  const appWindow = (request) => self.postMessage({ control: { appWindow: request } });
   watchThemes();
   // (This thread blocked (every app's server is on it): how long, said, as it happens: a page's
   // requests waited that long, unanswered.)
@@ -54,7 +56,7 @@ async function start({ profile, controlSocket, tls }) {
   const apps = {};
   await Promise.all(Object.entries(APPS).filter(([, app]) => app.server).map(async ([name, app]) => {
     const mod = await app.server();
-    apps[name] = { uiDir: mod.UI_DIR, server: await mod.createServer({ profile, quit, restart, open, float, controlSocket }) };
+    apps[name] = { uiDir: mod.UI_DIR, server: await mod.createServer({ profile, quit, restart, open, float, appWindow, controlSocket }) };
   }));
   running = apps;
   const urls = {};

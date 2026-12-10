@@ -4,6 +4,7 @@
 // so (?private=1 on what it asks): nothing it does is kept.
 //
 //   GET    /api/state               {settings, engines, bookmarks, zoom, adblock: {filters, cosmetic}, unblocked: {file, hosts}, incognito}
+//   POST   /api/app-window         {url, profile}: the page in a window of its own (Chromium's: fast, no browser around it)
 //   GET|PUT /api/engine-settings    {sharedTextures, webgpu, chromiumFlags}: salir's, from its next start
 //   PUT    /api/settings            {key: value}: changed; the settings
 //   POST   /api/visit               {url, title, typed}: a page visited
@@ -70,7 +71,7 @@ const home = () => Deno.env.get("HOME") ?? "/";
 const cacheDir = () => join(Deno.env.get("XDG_CACHE_HOME") || join(home(), ".cache"), "phil", "browser");
 const runtimeDir = () => join(Deno.env.get("XDG_RUNTIME_DIR") || "/tmp", "phil");
 
-export function createServer({ profile = {}, open = null, float = null, restart = null }) {
+export function createServer({ profile = {}, open = null, float = null, appWindow = null, restart = null }) {
   const incognito = !!profile.incognito;
   // (Its store: PostgreSQL's, every engine's at once (no locks: store.js); an incognito engine's
   // its own, in memory, dropped with it.)
@@ -508,6 +509,14 @@ export function createServer({ profile = {}, open = null, float = null, restart 
             salir: { running: name(running), installed: name(current), newer: !!running && !!current && running !== current },
             canRestart: !!restart,
           });
+        }
+        case "POST /api/app-window": { // {url, profile}: the page in a window of its own, Chromium's (the engine's)
+          const { url: page, profile: web } = await body();
+          if (!appWindow) throw httpError(400, "this engine can't open windows of its own (it's a standalone one)");
+          if (!/^(https?|file):/i.test(String(page ?? ""))) throw httpError(400, "Only a web page or a file opens in a window of its own");
+          if (!/^(default|private-[\w-]+)$/.test(String(web ?? "default"))) throw httpError(400, "Unknown profile");
+          appWindow({ url: String(page), profile: String(web ?? "default") });
+          return json({ ok: true });
         }
         case "POST /api/restart": { // the engine started again (an update installed): every window's tabs kept, opened again
           if (!restart) throw httpError(400, "this engine can't restart itself (it's a standalone one)");

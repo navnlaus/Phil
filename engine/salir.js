@@ -62,7 +62,7 @@ export async function findMpvPlugin() {
  * The engine's windows, in salir (`program`, from findSalir). run() resolves
  * once it quits.
  */
-export function createApp({ name, program, ephemeral = false, keepRunning = false, trustCertificate = null, trace = () => {}, onOpenRequest = () => {} }) {
+export function createApp({ name, program, ephemeral = false, keepRunning = false, trustCertificate = null, trace = () => {}, onOpenRequest = () => {}, onWebPopup = () => {} }) {
   const runtime = Deno.env.get("XDG_RUNTIME_DIR") || "/tmp";
   const stateHome = Deno.env.get("XDG_STATE_HOME") || join(Deno.env.get("HOME") ?? "/", ".local/state");
   const tempDir = join(runtime, `phil-salir-${Deno.pid}`);
@@ -251,6 +251,9 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
           windows.get(window)?.s.send({ send: { window, message: { phil: back ? "attached" : "detached", ok } } });
         });
       }
+    } else if (event.popup) {
+      // A link a web page's own window (openWebWindow) opens elsewhere: the app's to open (a tab).
+      if (windows.get(event.popup.window)?.web) onWebPopup(event.popup.url);
     } else if (event.error) console.error(`${name}: salir: ${event.error}`);
   }
 
@@ -327,6 +330,24 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
       // (files: its page may have local files as File objects, salir.files: phil's files dragged out as files.)
       await s.send({ open: { id, url, app_id: appId, direct: !embeds, files: true, ...(title ? { initial_title: title } : {}) } });
       trace(`window ${id} opened`);
+    },
+
+    /** A web page in a window of its own, Chromium's (no compositing: as fast as in Chrome; no
+     *  browser around it), in the browser's salir and its web profile `profile` (its logins; a
+     *  private window's "private-…": in memory). What it opens elsewhere: onWebPopup. */
+    async openWebWindow(url, { appId, profile = "default" }) {
+      if (stopped) return;
+      let s;
+      try {
+        s = await start(true);
+      } catch (err) {
+        return console.error(`${name}: couldn't start salir (${program}): ${err.message}`);
+      }
+      clearTimeout(idleTimer);
+      const id = String(nextWindow++);
+      windows.set(id, { appId, s, web: true });
+      await s.send({ open: { id, url, app_id: appId, direct: true, web: profile } });
+      trace(`window ${id} opened (a web page's own: ${url})`);
     },
 
     /** A small see-through window on `url`, `width`×`height`, its class `appId` (floated, moved by
