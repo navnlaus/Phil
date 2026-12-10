@@ -81,9 +81,9 @@ phil opens `.json` files in jsonedit, other text files and documents in textedit
 in imageview and videos in videoplayer that way, and the app's X (or Esc) goes back to the folder. Copying and pasting go through
 the desktop's clipboard (`wl-copy` / `wl-paste`), so they show up in Omarchy's
 clipboard history and take what was copied anywhere; every way of pressing
-them works the same: Ctrl+C / Ctrl+V, Super+C / Super+V, Ctrl+Insert /
-Shift+Insert (what Omarchy's Super+C / Super+V send to windows tagged as
-terminals, like phil's).
+them works the same: Ctrl+C / Ctrl+V, Super+C / Super+V, Ctrl+Shift+C /
+Ctrl+Shift+V (what Omarchy's Super+C / Super+V send to windows tagged as
+terminals, like phil's), Ctrl+Insert / Shift+Insert (what it sent before).
 
 - The engine finds the running one through `$XDG_RUNTIME_DIR/phil/main.sock`.
   It keeps no log: its output goes nowhere unless `"log": true` is in
@@ -971,10 +971,10 @@ It is a real terminal (xterm.js on a pseudo-terminal), started with your
 - A program's own copying reaches the desktop's clipboard, over ssh too: OSC 52
   (Claude Code's, Neovim's, tmux's with `set-clipboard on`). The clipboard is
   never read back to them.
-- Ctrl+Insert copies the selected text, Shift+Insert pastes; Ctrl+C and Ctrl+V
-  stay the shell's. On Omarchy, Super+C / Super+V do the same once Hyprland
-  counts phil as a terminal (it sends terminals Ctrl+Insert / Shift+Insert, and
-  everything else Ctrl+C / Ctrl+V). Add to `~/.config/hypr/hyprland.lua`:
+- Ctrl+Shift+C copies the selected text, Ctrl+Shift+V pastes (Ctrl+Insert /
+  Shift+Insert too); Ctrl+C and Ctrl+V stay the shell's. On Omarchy, Super+C /
+  Super+V do the same once Hyprland counts phil as a terminal (it sends terminals
+  Ctrl+Shift+C / Ctrl+Shift+V, and everything else Ctrl+C / Ctrl+V). Add to `~/.config/hypr/hyprland.lua`:
 
   ```lua
   o.window("phil(-incognito)?", { tag = "+terminal" })

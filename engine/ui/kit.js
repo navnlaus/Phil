@@ -184,9 +184,12 @@ export async function pasteText() {
 export function clipboardKey(e) {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
-  if ((mod && !e.shiftKey && k === "c") || (e.ctrlKey && !e.shiftKey && k === "Insert")) return "copy";
+  // (Ctrl+Shift+C / V too: what Omarchy's Super+C / Super+V send a window tagged a terminal, as
+  // phil's are, wherever its focus is; Ctrl+Insert / Shift+Insert what it sent before.)
+  const term = e.ctrlKey && e.shiftKey && !e.altKey;
+  if ((mod && !e.shiftKey && k === "c") || (term && k === "c") || (e.ctrlKey && !e.shiftKey && k === "Insert")) return "copy";
   if ((mod && !e.shiftKey && k === "x") || (e.shiftKey && !e.ctrlKey && k === "Delete")) return "cut";
-  if ((mod && !e.shiftKey && k === "v") || (e.shiftKey && !e.ctrlKey && k === "Insert")) return "paste";
+  if ((mod && !e.shiftKey && k === "v") || (term && k === "v") || (e.shiftKey && !e.ctrlKey && k === "Insert")) return "paste";
   return null;
 }
 

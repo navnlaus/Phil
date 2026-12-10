@@ -594,12 +594,15 @@ export class TerminalPanel {
   }
 }
 
-// Ctrl+Insert copies the selection, Shift+Insert pastes: what Omarchy's
-// universal Super+C / Super+V send a window tagged "terminal", as phil is (see
-// README), Super still held as they come (so with it or without). Plain Ctrl+C /
-// Ctrl+V stay the shell's.
+// Ctrl+Shift+C copies the selection, Ctrl+Shift+V pastes (a terminal's keys: what Omarchy's
+// universal Super+C / Super+V send a window tagged "terminal", as phil is, see README; Super
+// still held as they come, so with it or without); Ctrl+Insert, Shift+Insert too (what Omarchy
+// sent before). Plain Ctrl+C / Ctrl+V stay the shell's.
 function clipboardAction(e) {
-  if (e.key !== "Insert" || e.altKey || e.ctrlKey === e.shiftKey) return null;
+  if (e.altKey) return null;
+  if (e.ctrlKey && e.shiftKey && (e.code === "KeyC" || e.key.toLowerCase() === "c")) return "copy";
+  if (e.ctrlKey && e.shiftKey && (e.code === "KeyV" || e.key.toLowerCase() === "v")) return "paste";
+  if (e.key !== "Insert" || e.ctrlKey === e.shiftKey) return null;
   return e.ctrlKey ? "copy" : "paste";
 }
 
