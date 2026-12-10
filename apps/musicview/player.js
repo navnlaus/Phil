@@ -80,19 +80,22 @@ export class Player {
     return this.playList([{ station }], 0);
   }
 
-  async playAt(i) {
+  /** The `i`th played (a song: from `start` seconds in; `paused`: loaded paused, there). */
+  async playAt(i, { start = 0, paused = false } = {}) {
     const item = this.queue[i];
     if (!item) return this.stop();
+    start = item.song ? Math.max(0, Number(start) || 0) : 0;
     this.at = i;
-    this.position = 0;
+    this.position = start;
     this.duration = item.song?.duration ?? null;
-    this.paused = false;
+    this.paused = paused;
     this.radioNow = null;
     clearInterval(this.#radioTimer);
     clearTimeout(this.#reconnectTimer);
     this.#changed();
-    await this.#command(["loadfile", item.song ? item.song.path : item.station.url, "replace"]);
-    await this.#command(["set_property", "pause", false]);
+    if (paused) await this.#command(["set_property", "pause", true]); // (not a moment of it heard)
+    await this.#command(["loadfile", item.song ? item.song.path : item.station.url, "replace", -1, ...(start ? [`start=${start}`] : [])]);
+    if (!paused) await this.#command(["set_property", "pause", false]);
     if (item.station) {
       const ask = async () => {
         const now = await nowPlaying(item.station).catch(() => null);
@@ -131,6 +134,32 @@ export class Player {
   /** Its songs' tags read since they were queued (the songs changed in place): told again. */
   songsRead() {
     this.#changed();
+  }
+
+  /** What it's playing, for another engine's player to go on with (take()); stopped here. Null: nothing. */
+  async handOver() {
+    if (this.at < 0) return null;
+    const state = { queue: this.queue, at: this.at, position: this.position, paused: this.paused };
+    await this.stop();
+    // (mpv let go too: idle, its MPRIS player would still be the media keys' (playerctl's) here.)
+    const mpv = this.#mpv;
+    this.#mpv = null;
+    await mpv?.stdin.close().catch(() => {});
+    return state;
+  }
+
+  /** What another engine's player handed over (handOver()): played on from where it was, paused if
+   * it was (a station paused: not connected to till it's played). False: nothing in it. */
+  async take({ queue, at, position = 0, paused = false } = {}) {
+    if (!Array.isArray(queue) || !queue[at] || !(queue[at].song?.path || queue[at].station?.url)) return false;
+    this.queue = queue;
+    if (queue[at].station && paused) {
+      Object.assign(this, { at, position: 0, duration: null, paused: true, radioNow: null });
+      this.#changed();
+      return true;
+    }
+    await this.playAt(at, { start: position, paused });
+    return true;
   }
 
   // ---------------------------------------------------------------- controls

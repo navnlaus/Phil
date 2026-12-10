@@ -13,7 +13,23 @@ import { themeEvents, themeFile, watchThemes } from "./themes.js";
 const KIT_DIR = new URL("./ui/", import.meta.url); // scripts shared by every app's pages
 const TRACE = !!Deno.env.get("PHIL_TRACE"); // also logs every request
 
-self.onmessage = (e) => start(e.data);
+let running = {}; // the apps' servers, once made
+
+// The main thread's: the first message, the engine's start; then {handOver}: what each app hands on
+// to the next engine (a restart's, or this one retired: musicview's music), {handedOver: {app: …}}.
+self.onmessage = async (e) => {
+  if (!e.data?.handOver) return start(e.data);
+  const out = {};
+  for (const [name, app] of Object.entries(running)) {
+    try {
+      const v = await app.server.handOver?.();
+      if (v) out[name] = v;
+    } catch (err) {
+      console.error(`phil-engine: ${name} couldn't hand over: ${err.message}`);
+    }
+  }
+  self.postMessage({ handedOver: out });
+};
 
 async function start({ profile, controlSocket, tls }) {
   const token = crypto.randomUUID();
@@ -40,6 +56,7 @@ async function start({ profile, controlSocket, tls }) {
     const mod = await app.server();
     apps[name] = { uiDir: mod.UI_DIR, server: await mod.createServer({ profile, quit, restart, open, float, controlSocket }) };
   }));
+  running = apps;
   const urls = {};
   await Promise.all(Object.keys(apps).map(async (name) => (urls[name] = await serve(name, apps, { token, quit, tls }))));
 

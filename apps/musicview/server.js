@@ -325,6 +325,8 @@ export function createServer({ profile = {}, controlSocket = null }) {
       await player.playList(album, Math.max(0, album.findIndex((x) => x.path === song.path)));
       return { ok: true, say: `Playing ${song.title || basename(song.path)}` };
     }
+    // What an engine before this one was playing (its handOver(), below: a restart's), played on.
+    if (p.cmd === "take-over") return player.at >= 0 ? { ok: false, error: "this one's playing already" } : { ok: await player.take(p.state ?? {}) };
     if (p.cmd === "play" && player.at < 0 && p["else-station"]) return fromCommandLine({ station: p["else-station"] }); // nothing to resume: that station
     if (p.cmd === "play" && player.at < 0) { // nothing yet: everything, by artist and album
       const all = library.songs().sort((a, b) => (a.albumArtist || a.artist || "").localeCompare(b.albumArtist || b.artist || "") || (a.album ?? "").localeCompare(b.album ?? "") || (a.track ?? 0) - (b.track ?? 0));
@@ -340,6 +342,9 @@ export function createServer({ profile = {}, controlSocket = null }) {
   }
 
   return {
+    // The engine going (a restart, or retired by an install, its last window closed): what's playing,
+    // for the next engine (take-over, above), stopped here. (main.js hands it on.)
+    handOver: () => player.handOver(),
     // `musicview play`... (the control socket: launch.js).
     async control(message) {
       if (!message.player) return { ok: false };

@@ -291,8 +291,26 @@ async function serve({ profile = {}, request = null, browser = false, standalone
 
   // What reaches the control socket (the worker's): a window to open, retire, quit; and an
   // app's restart (phil's Preferences), its windows closed and a new engine opening `restart`.
-  let retired = false, restart = null;
+  let retired = false, restart = null, handedOver = null;
+  // What the apps hand on to the next engine (musicview's music: its player's), taken from the
+  // servers once (what's handed is stopped here), and given to the engine on the socket once: the
+  // newer one (`start`: started if there's none yet, as a retired engine's is (an install's): the
+  // music's controls are the newer one's), or a restart's.
+  let handing = null, musicHanded = null;
+  const takeHandOver = () => handing ??= new Promise((resolve) => {
+    handedOver = resolve;
+    server.postMessage({ handOver: true });
+    setTimeout(() => resolve(null), 3000);
+  });
+  const handMusicOn = ({ start = false } = {}) => musicHanded ??= takeHandOver().then(async (h) => {
+    const music = h?.musicview;
+    if (!music || !instance) return void trace("no music to hand over");
+    if (start && !await ask(instance, { ping: true }).catch(() => null)) await startEngine({ profile, request: null }, instance);
+    const taken = await ask(instance, { to: "musicview", player: { cmd: "take-over", state: music } }, 20_000).catch(() => null);
+    trace(taken?.ok ? "music handed over" : `music not handed over: ${taken?.error ?? "no engine took it"}`);
+  });
   server.onmessage = ({ data }) => {
+    if (data.handedOver) return handedOver?.(data.handedOver);
     const message = data.control;
     if (!message) return;
     if (message.open) openWindow(message);
@@ -305,7 +323,10 @@ async function serve({ profile = {}, request = null, browser = false, standalone
       for (const [k, v] of Object.entries(params)) u.searchParams.set(k, String(v));
       windows.openFloat(u.href, { appId: "phil-tab-drag", width, height });
     }
-    else if (message.retire) windows.retire(retired = true);
+    else if (message.retire) {
+      windows.retire(retired = true);
+      handMusicOn({ start: true });
+    }
     else if (message.quit) windows.quit();
     // (Retired too: an install's done that, its Restart to update then; a newer engine has the
     // socket, or will.)
@@ -317,6 +338,9 @@ async function serve({ profile = {}, request = null, browser = false, standalone
   if (request) openWindow(request);
   await windows.run();
   trace("exiting");
+  // Its music (and whatever else an app hands on) for the next engine: a restart's, or the newer one
+  // that retired this one (its last window closed). Taken from the servers before they go.
+  if ((restart || retired) && instance) await takeHandOver(); // (the music stopped, before the next engine plays it)
   cleanUp();
   // A retired engine already gave up the socket, and a newer one may own the path now: taken away
   // only if it's still this one's (it took a newer engine's, which then couldn't be reached:
@@ -332,5 +356,7 @@ async function serve({ profile = {}, request = null, browser = false, standalone
     const handed = retired && instance ? await ask(instance, restart).catch(() => null) : null;
     if (!handed) await startEngine({ profile, request: restart }, instance);
   }
+  // (The next engine plays on from where this one was.)
+  if ((restart || retired) && instance) await handMusicOn();
   Deno.exit(0);
 }
