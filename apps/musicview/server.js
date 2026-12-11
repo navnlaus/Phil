@@ -66,11 +66,26 @@ export function createServer({ profile = {}, controlSocket = null }) {
   // The player (player.js): its volume, shuffle and repeat kept as they're left.
   const kept = JSON.parse(library.get("player") ?? "{}");
   let keptNow = JSON.stringify(kept);
+  // A queue's mark: other when it is (its length, and every path or station in it, in order).
+  let toldQueue = null;
+  const queueMark = (queue) => {
+    let h = 2166136261;
+    for (const q of queue) {
+      const s = q.song?.path ?? q.station?.id ?? "";
+      for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+      h = Math.imul(h ^ 10, 16777619);
+    }
+    return `${queue.length}:${h >>> 0}`;
+  };
   const player = new Player({
     runtimeDir: join(Deno.env.get("XDG_RUNTIME_DIR") || "/tmp", "phil"),
     ...kept,
     onChange: (state) => {
-      tell("player", state);
+      // (Its queue told only when it's another: every page has it, from when it came or since. It
+      // went with every word of where the song is, each second: a library's, megabytes a second.)
+      const queue = queueMark(state.queue);
+      tell("player", queue === toldQueue ? { ...state, queue: undefined } : state);
+      toldQueue = queue;
       writeBar(state);
       keepLast(state);
       if (state.now?.station) lastStation = state.now.station.id;

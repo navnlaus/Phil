@@ -222,6 +222,77 @@ export function onCloseRequest(fn) {
 }
 
 /**
+ * In a window of its own: `fn` runs when the window's asked to close (its close button, the window
+ * manager's key), in place of its closing: it closes it (closeWindow) or not, what isn't saved
+ * asked about first. (It closed at once, unasked.) One question at a time.
+ */
+export function onWindowClose(fn) {
+  if (embedded) return;
+  let asking = false;
+  engine?.onCloseRequest?.(async () => {
+    if (asking) return;
+    asking = true;
+    try {
+      await fn();
+    } finally {
+      asking = false;
+    }
+  });
+}
+
+// A box over the page with `message`: a question (OK and Cancel), a text to type (`input`: what's
+// in it first), or only something said (`cancel` null). The webview's own confirm(), prompt() and
+// alert() aren't shown in the engine's windows (salir draws them: no window of the toolkit's to
+// put one in): confirm() answered no at once, unseen, alert() said nothing, so "Close without
+// saving?" could never be answered yes and what went wrong was never told.
+function box(message, { input = null, ok = "OK", cancel = "Cancel" } = {}) {
+  return new Promise((resolve) => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "kit-password kit-ask";
+    const form = document.createElement("form");
+    dialog.append(form);
+    form.innerHTML = `<label style="white-space: pre-wrap"></label><div><input type="text" spellcheck="false"><button type="submit"></button><button type="button"></button></div>`;
+    form.querySelector("label").textContent = String(message);
+    const field = form.querySelector("input"), yes = form.querySelector("button[type=submit]"), no = form.querySelector("button[type=button]");
+    yes.textContent = ok;
+    no.textContent = cancel ?? "";
+    no.hidden = cancel === null;
+    field.hidden = input === null;
+    field.value = input ?? "";
+    const back = document.activeElement;
+    let answered = false;
+    const done = (value) => {
+      if (answered) return;
+      answered = true;
+      dialog.close();
+      dialog.remove();
+      back?.focus?.({ preventScroll: true });
+      resolve(value);
+    };
+    form.onsubmit = (e) => (e.preventDefault(), done(input === null ? true : field.value));
+    no.onclick = () => done(input === null ? false : null);
+    form.onkeydown = (e) => {
+      e.stopPropagation(); // typing here isn't the page's
+      if (e.key === "Escape") e.preventDefault(), done(input === null ? false : null);
+    };
+    dialog.addEventListener("cancel", (e) => (e.preventDefault(), done(input === null ? false : null)));
+    document.body.append(dialog);
+    dialog.showModal();
+    (input === null ? yes : field).focus();
+    if (input !== null) field.select();
+  });
+}
+
+/** A question asked over the page (confirm()'s place): resolves to true (`ok`) or false. */
+export const ask = (message, { ok = "OK", cancel = "Cancel" } = {}) => box(message, { ok, cancel });
+/** A text asked for (prompt()'s place): resolves to it, or null when cancelled. */
+export const askText = (message, value = "") => box(message, { input: String(value ?? "") });
+/** Something said over the page (alert()'s place), till it's dismissed. */
+export const say = (message) => box(message, { cancel: null });
+// alert() itself, in the engine's windows: said so (it doesn't wait for it to be read, as alert() did).
+if (globalThis.salir || globalThis.top?.salir) globalThis.alert = (message) => void say(message);
+
+/**
  * Asks for a password (to save with sudo, say), in a small box over the page,
  * over a dialog that's open too (a modal one of its own: anything else would be
  * under that one, out of reach). Resolves to it, or null when cancelled. It

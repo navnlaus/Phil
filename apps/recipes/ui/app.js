@@ -5,7 +5,7 @@
 // edited as they read (markdown.js, as textedit edits Markdown: a web page's
 // pasted in made Markdown), or as their Markdown. On the phone too (phil's app: its
 // Recipes, from phil's link).
-import { closeWindow, embedded, onCloseRequest, ready, tooltips } from "../engine/ui/kit.js";
+import { ask, closeWindow, embedded, onCloseRequest, onWindowClose, ready, tooltips } from "../engine/ui/kit.js";
 import { render as renderMarkdown, safe, toMarkdown } from "../engine/ui/markdown.js";
 import { celsius, html, parse, plain, show } from "./ingredients.js";
 
@@ -70,8 +70,8 @@ function renderList() {
 
 // ---------------------------------------------------------------- one recipe
 
-function showRecipe(id) {
-  if (state.editing && !leaveForm()) return;
+async function showRecipe(id) {
+  if (state.editing && !(await leaveForm())) return;
   state.shown = id;
   render();
 }
@@ -159,7 +159,7 @@ document.addEventListener("click", (e) => {
 $(".rc-edit").onclick = () => edit(state.recipes.find((r) => r.id === state.shown));
 $(".rc-delete").onclick = async () => {
   const r = state.recipes.find((x) => x.id === state.shown);
-  if (!r || !confirm(`Delete ${r.name}?`)) return;
+  if (!r || !(await ask(`Delete ${r.name}?`, { ok: "Delete" }))) return;
   await api(`api/recipes?id=${encodeURIComponent(r.id)}`, { method: "DELETE" }).catch((err) => alert(err.message));
   state.recipes = state.recipes.filter((x) => x.id !== r.id);
   state.shown = null;
@@ -169,8 +169,8 @@ $(".rc-delete").onclick = async () => {
 // ---------------------------------------------------------------- adding, changing
 
 // `r`: the one changed; none: a new one.
-function edit(r = null) {
-  if (state.editing && !leaveForm()) return;
+async function edit(r = null) {
+  if (state.editing && !(await leaveForm())) return;
   state.editing = { id: r?.id ?? null };
   form.elements.name.value = r?.name ?? "";
   form.elements.servings.value = r?.servings ?? "";
@@ -187,8 +187,8 @@ const formData = () => (flushSteps(), Object.fromEntries(["name", "servings", "s
 const formChanged = () => state.editing && JSON.stringify(formData()) !== JSON.stringify(state.editing.was);
 
 // Leaving the form: asked first, with changes.
-function leaveForm() {
-  if (formChanged() && !confirm("Leave without saving the recipe?")) return false;
+async function leaveForm() {
+  if (formChanged() && !(await ask("Leave without saving the recipe?", { ok: "Leave" }))) return false;
   state.editing = null;
   return true;
 }
@@ -349,7 +349,7 @@ form.onsubmit = async (e) => {
   state.shown = saved.id;
   render();
 };
-$(".rc-cancel").onclick = () => leaveForm() && render();
+$(".rc-cancel").onclick = async () => (await leaveForm()) && render();
 $(".rc-new").onclick = () => edit();
 
 $(".rc-filter").addEventListener("input", (e) => {
@@ -359,17 +359,17 @@ $(".rc-filter").addEventListener("input", (e) => {
 
 // ---------------------------------------------------------------- keys, closing
 
-function close() {
-  if (state.editing && !leaveForm()) return;
+async function close() {
+  if (state.editing && !(await leaveForm())) return;
   closeWindow();
 }
 
-document.addEventListener("keydown", (e) => {
+document.addEventListener("keydown", async (e) => {
   const typing = e.target.closest("input, textarea, [contenteditable]");
   if (e.key === "Escape") {
     if (typing === $(".rc-filter") && state.filter) return;
     e.preventDefault();
-    if (state.editing) leaveForm() && render();
+    if (state.editing) (await leaveForm()) && render();
     else if (embedded) close();
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && state.editing) {
     e.preventDefault();
@@ -386,6 +386,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 onCloseRequest(close);
+onWindowClose(close);
 $(".close").onclick = close;
 
 (async () => {

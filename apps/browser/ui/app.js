@@ -2138,6 +2138,7 @@ const musicListeners = new Set(); // (each told the player's state as it changes
 let musicNow = null;
 const musicCmd = (cmd, more = {}) => fetch(`${MUSIC}/player`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cmd, ...more }) }).then((r) => r.json()).then(musicChanged).catch(() => {});
 function musicChanged(p) {
+  if (p && !p.queue) p.queue = musicNow?.queue ?? []; // (told only when it's another: the one it has)
   musicNow = p;
   for (const f of musicListeners) f(p);
 }

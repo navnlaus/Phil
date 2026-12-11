@@ -183,7 +183,8 @@ export function createServer({ profile = {}, controlSocket = null }) {
           return json(seasonEpisodes(id, season));
         }
         case "GET /api/media/search":
-          return json(imdb.search(url.searchParams.get("q") ?? "").map((t) => ({ ...t, imdb: imdb.tconst(t.id) })));
+          // (Two letters at least: one is every title that has a word beginning with it, ranked.)
+          return json((url.searchParams.get("q") ?? "").trim().length < 2 ? [] : imdb.search(url.searchParams.get("q")).map((t) => ({ ...t, imdb: imdb.tconst(t.id) })));
         case "PUT /api/media/fix": {
           const { key, id } = await req.json();
           if (typeof key !== "string" || !/^(movie|show)\|/.test(key)) throw httpError(400, "A key, from the library");

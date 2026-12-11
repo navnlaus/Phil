@@ -1724,6 +1724,7 @@ function followMusic() {
 }
 
 function showMusic(s) {
+  if (s && !s.queue) s.queue = musicState?.queue ?? []; // (told only when it's another: the one it has)
   musicState = s;
   const now = musicViewOn() ? s?.now : null;
   const box = $("#music-mini");

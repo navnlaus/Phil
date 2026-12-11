@@ -1,4 +1,4 @@
-import { askPassword, clipboardKey, closeWindow, copyText, embedded, holdFocus, onCloseRequest, pasteText, ready, tooltips } from "../engine/ui/kit.js";
+import { ask, askPassword, askText, clipboardKey, closeWindow, copyText, embedded, holdFocus, onCloseRequest, onWindowClose, pasteText, ready, tooltips } from "../engine/ui/kit.js";
 import { render as renderMarkdown, toMarkdown } from "../engine/ui/markdown.js";
 import { commentOf, detectLanguage, escape, LANGUAGES } from "../engine/ui/syntax.js";
 
@@ -90,7 +90,7 @@ async function write(path, { isNew = false, force = false, sudo }) {
     if (renamed && doc.lang === "plaintext") setLanguage(detectLanguage(path, text));
     showFile();
   } catch (err) {
-    if (err.status === 409 && !force && confirm(`${err.message}\n\nOverwrite it with what's here?`)) return write(path, { isNew, force: true });
+    if (err.status === 409 && !force && await ask(`${err.message}\n\nOverwrite it with what's here?`, { ok: "Overwrite" })) return write(path, { isNew, force: true });
     if (err.status === 401) { // a root file: sudo's password (engine/files.js)
       const password = await askPassword(`${err.message}\nPassword for sudo:`);
       if (password !== null) return write(path, { isNew, force, sudo: password });
@@ -102,8 +102,8 @@ async function write(path, { isNew = false, force = false, sudo }) {
 
 const isDirty = () => (doc.mode === "view" && doc.viewEdited) || ta.value !== doc.saved;
 
-function close() {
-  if (isDirty() && !confirm("Close without saving the changes?")) return;
+async function close() {
+  if (isDirty() && !(await ask("Close without saving the changes?", { ok: "Close" }))) return;
   closeWindow();
 }
 
@@ -172,7 +172,7 @@ async function openDialog() {
   const dir = doc.path ? doc.path.slice(0, doc.path.lastIndexOf("/") + 1) : `${home}/`;
   const path = await askPath("Open", dir);
   if (!path) return;
-  if (isDirty() && !confirm("Discard the unsaved changes?")) return;
+  if (isDirty() && !(await ask("Discard the unsaved changes?", { ok: "Discard" }))) return;
   await openFile(path);
 }
 
@@ -614,8 +614,8 @@ $("#replace-all").onclick = replaceAll;
 $("#find-close").onclick = closeFind;
 findInput.addEventListener("blur", () => setTimeout(paint));
 
-function goToLine() {
-  const answer = prompt(`Go to line (1–${lines.length})`);
+async function goToLine() {
+  const answer = await askText(`Go to line (1–${lines.length})`);
   const n = parseInt(answer);
   if (!n) return;
   showCode();
@@ -727,7 +727,7 @@ mdEl.addEventListener("keydown", async (e) => {
   if (ctrl && k.toLowerCase() === "b") document.execCommand("bold");
   else if (ctrl && k.toLowerCase() === "i") document.execCommand("italic");
   else if (ctrl && k.toLowerCase() === "k") {
-    const url = prompt("Link to");
+    const url = await askText("Link to");
     if (url) document.execCommand("createLink", false, url);
   } else if (k === "Enter" && getSelection().anchorNode?.parentElement?.closest("pre")) {
     document.execCommand("insertText", false, "\n"); // a new line inside a code block, not a new paragraph
@@ -800,6 +800,7 @@ $("#btn-original").onclick = () => api("api/open", { method: "POST", body: JSON.
 $("#btn-close").onclick = close;
 $("#btn-close").title = embedded ? "Close (Esc)" : "Close";
 onCloseRequest(close);
+onWindowClose(close);
 
 // ---------------------------------------------------------------- start
 

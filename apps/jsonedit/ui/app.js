@@ -1,4 +1,4 @@
-import { askPassword, clipboardKey, closeWindow, copyText, embedded, holdFocus, onCloseRequest, pasteText, ready, tooltips } from "../engine/ui/kit.js";
+import { ask, askPassword, clipboardKey, closeWindow, copyText, embedded, holdFocus, onCloseRequest, onWindowClose, pasteText, ready, tooltips } from "../engine/ui/kit.js";
 import { parse, position } from "./json.js";
 import { clone, displayPath, editText, follow, freshKey, fromParse, isContainer, literal, serialize, stepsTo } from "./model.js";
 
@@ -99,7 +99,7 @@ async function write(path, { isNew = false, force = false, sudo }) {
     if (!doc.root) doc.fixSaved = text;
     showFile();
   } catch (err) {
-    if (err.status === 409 && !force && confirm(`${err.message}\n\nOverwrite it with what's here?`)) return write(path, { isNew, force: true });
+    if (err.status === 409 && !force && await ask(`${err.message}\n\nOverwrite it with what's here?`, { ok: "Overwrite" })) return write(path, { isNew, force: true });
     if (err.status === 401) { // a root file: sudo's password (engine/files.js)
       const password = await askPassword(`${err.message}\nPassword for sudo:`);
       if (password !== null) return write(path, { isNew, force, sudo: password });
@@ -111,8 +111,8 @@ async function write(path, { isNew = false, force = false, sudo }) {
 
 const isDirty = () => (doc.root ? stateId !== savedId : $("#fix-text").value !== doc.fixSaved);
 
-function close() {
-  if (isDirty() && !confirm("Close without saving the changes?")) return;
+async function close() {
+  if (isDirty() && !(await ask("Close without saving the changes?", { ok: "Close" }))) return;
   closeWindow();
 }
 
@@ -159,7 +159,7 @@ async function openDialog() {
   const dir = doc.path ? doc.path.slice(0, doc.path.lastIndexOf("/") + 1) : `${home}/`;
   const path = await askPath("Open", dir);
   if (!path) return;
-  if (isDirty() && !confirm("Discard the unsaved changes?")) return;
+  if (isDirty() && !(await ask("Discard the unsaved changes?", { ok: "Discard" }))) return;
   try {
     await openFile(path);
   } catch (err) {
@@ -1053,6 +1053,7 @@ $("#btn-undo").onclick = undo;
 $("#btn-redo").onclick = redo;
 $("#btn-close").onclick = close;
 onCloseRequest(close);
+onWindowClose(close);
 $("#btn-close").title = embedded ? "Close (Esc)" : "Close";
 $("#indent").addEventListener("change", () => {
   try {

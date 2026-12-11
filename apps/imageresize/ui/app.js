@@ -1,4 +1,4 @@
-import { closeWindow, holdFocus, onCloseRequest, ready, tooltips } from "../engine/ui/kit.js";
+import { ask, closeWindow, holdFocus, onCloseRequest, ready, tooltips } from "../engine/ui/kit.js";
 
 tooltips(); // the page's own, in the theme's style (kit.js)
 
@@ -319,11 +319,11 @@ async function save(overwrite = false) {
   const dest = name.startsWith("/") ? name : `${S.info.dir}/${name}`;
   const saved = $("#saved");
   saved.hidden = true;
-  if (dest === S.info.path && !overwrite && !confirm(`Replace the original, ${S.info.name}?`)) return;
+  if (dest === S.info.path && !overwrite && !(await ask(`Replace the original, ${S.info.name}?`, { ok: "Replace" }))) return;
   try {
     const res = await fetch("api/save", { method: "POST", body: JSON.stringify({ ...job(), dest, overwrite: overwrite || dest === S.info.path }) });
     if (res.status === 409 && !overwrite) {
-      if (confirm(`${await res.text()}. Replace it?`)) return save(true);
+      if (await ask(`${await res.text()}. Replace it?`, { ok: "Replace" })) return save(true);
       return;
     }
     if (!res.ok) throw new Error(await res.text());

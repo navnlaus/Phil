@@ -239,6 +239,9 @@ export async function library(roots, { fixes = {}, watched = {}, remembered = {}
     const key = keyOf(d);
     if (fixes[key] === 0) continue; // left out by hand
     if (!cache.has(key)) {
+      // (A breath between titles: each is a few questions of the database, asked on the thread every
+      // app's server shares; five hundred in a row after an update held them all for seconds.)
+      if (cache.size % 8 === 7) await new Promise((r) => setTimeout(r));
       const fixed = fixes[key] ? imdb.title(fixes[key]) : null;
       cache.set(key, fixed ? { title: fixed, sure: true, fixed: true } : matchOf(key, d));
     }

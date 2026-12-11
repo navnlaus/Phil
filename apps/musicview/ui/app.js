@@ -351,6 +351,7 @@ const queueAdd = (songs) => send("queueAdd", { paths: songs.map((s) => s.path) }
 
 function showPlayer(s) {
   if (!s) return;
+  s.queue ??= player.state?.queue ?? []; // (told only when it's another: the one it has)
   player.state = s;
   player.at = s.position ?? 0;
   player.since = performance.now();
