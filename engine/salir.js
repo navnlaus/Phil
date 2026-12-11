@@ -303,6 +303,11 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
       const { window, message } = event.message;
       if (message?.phil === "ready") trace(`page ${window} ready ${message.detail ?? ""}`);
       else if (message?.phil === "close") windows.get(window)?.s.send({ close: window });
+      else if (message?.phil === "unsaved") {
+        // (A page of it, an editor's, has changes not saved, or no more: unsaved().)
+        const w = windows.get(window);
+        if (w) (w.unsaved ??= new Set())[message.on ? "add" : "delete"](String(message.who));
+      }
       else if (message?.phil === "open") onOpenRequest(window, message); // (another app's window over this one: kit.js openOver)
       else if (message?.phil === "tell") tellOpener(window, message.message); // (kit.js tellParent)
       else if (message?.phil === "detach" || message?.phil === "attach") {
@@ -365,6 +370,11 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
   return {
     get windowCount() {
       return windows.size;
+    },
+
+    /** How many windows have changes not saved (their pages say: kit.js unsaved). */
+    unsaved() {
+      return [...windows.values()].filter((w) => w.unsaved?.size).length;
     },
 
     /** Ended by a signal (SIGTERM, SIGINT), not by its windows or a request. */

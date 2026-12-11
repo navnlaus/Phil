@@ -1,4 +1,4 @@
-import { ask, askPassword, askText, clipboardKey, closeWindow, copyText, embedded, holdFocus, onCloseRequest, onWindowClose, pasteText, ready, tooltips } from "../engine/ui/kit.js";
+import { ask, askPassword, askText, clipboardKey, closeWindow, copyText, embedded, holdFocus, onCloseRequest, onWindowClose, pasteText, ready, tooltips, unsaved } from "../engine/ui/kit.js";
 import { render as renderMarkdown, toMarkdown } from "../engine/ui/markdown.js";
 import { commentOf, detectLanguage, escape, LANGUAGES } from "../engine/ui/syntax.js";
 
@@ -112,6 +112,7 @@ function showFile() {
   $("#file-name").textContent = name;
   $("#file-dir").textContent = doc.path ? doc.path.slice(0, -name.length - 1).replace(home, "~") || "/" : "";
   $("#dirty").hidden = !isDirty();
+  unsaved(isDirty()); // (the engine: not restarted over it unasked)
   // How it's stored, when that's not plain UTF-8 with \n: saved the same way.
   const how = [{ "utf-16le": "UTF-16 LE", "utf-16be": "UTF-16 BE" }[doc.encoding] ?? (doc.bom ? "UTF-8" : ""), doc.bom && "BOM", doc.eol === "\r\n" && "CRLF"].filter(Boolean).join(" · ");
   $("#encoding").textContent = how;

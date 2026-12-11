@@ -221,6 +221,20 @@ export function onCloseRequest(fn) {
   addEventListener("message", (e) => ours(e) && e.data?.engine === "close-request" && fn());
 }
 
+// Whether this page has changes not saved, said to the engine as it changes (and "none" as the
+// page goes): it doesn't restart or quit over them, unasked (Preferences' Restart, an update's:
+// what was typed in an editor went with its window).
+const page = crypto.randomUUID();
+let saidUnsaved = false;
+export function unsaved(on) {
+  if (!!on === saidUnsaved) return;
+  saidUnsaved = !!on;
+  try {
+    (globalThis.salir ?? globalThis.top?.salir)?.send({ phil: "unsaved", on: saidUnsaved, who: page });
+  } catch { /* not the engine's window */ }
+}
+addEventListener("pagehide", () => unsaved(false));
+
 /**
  * In a window of its own: `fn` runs when the window's asked to close (its close button, the window
  * manager's key), in place of its closing: it closes it (closeWindow) or not, what isn't saved

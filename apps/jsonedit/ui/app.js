@@ -1,4 +1,4 @@
-import { ask, askPassword, clipboardKey, closeWindow, copyText, embedded, holdFocus, onCloseRequest, onWindowClose, pasteText, ready, tooltips } from "../engine/ui/kit.js";
+import { ask, askPassword, clipboardKey, closeWindow, copyText, embedded, holdFocus, onCloseRequest, onWindowClose, pasteText, ready, tooltips, unsaved } from "../engine/ui/kit.js";
 import { parse, position } from "./json.js";
 import { clone, displayPath, editText, follow, freshKey, fromParse, isContainer, literal, serialize, stepsTo } from "./model.js";
 
@@ -121,6 +121,7 @@ function showFile() {
   $("#file-name").textContent = name;
   $("#file-dir").textContent = doc.path ? doc.path.slice(0, -name.length - 1).replace(home, "~") || "/" : "";
   $("#dirty").hidden = !isDirty();
+  unsaved(isDirty()); // (the engine: not restarted over it unasked)
   document.title = `${isDirty() ? "● " : ""}${name} — jsonedit`;
   $("#btn-undo").disabled = !undoStack.length;
   $("#btn-redo").disabled = !redoStack.length;

@@ -137,8 +137,12 @@ async function launch(argv) {
   }
 
   if (flags.has("--quit")) {
-    console.log(await ask(socket, { quit: true }) ? `${NAME}: stopped` : `${NAME}: not running`);
-    Deno.exit(0);
+    if (!await ask(socket, { quit: true })) console.log(`${NAME}: not running`), Deno.exit(0);
+    // (Stopped once it no longer answers: it doesn't over changes not saved in a window, and says so there.)
+    for (let i = 0; i < 40 && await ask(socket, { ping: true }, 500).catch(() => null); i++) await new Promise((r) => setTimeout(r, 150));
+    const there = await ask(socket, { ping: true }, 500).catch(() => null);
+    console.log(there ? `${NAME}: not stopped (a window with changes that aren't saved? It says so on the desktop)` : `${NAME}: stopped`);
+    Deno.exit(there ? 1 : 0);
   }
   if (flags.has("--browser") || flags.has("--standalone")) {
     return serve({ profile, request, browser: flags.has("--browser"), standalone: flags.has("--standalone") });
@@ -331,6 +335,16 @@ async function serve({ profile = {}, request = null, browser = false, standalone
     const taken = await ask(instance, { to: "musicview", player: { cmd: "take-over", state: music } }, 20_000).catch(() => null);
     trace(taken?.ok ? "music handed over" : `music not handed over: ${taken?.error ?? "no engine took it"}`);
   }).catch((err) => trace(`music not handed over: ${err.message}`)); // (the next engine not starting: this one's windows stay)
+  // Not stopped or restarted over changes not saved (an editor's window, its page says so): said
+  // on the desktop, and left to be asked again once they're saved or let go. (Retiring waits for the
+  // windows anyway; a signal doesn't ask.)
+  const held = (what) => {
+    const n = windows.unsaved();
+    if (!n) return false;
+    console.error(`${NAME}: not ${what}: ${n} window${n === 1 ? " has" : "s have"} changes not saved`);
+    new Deno.Command("notify-send", { args: ["--app-name", "phil", "--", `phil wasn't ${what}`, `${n} window${n === 1 ? " has" : "s have"} changes that aren't saved. Save them or close ${n === 1 ? "it" : "them"}, then ask again.`], stdin: "null", stdout: "null", stderr: "null" }).output().catch(() => {});
+    return true;
+  };
   server.onmessage = ({ data }) => {
     if (data.handedOver) return handedOver?.(data.handedOver);
     const message = data.control;
@@ -355,10 +369,11 @@ async function serve({ profile = {}, request = null, browser = false, standalone
       windows.retire(retired = true);
       handMusicOn({ start: true });
     }
-    else if (message.quit) windows.quit();
+    else if (message.quit) held("stopped") || windows.quit();
     // (Retired too: an install's done that, its Restart to update then; a newer engine has the
     // socket, or will.)
     else if (message.restart) {
+      if (held("restarted")) return;
       restart = message.restart;
       windows.quit();
     }
