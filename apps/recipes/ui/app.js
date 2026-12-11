@@ -5,7 +5,7 @@
 // edited as they read (markdown.js, as textedit edits Markdown: a web page's
 // pasted in made Markdown), or as their Markdown. On the phone too (phil's app: its
 // Recipes, from phil's link).
-import { ask, closeWindow, embedded, onCloseRequest, onWindowClose, ready, tooltips } from "../engine/ui/kit.js";
+import { ask, closeWindow, embedded, onCloseRequest, onWindowClose, ready, tooltips, unsaved } from "../engine/ui/kit.js";
 import { render as renderMarkdown, safe, toMarkdown } from "../engine/ui/markdown.js";
 import { celsius, html, parse, plain, show } from "./ingredients.js";
 
@@ -185,11 +185,15 @@ async function edit(r = null) {
 
 const formData = () => (flushSteps(), Object.fromEntries(["name", "servings", "source", "text", "steps"].map((k) => [k, form.elements[k].value])));
 const formChanged = () => state.editing && JSON.stringify(formData()) !== JSON.stringify(state.editing.was);
+// (Said to the engine a moment after it's typed in: not restarted or stopped over a recipe half written.)
+let formTold = 0;
+form.addEventListener("input", () => (clearTimeout(formTold), (formTold = setTimeout(() => unsaved(!!formChanged()), 500))));
 
 // Leaving the form: asked first, with changes.
 async function leaveForm() {
   if (formChanged() && !(await ask("Leave without saving the recipe?", { ok: "Leave" }))) return false;
   state.editing = null;
+  unsaved(false);
   return true;
 }
 
@@ -346,6 +350,7 @@ form.onsubmit = async (e) => {
   }
   state.recipes = [...state.recipes.filter((r) => r.id !== saved.id), saved].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
   state.editing = null;
+  unsaved(false);
   state.shown = saved.id;
   render();
 };

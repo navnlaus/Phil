@@ -1159,6 +1159,15 @@ function showSong(tile, entry) {
   showMarks(tile, entry);
 }
 
+// A file's icon, as nodes: made from its HTML once and copied after (a folder of thousands of files
+// had the same few icons' HTML read again for each).
+const iconNodes = new Map();
+function iconCopy(html) {
+  let made = iconNodes.get(html);
+  if (!made) iconNodes.set(html, (made = document.createElement("template"))), (made.innerHTML = html);
+  return made.content.cloneNode(true);
+}
+
 function makeTile(entry, index) {
   const tile = document.createElement("div");
   tile.className = `tile ${entry.kind}${entry.name.startsWith(".") ? " hidden-file" : ""}`;
@@ -1169,7 +1178,7 @@ function makeTile(entry, index) {
   const box = document.createElement("div");
   box.className = "thumb";
   if (entry.kind !== "dir") {
-    box.innerHTML = entry.icon ? fileIcon(entry.icon) : icon(KIND_ICON[entry.kind], "kind");
+    box.append(iconCopy(entry.icon ? fileIcon(entry.icon) : icon(KIND_ICON[entry.kind], "kind")));
     if ((entry.kind === "file" || entry.kind === "pdf") && fileType(entry.name)) { // under the icon, until text or a thumbnail covers it
       const ext = document.createElement("span");
       ext.className = "ext";
@@ -1368,10 +1377,12 @@ function drawFolderTexts(tile) {
   for (const cell of tile.querySelectorAll(".face > .cell")) if (!cell.querySelector("canvas")) drawText(cell);
 }
 
+let yearNow = 0, yearAt = 0;
 function formatShortDate(ms) {
   if (!ms) return "";
   const date = new Date(ms);
-  const thisYear = date.getFullYear() === new Date().getFullYear();
+  if (Date.now() - yearAt > 60_000) (yearNow = new Date().getFullYear()), (yearAt = Date.now()); // (not a new Date a file)
+  const thisYear = date.getFullYear() === yearNow;
   return (thisYear ? DATE_THIS_YEAR : DATE_OTHER_YEAR).format(date);
 }
 
