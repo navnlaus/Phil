@@ -366,18 +366,29 @@ function showPlayer(s) {
   else if (!art) img.removeAttribute("src");
   $(".mu-player").classList.toggle("live", live);
   $(".mu-pos").disabled = live || !now;
-  $(".mu-play").innerHTML = icon(now && !s.paused ? "pause" : "play");
+  setIcon($(".mu-play"), now && !s.paused ? "pause" : "play");
   $(".mu-play").title = now && !s.paused ? "Pause (Space)" : "Play (Space)";
   $(".mu-shuffle").setAttribute("aria-pressed", String(s.shuffle));
   $(".mu-repeat").setAttribute("aria-pressed", String(s.repeat !== "off"));
-  $(".mu-repeat").innerHTML = icon(s.repeat === "one" ? "repeat-1" : "repeat");
+  setIcon($(".mu-repeat"), s.repeat === "one" ? "repeat-1" : "repeat");
   $(".mu-repeat").title = { off: "Repeat", all: "Repeating all (again: this one)", one: "Repeating this one (again: off)" }[s.repeat];
   if (!volumeHeld) $(".mu-volume").value = s.volume;
-  $(".mu-mute").innerHTML = icon(s.volume === 0 ? "volume-x" : "volume-2");
+  setIcon($(".mu-mute"), s.volume === 0 ? "volume-x" : "volume-2");
   document.title = now ? `${$(".mu-now-title").textContent} — Music` : "Music";
   showPosition();
-  renderQueue();
-  markPlaying();
+  // (Next up and the rows' marks made again only when they'd be other: this comes each second as it
+  // plays, and they were all made anew each time, a whole library's queue of them.)
+  const queued = `${s.at}\n${(s.queue ?? []).map((q) => q.song?.path ?? q.station?.id).join("\n")}`;
+  if (queued !== shownQueue) (shownQueue = queued), renderQueue();
+  const marked = now?.song?.path ?? now?.station?.id ?? "";
+  if (marked !== shownMarked) (shownMarked = marked), markPlaying();
+}
+let shownQueue = null, shownMarked = null;
+// An icon in a button, put there when it's another (not the same one again each second).
+function setIcon(button, name) {
+  if (button.dataset.icon === name) return;
+  button.dataset.icon = name;
+  button.innerHTML = icon(name);
 }
 
 // Where it is: the last told, and the time since (while it plays).

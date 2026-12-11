@@ -5784,7 +5784,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "F9") return toggleSidebar(), handled();
   if (ctrl && (e.key === "=" || e.key === "+")) return setZoom(state.settings.zoom + 16), handled();
   if (ctrl && e.key === "-") return setZoom(state.settings.zoom - 16), handled();
-  if (e.key === "F5" || (ctrl && e.key === "r")) return load(state.path, { recount: true }), handled();
+  // (Its files no thumbnail could be made of, tried again: a program installed since, a drive that was slow.)
+  if (e.key === "F5" || (ctrl && e.key === "r")) return fetch("/api/thumbs-retry", { method: "POST", body: JSON.stringify({ dir: state.path }) }).catch(() => {}).finally(() => load(state.path, { recount: true })), handled();
 
   // Files: Ctrl+C / Ctrl+X (and Super+C...) copy or cut the selection, Ctrl+V pastes here.
   const clip = clipboardKey(e);

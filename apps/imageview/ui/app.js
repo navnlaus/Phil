@@ -125,6 +125,8 @@ async function show(index) {
   const next = new Image();
   let loaded = false;
   for (const src of [fileUrl(entry.path), `preview?path=${encodeURIComponent(entry.path)}&size=${previewSize()}`]) {
+    // (Gone past meanwhile, the arrow held: let go of, and not asked of the server (a vips each, run to its end).)
+    if (token !== state.token) return void (next.src = "");
     next.src = src;
     try {
       await next.decode();
@@ -132,7 +134,7 @@ async function show(index) {
       break;
     } catch { /* try the next way */ }
   }
-  if (token !== state.token) return;
+  if (token !== state.token) return void (next.src = "");
   if (!loaded) {
     img.hidden = true;
     state.width = 0;

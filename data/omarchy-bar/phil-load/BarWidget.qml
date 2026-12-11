@@ -19,27 +19,49 @@ BarWidget {
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
+  // The GPU: one nvidia-smi that says it every 2 s, for as long as the bar's there (it was one
+  // started each time, with a shell and three more programs beside it: five every 2 s). Started
+  // again a while after it ends (no GPU of NVIDIA's: it ends at once, and that's all).
   Process {
-    id: reader
-    command: ["sh", "-c", "nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null | head -1; echo @; head -1 /proc/stat; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root.parse(text)
+    id: gpuReader
+    running: true
+    command: ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits", "-l", "2"]
+    stdout: SplitParser {
+      onRead: function(line) {
+        const g = line.trim().split(",").map(function(s) { return Number(s.trim()) })
+        root.gpu = g.length === 3 && g.every(function(x) { return isFinite(x) }) ? { util: g[0], used: g[1], total: g[2] } : null
+      }
     }
+    onExited: { root.gpu = null; gpuAgain.restart() }
   }
   Timer {
-    interval: 2000
-    running: true
-    repeat: true
-    triggeredOnStart: true
-    onTriggered: if (!reader.running) reader.running = true
+    id: gpuAgain
+    interval: 60000
+    onTriggered: gpuReader.running = true
   }
+  // The processors and the memory: a shell reading /proc itself every 2 s (its own words: no
+  // program started but sleep), a line of each, then "@".
+  Process {
+    id: reader
+    running: true
+    command: ["sh", "-c", "while :; do read -r l < /proc/stat; echo \"$l\"; while read -r k v _; do case $k in MemTotal:|MemAvailable:) echo \"$k $v\";; esac; done < /proc/meminfo; echo @; sleep 2; done"]
+    stdout: SplitParser {
+      onRead: function(line) {
+        if (line !== "@") return void root.lines.push(line)
+        root.parse(root.lines)
+        root.lines = []
+      }
+    }
+    onExited: readAgain.restart()
+  }
+  Timer {
+    id: readAgain
+    interval: 5000
+    onTriggered: reader.running = true
+  }
+  property var lines: []
 
-  function parse(text) {
-    const parts = text.split("@\n")
-    const g = (parts[0] || "").trim().split(",").map(function(s) { return Number(s.trim()) })
-    root.gpu = g.length === 3 && g.every(function(x) { return isFinite(x) }) ? { util: g[0], used: g[1], total: g[2] } : null
-    const lines = (parts[1] || "").split("\n")
+  function parse(lines) {
     const c = (lines[0] || "").trim().split(/\s+/).slice(1).map(Number)
     if (c.length >= 4) {
       const idle = c[3] + (c[4] || 0)

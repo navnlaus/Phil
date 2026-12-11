@@ -2158,13 +2158,19 @@ function ownSession() {
 
 function keepSession() {
   if (PRIVATE || state.incognito) return;
-  let told = "";
+  // (Its tabs as they change; its AI page's, megabytes of it, only when that has: it was all made
+  // into text every 2 s to see whether it had, and all sent again for a tab's new title.)
+  let told = "", toldAi = null;
   setInterval(() => {
     const tabs = state.tabs.map((t) => ({ url: t.url, title: t.title }));
-    const json = JSON.stringify([tabs, state.tabs.indexOf(state.here), state.ai]);
-    if (json === told) return;
+    const json = JSON.stringify([tabs, state.tabs.indexOf(state.here)]);
+    const ai = state.ai, aiNow = ai && [ai.model, ai.open, ai.context, JSON.stringify(ai.options ?? null)];
+    const aiSame = !!toldAi === !!aiNow && (!aiNow || aiNow.every((v, i) => v === toldAi[i]));
+    if (json === told && aiSame) return;
+    const was = [told, toldAi];
     told = json;
-    post("/api/session", { window: WINDOW_ID, tabs, here: Math.max(0, state.tabs.indexOf(state.here)), ai: state.ai }).catch(() => (told = ""));
+    toldAi = aiNow;
+    post("/api/session", { window: WINDOW_ID, tabs, here: Math.max(0, state.tabs.indexOf(state.here)), ...(aiSame ? {} : { ai: state.ai }) }).catch(() => ([told, toldAi] = was));
   }, 2000);
 }
 

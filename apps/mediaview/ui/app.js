@@ -7,6 +7,28 @@
 // whole window; Esc or × comes back (a title's details closing first).
 import { appUrl, closeWindow, embedOf, embedded, onCloseRequest, openOver, ready, tellParent, tooltips } from "../engine/ui/kit.js";
 
+// The webview's own alert() and confirm() aren't shown in the engine's windows (salir's: confirm()
+// answers no, unseen: "Forget it" and "leave out" never did anything, errors were never said).
+// say(): a line at the foot of the page for a while. asked(): the button says what's asked, and a
+// second click within 4 s is yes (resolves true; false as it goes back).
+function say(message) {
+  const el = Object.assign(document.createElement("div"), { textContent: String(message) });
+  Object.assign(el.style, { position: "fixed", left: "50%", bottom: "24px", transform: "translateX(-50%)", maxWidth: "80vw", padding: "8px 14px", borderRadius: "8px", background: "#c33", color: "#fff", zIndex: 1000 });
+  document.body.append(el);
+  setTimeout(() => el.remove(), 7000);
+}
+const asking = new WeakMap(); // button -> its second click's (yes)
+function asked(el, ask) {
+  if (asking.has(el)) return asking.get(el)(), Promise.resolve(false); // (the second click: the first's promise says yes)
+  return new Promise((resolve) => {
+    const was = el.textContent;
+    const back = (yes) => (clearTimeout(timer), asking.delete(el), (el.textContent = was), resolve(yes));
+    const timer = setTimeout(() => back(false), 4000);
+    asking.set(el, () => back(true));
+    el.textContent = ask;
+  });
+}
+
 tooltips(); // the page's own, in the theme's style (kit.js)
 
 const $ = (sel) => document.querySelector(sel);
@@ -131,7 +153,7 @@ function showMediaStatus(status) {
   const away = (media.lib?.roots ?? []).filter((r) => !r.online);
   line.replaceChildren();
   const button = (label, onclick) => Object.assign(document.createElement("button"), { type: "button", className: "mv-link", textContent: label, onclick });
-  const update = () => api("api/media/update", { method: "POST" }).then(showMediaStatus, (err) => alert(err.message));
+  const update = () => api("api/media/update", { method: "POST" }).then(showMediaStatus, (err) => say(err.message));
   if (status.building) {
     const { phase, done, total } = status.building;
     line.append(`${phase}${total ? ` ${Math.round((done / total) * 100)}%` : "…"} (IMDb's titles and ratings, on this computer)`);
@@ -145,8 +167,8 @@ function showMediaStatus(status) {
   // moved or deleted outside phil (which didn't see it go: Forget, then mark it where it is now).
   for (const r of away) {
     const forget = button("Forget it", async () => {
-      if (!confirm(`Stop showing ${r.path}? If it was moved, mark it as a media folder where it is now (its Properties in phil).`)) return;
-      await api("api/media/forget", { method: "POST", body: JSON.stringify({ path: r.path }) }).catch((err) => alert(err.message));
+      if (!(await asked(forget, "Forget it? Click again"))) return;
+      await api("api/media/forget", { method: "POST", body: JSON.stringify({ path: r.path }) }).catch((err) => say(err.message));
       loadMedia();
     });
     forget.title = "It was moved or deleted outside phil (phil carries it along when it moves it)";
@@ -450,7 +472,7 @@ function makeContinueCard() {
 function dismissContinue({ x, next }) {
   (media.lib.dismissed ??= {})[mediaKey(x)] = next.at;
   renderMedia();
-  api("api/media/dismiss", { method: "POST", body: JSON.stringify({ key: mediaKey(x), at: next.at }) }).catch((err) => alert(`Couldn't take it off: ${err.message}`));
+  api("api/media/dismiss", { method: "POST", body: JSON.stringify({ key: mediaKey(x), at: next.at }) }).catch((err) => say(`Couldn't take it off: ${err.message}`));
 }
 
 function showContinueCard(card, { x, next }) {
@@ -500,7 +522,7 @@ function openMediaDetail(x) {
   const imdbButton = d(".mv-d-imdb");
   imdbButton.hidden = !x.imdb;
   if (!imdbButton.querySelector("svg")) imdbButton.insertAdjacentHTML("beforeend", icon("external-link"));
-  imdbButton.onclick = () => api("api/open-url", { method: "POST", body: JSON.stringify({ url: `https://www.imdb.com/title/${x.imdb}/` }) }).catch((err) => alert(err.message));
+  imdbButton.onclick = () => api("api/open-url", { method: "POST", body: JSON.stringify({ url: `https://www.imdb.com/title/${x.imdb}/` }) }).catch((err) => say(err.message));
 
   showDetailFiles(x);
 
@@ -510,7 +532,7 @@ function openMediaDetail(x) {
   put(d(".mv-d-fix summary"), "textContent", x.fixed ? "Picked by hand" : x.match === "sure" ? `Matched from ${from}. Not right?` : x.match === "guess" ? `A guess, from ${from}: is it right?` : `Not found in IMDb's titles, from ${from}`);
   d(".mv-d-again").hidden = !x.fixed;
   d(".mv-d-again").onclick = () => fixMedia(x, null);
-  d(".mv-d-none").onclick = () => confirm(`Leave \u201c${x.title}\u201d out of the Media view? (Its files stay where they are.)`) && fixMedia(x, 0);
+  d(".mv-d-none").onclick = async (e) => (await asked(e.currentTarget, "Leave it out? Click again")) && fixMedia(x, 0);
   const search = d(".mv-d-search");
   search.oninput = () => {
     clearTimeout(search.timer);
@@ -595,7 +617,7 @@ function searchLink(x, e) {
   b.innerHTML = icon("link");
   b.onclick = (ev) => {
     ev.stopPropagation();
-    api("api/open-url", { method: "POST", body: JSON.stringify({ url: page }) }).catch((err) => alert(err.message));
+    api("api/open-url", { method: "POST", body: JSON.stringify({ url: page }) }).catch((err) => say(err.message));
   };
   return b;
 }
@@ -734,7 +756,7 @@ async function fixMedia(x, id) {
   try {
     await api("api/media/fix", { method: "PUT", body: JSON.stringify({ key: x.key, id }) });
   } catch (err) {
-    return alert(`Couldn't save it: ${err.message}`);
+    return say(`Couldn't save it: ${err.message}`);
   }
   media.open = id ? `tt${id}` : null;
   if (!id) closeMediaDetail();
@@ -786,7 +808,7 @@ addEventListener("message", (e) => {
 function showTransfer(transfer) {
   if (!transfer) return;
   if (embedded) return tellParent({ app: "mediaview", transfer });
-  api("api/show-transfer", { method: "POST", body: JSON.stringify({ transfer }) }).catch((err) => alert(err.message));
+  api("api/show-transfer", { method: "POST", body: JSON.stringify({ transfer }) }).catch((err) => say(err.message));
 }
 
 // A file in its folder: in phil, the window this is shown in (it closes this);
@@ -794,7 +816,7 @@ function showTransfer(transfer) {
 function showMediaFile(f) {
   if (f.offline) return;
   if (embedded) return tellParent({ app: "mediaview", show: f.path });
-  api("api/show", { method: "POST", body: JSON.stringify({ path: f.path }) }).catch((err) => alert(err.message));
+  api("api/show", { method: "POST", body: JSON.stringify({ path: f.path }) }).catch((err) => say(err.message));
 }
 
 // Esc: the details close, then the view (back to phil, or the window).
