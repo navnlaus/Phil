@@ -8,7 +8,7 @@ const embedId = new URLSearchParams(location.search).get("embedded");
 
 // The session's cookie lost (a window's cookies gone, once: every request refused, the page empty):
 // set again (its server's token, as the window opened with it: the page has it, engine/server.js),
-// the request refused done again, once. (Its live connections, EventSource's, reconnect by themselves.)
+// the request refused done again, once. (Its live connections, EventSource's, don't come back from a refusal: its page's, as it's loaded again.)
 const sessionToken = document.querySelector('meta[name="phil-session"]')?.getAttribute("content");
 if (sessionToken) {
   const nativeFetch = globalThis.fetch;

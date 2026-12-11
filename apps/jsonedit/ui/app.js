@@ -15,6 +15,7 @@ const doc = {
   mtime: null, // when the file was read or saved (null: new file)
   root: null, // the model (model.js); null while fixing a file that isn't JSON
   fixSaved: null, // the text on disk, while fixing it
+  eol: "\n", // the file's line breaks: "\r\n" for a Windows file, kept when it's saved
 };
 // The selection works like lines in a text editor: the rows from `anchor` to
 // `cursor` (the same row for a single one). A selected object or array takes
@@ -48,7 +49,11 @@ async function openFile(path) {
   doc.mtime = file.missing ? null : file.mtime;
   undoStack.length = redoStack.length = 0;
   stateId = savedId = 0;
-  load(file.missing ? "{}" : file.text);
+  // (Its line breaks are most of its lines', as textedit's; here they're \n: a Windows file
+  // was saved with \n, and one that isn't JSON looked changed as it opened.)
+  const text = file.missing ? "{}" : file.text;
+  doc.eol = (text.match(/\r\n/g)?.length ?? 0) > (text.match(/(?<!\r)\n/g)?.length ?? 0) ? "\r\n" : "\n";
+  load(text.replace(/\r\n?/g, "\n"));
 }
 
 // Shows `text` as a tree, or as text to fix if it isn't valid JSON.
@@ -87,7 +92,7 @@ async function write(path, { isNew = false, force = false, sudo }) {
   try {
     const { mtime } = await api("api/file", {
       method: "PUT",
-      body: JSON.stringify({ path, text, mtime: isNew ? null : doc.mtime, force, sudo }),
+      body: JSON.stringify({ path, text: doc.eol === "\n" ? text : text.replaceAll("\n", doc.eol), mtime: isNew ? null : doc.mtime, force, sudo }),
     });
     Object.assign(doc, { path, mtime });
     savedId = stateId;
@@ -230,12 +235,21 @@ function attached(node) {
 // Makes a change to the document: undoable, redrawn, marked unsaved.
 function change(fn) {
   undoStack.push(snapshot());
-  if (undoStack.length > 300) undoStack.shift();
+  trimUndo();
   redoStack.length = 0;
   fn();
   stateId = nextId++;
+  if ($("#search").value) matches = findMatches($("#search").value); // (the ones found: as it is now)
   render();
   showFile();
+}
+
+// 300 steps back at most, and no more of them than UNDO_CHARS of text (each is the whole
+// document: 300 of a 10 MB file's were 3 GB), the last one always.
+const UNDO_CHARS = 64_000_000;
+function trimUndo() {
+  let chars = undoStack.reduce((n, s) => n + s.text.length, 0);
+  while (undoStack.length > 300 || (undoStack.length > 1 && chars > UNDO_CHARS)) chars -= undoStack.shift().text.length;
 }
 
 function restore(snap) {
@@ -245,6 +259,8 @@ function restore(snap) {
   cursor = snap.cursor ? follow(doc.root, snap.cursor) : doc.root;
   anchor = snap.anchor ? follow(doc.root, snap.anchor) : cursor;
   stateId = snap.id;
+  // (What the search found were the tree's before this one: Enter went to a node that's nowhere.)
+  matches = findMatches($("#search").value);
   render();
   reveal(cursor, { keepAnchor: true });
   showFile();
@@ -259,6 +275,7 @@ function undo() {
 function redo() {
   if (!doc.root || !redoStack.length) return;
   undoStack.push(snapshot());
+  trimUndo();
   restore(redoStack.pop());
 }
 
@@ -286,11 +303,17 @@ function render() {
 
 function addRows(frag, node, depth) {
   frag.append(makeRow(node, depth));
+  addInner(frag, node, depth);
+}
+
+// The rows of what's in `node` (open), after its own.
+function addInner(frag, node, depth) {
   if (!isContainer(node) || !expanded.has(node)) return;
   const limit = shown.get(node) ?? CHUNK;
   for (const c of node.children.slice(0, limit)) addRows(frag, c, depth + 1);
   if (node.children.length > limit) {
     const more = el("div", "row");
+    more.owner = node; // (whose rows it stands for: closed with them, toggle())
     more.style.paddingLeft = `${8 + (depth + 1) * INDENT + 20}px`;
     const link = el("span", "more", `… ${node.children.length - limit} more: show ${Math.min(CHUNK, node.children.length - limit)}`);
     link.onclick = () => {
@@ -410,9 +433,30 @@ function reveal(node, { keepAnchor = false } = {}) {
 
 function toggle(node, open = !expanded.has(node)) {
   if (!isContainer(node) || !node.children.length) return;
+  if (open === expanded.has(node)) return;
   if (open) expanded.add(node);
   else expanded.delete(node);
-  render();
+  const row = rowOf.get(node);
+  if (!row?.isConnected) return render();
+  // Only its own rows, taken out or made: not every row of the document again.
+  const within = (n) => {
+    for (; n; n = n.parent) if (n === node) return true;
+    return false;
+  };
+  for (let next = row.nextSibling; next && (next.node ? next.node !== node && within(next.node) : within(next.owner)); next = row.nextSibling) {
+    if (next.node) rowOf.delete(next.node);
+    next.remove();
+  }
+  if (open) {
+    const frag = document.createDocumentFragment();
+    addInner(frag, node, stepsTo(node).length);
+    row.after(frag);
+  }
+  row.querySelector(".toggle").textContent = open ? "▾" : "▸";
+  if (!rowOf.has(cursor)) cursor = node;
+  if (!rowOf.has(anchor)) anchor = cursor;
+  for (const n of matches) rowOf.get(n)?.classList.add("match");
+  paint();
 }
 
 function showWhere() {
@@ -974,17 +1018,22 @@ function showCount() {
   $("#search-count").textContent = !q ? "" : !matches.length ? "none" : i === -1 ? `${matches.length}` : `${i + 1} of ${matches.length}`;
 }
 
+// The rows of the ones found, marked (the others' mark taken off): not the tree made again.
+function markMatches(found) {
+  for (const n of matches) rowOf.get(n)?.classList.remove("match");
+  matches = found;
+  for (const n of matches) rowOf.get(n)?.classList.add("match");
+}
+
 $("#search").addEventListener("input", () => {
-  matches = findMatches($("#search").value);
-  render();
+  markMatches(findMatches($("#search").value));
   if (matches.length) reveal(matches[0]);
   showCount();
 });
 $("#search").addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     $("#search").value = "";
-    matches = [];
-    render();
+    markMatches([]);
     showCount();
     tree.focus();
   } else if (e.key === "Enter" && matches.length) {

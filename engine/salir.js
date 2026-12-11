@@ -49,7 +49,7 @@ export async function findSalir() {
 }
 
 /** phil's mpv plugin for salir: PHIL_SALIR_MPV, else installed (~/.local/lib/phil), else built here. */
-export async function findMpvPlugin() {
+async function findMpvPlugin() {
   const home = Deno.env.get("HOME") ?? "/";
   const candidates = [Deno.env.get("PHIL_SALIR_MPV"), join(home, ".local/lib/phil/salir-mpv.so"), new URL("../native/salir-mpv/salir-mpv.so", import.meta.url).pathname];
   for (const path of candidates) {
@@ -81,27 +81,47 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
   // the one on the profile; none, one started on it if it's free; if another engine's salir has
   // it, the one on a temporary profile (started if there's none; the browser's: the user asked
   // first whether to close that one's windows instead, or told once why it has no logins).
-  // (One at a time: a start waits for the one before.)
+  // (One at a time: a start waits for the one before. The browser's question is asked before its
+  // turn, not in it: unanswered (two minutes), it held every other window back, the file manager's.)
   function start(forBrowser = false) {
-    const next = (starting ?? Promise.resolve()).catch(() => {}).then(() => pick(forBrowser));
-    starting = next;
-    next.finally(() => starting === next && (starting = null)).catch(() => {});
+    const asked = forBrowser ? question() : Promise.resolve(false);
+    const next = asked.then((asked) => {
+      const turn = (starting ?? Promise.resolve()).catch(() => {}).then(() => pick(forBrowser, asked));
+      starting = turn;
+      turn.finally(() => starting === turn && (starting = null)).catch(() => {});
+      return turn;
+    });
     return next;
   }
 
-  async function pick(forBrowser) {
-    const live = sessions.filter((x) => !x.closed);
+  // The browser's, with another's salir on the profile and none of this engine's to go in: asked
+  // whether to close that one's windows (closed, if so). Whether it was asked. (One question, however
+  // many windows wait on it.)
+  let asking = null;
+  function question() {
+    return asking ??= (async () => {
+      if (ephemeral || sessions.some((x) => !x.closed && !x.quitting)) return false;
+      await going(false);
+      const holder = await inUse(ownProfile);
+      if (!holder) return false;
+      if (await askToClose(holder)) await closeHolder(holder);
+      return true;
+    })().catch(() => false).finally(() => (asking = null));
+  }
+
+  // One of this engine's told to quit, not gone yet (salir takes up to 5 s over it): waited for. A
+  // window given to it was lost with it; and it was "another's salir on the profile" itself.
+  async function going(temporary) {
+    const s = sessions.find((x) => x.quitting && !x.closed && x.temporary === temporary);
+    if (s) await Promise.race([s.exited, new Promise((r) => setTimeout(r, 7000))]);
+  }
+
+  async function pick(forBrowser, asked = false) {
+    const live = sessions.filter((x) => !x.closed && !x.quitting);
     const own = live.find((x) => !x.temporary), temp = live.find((x) => x.temporary);
     if (own) return own;
-    let holder = ephemeral ? null : await inUse(ownProfile);
-    let asked = false;
-    if (holder && forBrowser && !temp) {
-      asked = true;
-      if (await askToClose(holder)) {
-        await closeHolder(holder);
-        holder = await inUse(ownProfile);
-      }
-    }
+    await going(false);
+    const holder = ephemeral ? null : await inUse(ownProfile);
     if (!holder) return await launch(ownProfile, false);
     if (temp) {
       if (forBrowser && !temp.told) {
@@ -111,6 +131,7 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
       return temp;
     }
     trace("profile in use by another salir: a temporary one");
+    await going(true);
     const t = await launch(join(tempDir, "profile"), true);
     t.told = asked;
     return t;
@@ -140,7 +161,9 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
       closed: false,
       temporary,
       told: false,
+      quitting: false, // (told to quit: no window's given to it from then on)
       send: (command) => (s.closed ? Promise.resolve() : writer.write(encoder.encode(JSON.stringify(command) + "\n")).catch(() => {})),
+      quit: () => ((s.quitting = true), s.send({ quit: true })),
     };
     // Its events, a line each.
     (async () => {
@@ -174,9 +197,20 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
     });
     s.exited = child.status;
     s.pid = child.pid;
-    await ready;
+    // (One that never says it's ready, hung as it starts: ended, not waited for for good, every
+    // window after it with it.)
+    let late = 0;
+    const inTime = await Promise.race([ready.then(() => true), new Promise((r) => (late = setTimeout(() => r(false), 60_000)))]);
+    clearTimeout(late);
+    if (!inTime) {
+      try {
+        child.kill("SIGKILL");
+      } catch { /* gone */ }
+      throw new Error("it didn't start in a minute");
+    }
     if (s.closed) throw new Error("it stopped as it started");
     if (trustCertificate) await s.send({ trust_certificate: trustCertificate });
+    if (s.closed) throw new Error("it stopped as it started"); // (gone meanwhile: not one to give windows to)
     trace(`salir started: ${program}${temporary ? " (a temporary profile)" : ""}`);
     sessions.push(s);
     return s;
@@ -199,19 +233,29 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
   // over, stuck): the user told, on the desktop's notifications, and asked whether to close its
   // windows (else this phil's browser has a temporary profile: no logins, none kept). True: close.
   async function askToClose(pid) {
-    const child = new Deno.Command("notify-send", {
-      args: ["--app-name", "phil", "--urgency", "critical", "--wait", "--action", "close=Close them", "--action", "keep=Keep them",
-        "--", "An older phil still has the browser's profile open",
-        "Its windows are still open (maybe stuck). Close them, and this phil's browser has your logins. Keep them, and it has a temporary profile: no logins, and none it makes kept."],
-      stdin: "null", stdout: "piped", stderr: "null",
-    });
+    let timer = 0;
     try {
-      const out = await Promise.race([child.output(), new Promise((r) => setTimeout(() => r(null), 120_000))]);
-      const answer = out ? new TextDecoder().decode(out.stdout).trim() : "";
+      const child = new Deno.Command("notify-send", {
+        args: ["--app-name", "phil", "--urgency", "critical", "--wait", "--action", "close=Close them", "--action", "keep=Keep them",
+          "--", "An older phil still has the browser's profile open",
+          "Its windows are still open (maybe stuck). Close them, and this phil's browser has your logins. Keep them, and it has a temporary profile: no logins, and none it makes kept."],
+        stdin: "null", stdout: "piped", stderr: "null",
+      }).spawn();
+      // (Not answered in two minutes: none, and the question taken away with its notify-send, which
+      // waited on for good: an answer given later did nothing.)
+      timer = setTimeout(() => {
+        try {
+          child.kill("SIGINT");
+        } catch { /* gone */ }
+      }, 120_000);
+      const out = await child.output();
+      const answer = out.success ? new TextDecoder().decode(out.stdout).trim() : "";
       trace(`profile in use by salir ${pid}: asked, ${answer || "no answer"}`);
       return answer === "close";
     } catch {
       return false; // (no notify-send)
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -222,26 +266,38 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
       for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 200))) if (!(await alive(pid))) return true;
       return false;
     };
+    // (Still the salir with the profile, each time: the question may have waited two minutes.)
+    if (await inUse(ownProfile) !== pid) return;
     await signal("TERM");
-    if (await gone(8000)) return;
+    if (await gone(8000) || await inUse(ownProfile) !== pid) return;
     trace(`salir ${pid} didn't close: killed`);
     await signal("KILL");
     await gone(3000);
   }
 
   function onEvent(event) {
-    if (event.closed) {
+    // A window salir couldn't open ("window 3: …", before any "opened"): none, as if closed. Kept
+    // among the open ones, an engine waiting for its last window to close never ended.
+    const failed = event.error && /^window (\S+): /.exec(String(event.error))?.[1];
+    if (failed && windows.has(failed) && !windows.get(failed).opened) {
+      console.error(`${name}: salir: ${event.error}`);
+      event = { closed: failed };
+    }
+    if (event.opened) {
+      const w = windows.get(event.opened);
+      if (w) w.opened = true;
+    } else if (event.closed) {
       const w = windows.get(event.closed);
       windows.delete(event.closed);
       if (w?.request && windows.has(w.opener)) windows.get(w.opener).s.send({ send: { window: w.opener, message: { phil: "closed", request: w.request } } });
       trace(`window ${event.closed} closed`);
       // (A salir on a temporary profile (the real one another's then) with no windows left: let go at
       // once, so the next window has the real one if it's free by then, its logins.)
-      if (w?.s.temporary && ![...windows.values()].some((x) => x.s === w.s) && (windows.size > 0 || (keepRunning && !retiring))) w.s.send({ quit: true });
+      if (w?.s.temporary && ![...windows.values()].some((x) => x.s === w.s) && (windows.size > 0 || (keepRunning && !retiring))) w.s.quit();
       if (windows.size > 0) return;
       if (!keepRunning || retiring) return void stop();
       clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => windows.size === 0 && sessions.forEach((x) => x.send({ quit: true })), IDLE_MS);
+      idleTimer = setTimeout(() => windows.size === 0 && !starting && sessions.forEach((x) => x.quit()), IDLE_MS);
     } else if (event.message) {
       // A page's window.salir.send(): {phil: "ready", detail?} or {phil: "close"} (kit.js).
       const { window, message } = event.message;
@@ -273,7 +329,7 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
     stopped = true;
     clearTimeout(idleTimer);
     await Promise.all(sessions.splice(0).filter((s) => !s.closed).map(async (s) => {
-      await s.send({ quit: true });
+      await s.quit();
       // (Done with its profile; one still going 5 s after it was told (its pages closing: a stream
       // playing), ended: the next engine (a restart's) has the profile, not a question about it.)
       const gone = await Promise.race([s.exited.then(() => true), new Promise((r) => setTimeout(() => r(false), 5000))]);
@@ -291,7 +347,10 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
 
   // Stopped by a signal: salir closed, the temporary folder gone. (One an engine that
   // died left behind is gone at the next start: those of engines no longer running.)
-  for (const signal of ["SIGTERM", "SIGINT"]) Deno.addSignalListener(signal, () => stop().then(() => Deno.exit(0)));
+  // (Its engine's own way out then (run() over): what it cleans up as it ends was left, incognito's
+  // thumbnails among it, when this exited by itself.)
+  let signalled = false;
+  for (const signal of ["SIGTERM", "SIGINT"]) Deno.addSignalListener(signal, () => ((signalled = true), stop().then(() => Deno.unrefTimer(setTimeout(() => Deno.exit(0), 5000)))));
   (async () => {
     for await (const e of Deno.readDir(runtime)) {
       const pid = /^phil-salir-(\d+)$/.exec(e.name)?.[1];
@@ -306,6 +365,11 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
   return {
     get windowCount() {
       return windows.size;
+    },
+
+    /** Ended by a signal (SIGTERM, SIGINT), not by its windows or a request. */
+    get signalled() {
+      return signalled;
     },
 
     /**
@@ -326,6 +390,7 @@ export function createApp({ name, program, ephemeral = false, keepRunning = fals
       const id = String(nextWindow++);
       windows.set(id, { appId, opener: over?.opener, request: over?.request, s });
       const title = over ? await placer.attach({ pid: s.pid }) : null;
+      if (!windows.has(id)) return; // (its salir gone meanwhile)
       if (title) {
         windows.get(id).attached = title; // (Detach: its page's button, which ?attached=1 shows)
         const u = new URL(url);

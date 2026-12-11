@@ -26,7 +26,14 @@ final class Fmp4 {
 
     /** The start: what the video is (its SPS and PPS). */
     void start(byte[] sps, byte[] pps) throws IOException {
-        Sps s = Sps.parse(sps);
+        // (An SPS cut short, or not one: no video, rather than an index past its end.)
+        if (sps.length < 4 || pps.length == 0) throw new IOException("Not H.264 video");
+        Sps s;
+        try {
+            s = Sps.parse(sps);
+        } catch (RuntimeException e) {
+            throw new IOException("Not H.264 video");
+        }
         Box avcc = new Box("avcC").u8(1).u8(sps[1] & 0xff).u8(sps[2] & 0xff).u8(sps[3] & 0xff).u8(0xff)
             .u8(0xe1).u16(sps.length).bytes(sps).u8(1).u16(pps.length).bytes(pps);
         if (s.high) avcc.u8(0xfc | s.chroma).u8(0xf8 | s.depthLuma).u8(0xf8 | s.depthChroma).u8(0);
@@ -204,7 +211,7 @@ final class Fmp4 {
                 b.skip(1);
                 b.se();
                 b.se();
-                for (int i = b.ue(); i > 0; i--) b.se();
+                for (int i = Math.min(255, b.ue()); i > 0; i--) b.se(); // (255 at most: past its end, ue() isn't a count)
             }
             b.ue(); // max_num_ref_frames
             b.skip(1);
@@ -266,6 +273,7 @@ final class Fmp4 {
         int ue() {
             int zeros = 0;
             while (u(1) == 0 && zeros < 32) zeros++;
+            if (at > b.length * 8 + 64) throw new IllegalStateException("Past its end"); // (cut short: zeros for ever)
             return (int) ((1L << zeros) - 1 + (zeros == 0 ? 0 : u(zeros)));
         }
 

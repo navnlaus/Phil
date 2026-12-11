@@ -18,7 +18,16 @@ export async function have(cmd) {
   }
 }
 
-function job(kind, name, onChange) {
+function job(kind, name, told) {
+  // (A change that can't be told (the database gone a moment): said, the job going on; thrown
+  // from where it's told, a program's end unseen, it'd be the engine's.)
+  const onChange = (j) => {
+    try {
+      told(j);
+    } catch (err) {
+      console.error(`browser: a video saved (${j.name}): ${err.message}`);
+    }
+  };
   return { id: `${kind}-${Date.now()}-${++jobs}`, name, path: "", url: "", received: 0, total: 0, speed: 0, state: "started", started: Date.now(), child: null, onChange };
 }
 
@@ -45,7 +54,7 @@ export async function saveStream(url, { title = "", referrer = "", userAgent = "
   j.name = j.path.split("/").pop();
   const headers = [userAgent && ["-user_agent", userAgent], referrer && ["-headers", `Referer: ${referrer}\r\n`]].filter(Boolean).flat();
   // Its length first (for the progress), then it saved.
-  const probe = await new Deno.Command("ffprobe", { args: ["-v", "error", ...headers, "-show_entries", "format=duration", "-of", "csv=p=0", url], stdout: "piped", stderr: "null" }).output().catch(() => null);
+  const probe = await new Deno.Command("ffprobe", { args: ["-v", "error", ...headers, "-show_entries", "format=duration", "-of", "csv=p=0", url], stdout: "piped", stderr: "null", signal: AbortSignal.timeout(20_000) }).output().catch(() => null); // (a server that never answers: no length, not no answer here either)
   const duration = Number(new TextDecoder().decode(probe?.stdout ?? new Uint8Array()).trim()) || 0;
   const part = `${j.path}.part`;
   j.child = new Deno.Command("ffmpeg", {
@@ -81,7 +90,7 @@ export async function saveStream(url, { title = "", referrer = "", userAgent = "
       j.error = (await err).trim().split("\n").pop() || "ffmpeg failed";
     }
     j.onChange(j);
-  });
+  }).catch((err) => console.error(`browser: a video saved (${j.name}): ${err.message}`));
   return j;
 }
 
@@ -114,8 +123,11 @@ export async function saveWithYtdlp(page, { cookies = null, referrer = "", userA
   // (Its video and sound come one after the other: their bytes added up.)
   let done = 0, part = 0, last = 0;
   (async () => {
+    let rest = ""; // (a line come in two pieces: whole, then: its PATH lost was "yt-dlp failed")
     for await (const chunk of j.child.stdout.pipeThrough(new TextDecoderStream())) {
-      for (const line of chunk.split("\n")) {
+      const lines = (rest + chunk).split("\n");
+      rest = lines.pop();
+      for (const line of lines) {
         let m;
         if ((m = /^NAME (.+)$/.exec(line))) j.name = m[1];
         else if ((m = /^PATH (.+)$/.exec(line))) j.path = m[1];
@@ -149,7 +161,7 @@ export async function saveWithYtdlp(page, { cookies = null, referrer = "", userA
       j.error = (await err).trim().split("\n").filter((l) => /ERROR/.test(l)).pop()?.replace(/^ERROR:\s*/, "") || "yt-dlp failed";
     }
     j.onChange(j);
-  });
+  }).catch((err) => console.error(`browser: a video saved (${j.name}): ${err.message}`));
   return j;
 }
 

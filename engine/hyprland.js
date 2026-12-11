@@ -17,7 +17,7 @@
 // at the pairs while there are any: the window gone, the group's undone; the
 // window it came from gone, it's closed too; out of the group, let go.
 
-export const available = !!Deno.env.get("HYPRLAND_INSTANCE_SIGNATURE");
+const available = !!Deno.env.get("HYPRLAND_INSTANCE_SIGNATURE");
 
 const VERSION = "5"; // (a newer one replaces what an older phil put in Hyprland)
 
@@ -29,12 +29,19 @@ async function hyprctl(...args) {
     return null;
   }
 }
-const json = async (what) => JSON.parse((await hyprctl("-j", what)) ?? "null");
+// (What isn't JSON (an error of hyprctl's, said with success): none. Thrown, it ended the engine.)
+const json = async (what) => {
+  try {
+    return JSON.parse((await hyprctl("-j", what)) ?? "null");
+  } catch {
+    return null;
+  }
+};
 const luaString = (s) => JSON.stringify(String(s)); // (JSON's string literals are Lua's, for these: ASCII)
 
-// What's put in Hyprland (exported for tests; global phil_attach: pending, the windows to come by
+// What's put in Hyprland (global phil_attach: pending, the windows to come by
 // first title; attached, child address -> { parent, made: whether the group's ours }).
-export const SETUP = `
+const SETUP = `
 phil_attach = phil_attach or { pending = {}, attached = {} }
 local A = phil_attach
 -- What happened, the last 30 (for a look: hyprctl eval 'error(table.concat(phil_attach.log, "\\n"), 0)').

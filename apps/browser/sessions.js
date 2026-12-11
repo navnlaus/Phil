@@ -26,10 +26,10 @@ export function fileName(name) {
 }
 
 /** `data` saved as `name`, encrypted with `passphrase`: its path. (Not over another unless `replace`.) */
-export async function save(name, passphrase, data, { replace = false } = {}) {
+export async function save(name, passphrase, data, { replace = false, file = null } = {}) {
   if (!passphrase) throw Object.assign(new Error("A passphrase is needed"), { status: 400 });
   await Deno.mkdir(sessionsDir(), { recursive: true, mode: 0o700 });
-  const path = join(sessionsDir(), fileName(name));
+  const path = file && ownFile(file) ? file : join(sessionsDir(), fileName(name)); // (`file`: that one, saved over)
   if (!replace && (await Deno.stat(path).catch(() => null))) throw Object.assign(new Error(`There's a session called “${name}” already`), { status: 409 });
   const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await keyOf(passphrase, salt, ITERATIONS);

@@ -165,7 +165,7 @@ export class Thumbnailer {
       if (thumb.nlink === 1) this.fileLater({ key, path, size: stat.size, dev: stat.dev });
       return this.remember(path, this.url(key));
     }
-    const known = await this.lookupKey(key);
+    const known = await exists(join(this.dir, key + ".fail")) ? false : null; // (no thumbnail, as just seen: not looked for again)
     return known === null && this.busyFor(path, stat) ? this.latest.get(path) ?? null : known;
   }
 
@@ -338,6 +338,29 @@ export class Thumbnailer {
     } catch { /* none yet */ }
   }
 
+  /**
+   * The files in `dir` marked as ones no thumbnail can be made of: tried again when next asked
+   * for (F5: its program installed since, a drive that was slow). How many.
+   */
+  async retry(dir) {
+    let n = 0;
+    try {
+      for await (const e of Deno.readDir(dir)) {
+        if (mediaKind(e.name) === "file") continue;
+        const path = join(dir, e.name);
+        const stat = await Deno.stat(path).catch(() => null);
+        if (!stat?.isFile) continue;
+        const mark = join(this.dir, `${await this.key(path, stat)}.fail`);
+        if (!(await exists(mark))) continue;
+        const fp = await fingerprint(path, stat.size).catch(() => null); // (its content's too: it'd fail "as another copy")
+        if (fp) await Deno.remove(join(this.contentDir, `${fp}.fail`)).catch(() => {});
+        await Deno.remove(mark).catch(() => {});
+        n++;
+      }
+    } catch { /* gone, or not readable */ }
+    return n;
+  }
+
   /** A drive's speed was tested again: every drive's limit is worked out afresh. */
   forgetLimits() {
     this.limits.clear();
@@ -416,10 +439,12 @@ export class Thumbnailer {
     if (todo.length < 2) return todo[0] && this.generate(todo[0]).then(todo[0].resolve, todo[0].reject);
     const id = crypto.randomUUID().slice(0, 8);
     const out = (job) => join(this.dir, `${stemOf(job.path)}.${id}.tmp.jpg`);
-    await run("vipsthumbnail", [...todo.map((j) => j.path), "--size", this.name, "--smartcrop", "centre", "-o", join(this.dir, `%s.${id}.tmp.jpg[Q=82,keep=none]`)], null, jobs[0].background)
-      .catch(() => {}); // what it didn't make is made alone, below
+    const whole = await run("vipsthumbnail", [...todo.map((j) => j.path), "--size", this.name, "--smartcrop", "centre", "-o", join(this.dir, `%s.${id}.tmp.jpg[Q=82,keep=none]`)], null, jobs[0].background)
+      .then(() => true, () => false); // what it didn't make is made alone, below
     await Promise.all(todo.map(async (job) => {
-      if (await exists(out(job))) return job.resolve(await this.keep(job, out(job)));
+      if (whole && await exists(out(job))) return job.resolve(await this.keep(job, out(job)));
+      // (A run that failed or was stopped: what it left may be half a picture, not kept as the thumbnail.)
+      if (!whole) await Deno.remove(out(job)).catch(() => {});
       await this.generate(job).then(job.resolve, job.reject);
     }));
   }

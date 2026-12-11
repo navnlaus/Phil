@@ -1,7 +1,5 @@
 package io.github.navnlaus.phil;
 
-import android.net.http.SslCertificate;
-import android.os.Bundle;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -43,13 +41,6 @@ final class Net {
         }
     }
 
-    // A WebView's certificate (onReceivedSslError), its fingerprint; null if it has none.
-    static String fingerprint(SslCertificate cert) {
-        Bundle b = SslCertificate.saveState(cert);
-        byte[] der = b == null ? null : b.getByteArray("x509-certificate");
-        return der == null ? null : fingerprint(der);
-    }
-
     // How a fingerprint is shown to compare (the PC shows the same): its first 8 bytes, in pairs.
     static String shortFingerprint(String hex) {
         StringBuilder s = new StringBuilder();
@@ -57,11 +48,24 @@ final class Net {
         return s.toString().toUpperCase();
     }
 
-    // Trusts the certificate whose fingerprint is `pinned`; with null, any, and puts its fingerprint in seen[0].
-    static HttpsURLConnection open(String host, int port, String path, String pinned, String[] seen, int timeoutMs) throws IOException {
-        URL url = new URL("https://" + (host.contains(":") ? "[" + host + "]" : host) + ":" + port + path);
-        HttpsURLConnection c = (HttpsURLConnection) url.openConnection();
-        try {
+    // The paired PC's (its fingerprint's) socket factory, kept: with one made for each request no
+    // connection was used twice and no TLS session resumed (a handshake for every thumbnail).
+    private static String pooledFor;
+    private static javax.net.ssl.SSLSocketFactory pooled;
+    private static final javax.net.ssl.HostnameVerifier ANY_NAME = (name, session) -> true; // (the fingerprint is what's checked)
+
+    private static synchronized javax.net.ssl.SSLSocketFactory factory(String pinned, String[] seen) throws Exception {
+        boolean keep = pinned != null && seen == null;
+        if (keep && pinned.equals(pooledFor)) return pooled;
+        javax.net.ssl.SSLSocketFactory f = newFactory(pinned, seen);
+        if (keep) {
+            pooledFor = pinned;
+            pooled = f;
+        }
+        return f;
+    }
+
+    private static javax.net.ssl.SSLSocketFactory newFactory(String pinned, String[] seen) throws Exception {
             SSLContext ssl = SSLContext.getInstance("TLS");
             ssl.init(null, new TrustManager[] {new X509TrustManager() {
                 @Override public void checkClientTrusted(X509Certificate[] chain, String authType) throws CertificateException {
@@ -75,11 +79,19 @@ final class Net {
                 }
                 @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
             }}, null);
-            c.setSSLSocketFactory(ssl.getSocketFactory());
+            return ssl.getSocketFactory();
+    }
+
+    // Trusts the certificate whose fingerprint is `pinned`; with null, any, and puts its fingerprint in seen[0].
+    static HttpsURLConnection open(String host, int port, String path, String pinned, String[] seen, int timeoutMs) throws IOException {
+        URL url = new URL("https://" + (host.contains(":") ? "[" + host + "]" : host) + ":" + port + path);
+        HttpsURLConnection c = (HttpsURLConnection) url.openConnection();
+        try {
+            c.setSSLSocketFactory(factory(pinned, seen));
         } catch (Exception e) {
             throw new IOException(e);
         }
-        c.setHostnameVerifier((name, session) -> true); // (the fingerprint is what's checked)
+        c.setHostnameVerifier(ANY_NAME);
         c.setConnectTimeout(timeoutMs);
         c.setReadTimeout(Math.max(timeoutMs, 15000));
         return c;

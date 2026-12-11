@@ -123,14 +123,16 @@ export function createUserscripts({ settings, setSettings, cacheDir, onChange })
   }
 
   /** The scripts in the folder: {file, name, description, matches, runAt, frames, requires, enabled}. */
-  async function list() {
+  // (`texts`: each with its text too, for build(): read once.)
+  async function list({ texts = false } = {}) {
     const off = new Set(settings().userscriptsOff ?? []);
     const out = [];
     for await (const e of Deno.readDir(dir)) {
       if (!e.isFile || !e.name.endsWith(".user.js")) continue;
       const path = join(dir, e.name);
-      const h = header(await Deno.readTextFile(path).catch(() => ""));
-      out.push({ file: path, ...h, name: h.name || e.name.replace(/\.user\.js$/, ""), enabled: !off.has(e.name) });
+      const text = await Deno.readTextFile(path).catch(() => "");
+      const h = header(text);
+      out.push({ file: path, ...h, name: h.name || e.name.replace(/\.user\.js$/, ""), enabled: !off.has(e.name), ...(texts ? { text } : {}) });
     }
     return out.sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -141,8 +143,8 @@ export function createUserscripts({ settings, setSettings, cacheDir, onChange })
   let before = null; // file -> {text, enabled, matches}
   async function build() {
     const scripts = [], now = new Map();
-    for (const s of await list()) {
-      const text = await Deno.readTextFile(s.file).catch(() => "");
+    for (const s of await list({ texts: true })) {
+      const text = s.text;
       now.set(s.file, { text, enabled: s.enabled, matches: s.matches });
       if (!s.enabled || !s.matches.length) continue;
       const requires = (await Promise.all(s.requires.map(requirement))).join("\n");
@@ -181,7 +183,7 @@ export function createUserscripts({ settings, setSettings, cacheDir, onChange })
     file,
     dir,
     ready,
-    list,
+    list: () => list(),
     /** `name` (its file's) switched on or off. */
     async enable(name, on) {
       const off = new Set(settings().userscriptsOff ?? []);

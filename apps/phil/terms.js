@@ -16,7 +16,7 @@ const POLL_MS = 3000; // how often the ones in the background are looked at (wha
 // $CLAUDE_CONFIG_DIR/sessions/<pid>.json, "bridgeSessionId"), by the terminal they're in: each
 // one's processes up to the terminal's (ps), as `pids` (a terminal's shell -> its id). Map of
 // terminal id -> link.
-export async function claudeLinks(pids) {
+async function claudeLinks(pids) {
   const home = Deno.env.get("CLAUDE_CONFIG_DIR") || join(Deno.env.get("HOME") ?? "", ".claude");
   const sessions = [];
   try {
@@ -135,7 +135,6 @@ export function createTerms({ controlSocket, incognito, onChange = () => {} }) {
 
   return {
     persistent,
-    dir,
 
     /**
      * The ones in the background, in the order they went there: [{id, command (what runs
@@ -235,8 +234,5 @@ export function createTerms({ controlSocket, incognito, onChange = () => {} }) {
       await ask(id, { kill: true });
       lookSoon();
     },
-
-    /** Looked at again soon (one was just put in the background). */
-    refresh: lookSoon,
   };
 }

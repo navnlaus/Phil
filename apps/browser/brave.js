@@ -38,11 +38,18 @@ export async function readBrave(profile = braveProfile()) {
       WHERE hidden = 0 AND last_visit_time >= ? AND url LIKE 'http%' ORDER BY last_visit_time DESC LIMIT ?`);
     pagesQuery.setReadBigInts(true);
     const pages = pagesQuery.all(BigInt(since), MAX_PAGES);
-    const times = db.prepare("SELECT visit_time FROM visits WHERE url = ? AND visit_time >= ? ORDER BY visit_time DESC LIMIT 20");
-    times.setReadBigInts(true);
+    // (Each page's last 20 visits: all read in one go, not a query a page: 20,000 of them, the
+    // engine's servers all waiting.)
+    const visitsQuery = db.prepare("SELECT url, visit_time FROM visits WHERE visit_time >= ? ORDER BY visit_time DESC");
+    visitsQuery.setReadBigInts(true);
+    const wanted = new Map(pages.map((p) => [p.id, []]));
+    for (const v of visitsQuery.all(BigInt(since))) {
+      const times = wanted.get(v.url);
+      if (times && times.length < 20) times.push(fromChrome(v.visit_time));
+    }
     history = pages.map((p) => ({
       url: p.url, title: p.title, visits: Number(p.visit_count) || 1, typed: Number(p.typed_count) || 0, last: fromChrome(p.last_visit_time),
-      visitTimes: times.all(p.id, BigInt(since)).map((v) => fromChrome(v.visit_time)),
+      visitTimes: wanted.get(p.id),
     }));
     db.close();
   } catch (err) {
@@ -112,18 +119,7 @@ export async function braveCookies(site, profile = braveProfile()) {
     const rows = db.prepare("SELECT host_key, name, value, encrypted_value, path, CAST(expires_utc / 1000000 - 11644473600 AS INTEGER) AS expires, is_secure, is_httponly, samesite FROM cookies WHERE host_key = ? OR host_key = ? OR host_key LIKE ?")
       .all(site, `.${site}`, `%.${site}`);
     db.close();
-    const keys = {};
-    const keyOf = async (v) => {
-      if (keys[v]) return keys[v];
-      let secret = "peanuts";
-      if (v === "v11") {
-        const out = await new Deno.Command("secret-tool", { args: ["lookup", "application", "brave"], stdin: "null", stdout: "piped", stderr: "null" }).output();
-        secret = new TextDecoder().decode(out.stdout).trim();
-        if (!secret) throw new Error("Brave's key isn't in the keyring (secret-tool lookup application brave)");
-      }
-      const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), "PBKDF2", false, ["deriveKey"]);
-      return (keys[v] = await crypto.subtle.deriveKey({ name: "PBKDF2", salt: new TextEncoder().encode("saltysalt"), iterations: 1, hash: "SHA-1" }, base, { name: "AES-CBC", length: 128 }, false, ["decrypt"]));
-    };
+
     const cookies = [];
     for (const r of rows) {
       let value = r.value ?? "";
@@ -131,7 +127,7 @@ export async function braveCookies(site, profile = braveProfile()) {
       if (!value && enc.length > 3) {
         const v = new TextDecoder().decode(enc.subarray(0, 3));
         if (v !== "v10" && v !== "v11") continue;
-        const plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-CBC", iv: new Uint8Array(16).fill(32) }, await keyOf(v), enc.subarray(3)));
+        const plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-CBC", iv: new Uint8Array(16).fill(32) }, await braveKey(v), enc.subarray(3)));
         value = new TextDecoder().decode(version >= 24 ? plain.subarray(32) : plain);
       }
       const expires = Number(r.expires) > 0 ? Number(r.expires) : undefined; // (seconds since 1970; none: the session's)

@@ -123,6 +123,7 @@ export function watchBrowserDownloads(onChange, { incognito = false } = {}) {
   const items = new Map(); // target -> {saved, partial, app, total, started, samples, grew, bytes}
   const reports = new Map(); // report file -> its contents (programs' own: reportsDir)
   let users = 0, timer = 0, historyTimer = 0, last = "[]", reportsWatcher = null;
+  let polling = false, checking = false; // one look at a time (a save during one started a second chain of each)
   const historyChecked = new Map(); // History file -> its mtime when last read
 
   function newItem(saved = Date.now()) {
@@ -159,8 +160,10 @@ export function watchBrowserDownloads(onChange, { incognito = false } = {}) {
   }
 
   async function poll() {
+    clearTimeout(timer);
     timer = 0;
-    if (!users) return;
+    if (!users || polling) return;
+    polling = true;
     const now = Date.now();
     let changed = false;
     const claimed = new Set([...items.values()].map((it) => it.partial).filter(Boolean));
@@ -199,6 +202,7 @@ export function watchBrowserDownloads(onChange, { incognito = false } = {}) {
       while (it.samples.length > 2 && now - it.samples[1][0] >= 5000) it.samples.shift();
       it.started ??= st.birthtime?.getTime() ?? it.saved;
     }
+    polling = false;
     if (changed) keep();
     publish();
     if (users && items.size) timer = setTimeout(poll, POLL_MS);
@@ -283,8 +287,11 @@ export function watchBrowserDownloads(onChange, { incognito = false } = {}) {
     readHistories(true).finally(() => !timer && poll());
     const checkHistories = async () => {
       historyTimer = 0;
-      if (!users || !items.size) return;
-      await readHistories();
+      if (!users || !items.size || checking) return;
+      checking = true;
+      await readHistories().catch(() => {});
+      checking = false;
+      clearTimeout(historyTimer);
       historyTimer = setTimeout(checkHistories, HISTORY_MS);
     };
     clearTimeout(historyTimer);

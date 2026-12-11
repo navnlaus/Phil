@@ -202,6 +202,11 @@ const playList = (songs, at) => command("list", { items: songs, at });
 // ---------------------------------------------------------------- the player
 
 function showState(s) {
+  // (The queue comes only when it's another, MusicService's tell(): as it was, then; none had yet: asked for.)
+  if (!s.queue) {
+    if (!m.state?.queue) return void api("/music/state").then((all) => all.queue && showState(all), () => {});
+    s.queue = m.state.queue;
+  }
   m.state = s;
   m.at = s.position ?? 0;
   m.since = performance.now();

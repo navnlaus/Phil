@@ -27,7 +27,8 @@ const configDir = join(Deno.env.get("XDG_CONFIG_HOME") || join(home, ".config"),
 const SETTINGS_FILE = join(configDir, "videoplayer.json");
 const USER_CSS = join(configDir, "videoplayer.css");
 const POSITIONS_FILE = join(Deno.env.get("XDG_STATE_HOME") || join(home, ".local", "state"), "phil", "videoplayer-positions.json");
-const MAX_POSITIONS = 500; // the most recent ones kept
+const MAX_POSITIONS = 500; // the most recent ones left part-way kept
+const MAX_WATCHED = 20_000; // and the most recent ones watched to the end (mediaview's ✓: not gone with the 500th video after)
 
 // What the settings are when the file doesn't say (ui/app.js documents them).
 export const DEFAULTS = {
@@ -65,9 +66,19 @@ export function createServer({ profile = {} } = {}) {
   const readPositions = async () =>
     incognito ? (positions ??= new Map()) : new Map(Object.entries(await Deno.readTextFile(POSITIONS_FILE).then(JSON.parse).catch(() => ({}))));
 
+  // One change at a time, each reading the file as the last left it (two at once: both read
+  // it, the second's write without the first's change: a video paged past, two windows).
+  let changing = Promise.resolve();
+  const changePositions = (change) => (changing = changing.catch(() => {}).then(async () => {
+    const list = await readPositions();
+    change(list);
+    await savePositions(list);
+  }));
+
   async function savePositions(list) {
     if (incognito) return;
-    const recent = [...list].sort((a, b) => b[1].at - a[1].at).slice(0, MAX_POSITIONS);
+    const byTime = [...list].sort((a, b) => b[1].at - a[1].at);
+    const recent = [...byTime.filter(([, p]) => p.t !== null).slice(0, MAX_POSITIONS), ...byTime.filter(([, p]) => p.t === null).slice(0, MAX_WATCHED)];
     await Deno.mkdir(join(POSITIONS_FILE, ".."), { recursive: true });
     const tmp = `${POSITIONS_FILE}.${crypto.randomUUID().slice(0, 8)}.tmp`; // (whole, for whoever reads it: mediaview, phil)
     await Deno.writeTextFile(tmp, JSON.stringify(Object.fromEntries(recent)));
@@ -121,12 +132,13 @@ export function createServer({ profile = {} } = {}) {
           return json({ ok: true });
         }
         case "PUT /api/position": {
-          const { path: file, t, done } = await req.json();
-          const list = await readPositions();
-          if (done) list.set(absolute(file), { t: null, at: Date.now() }); // watched (mediaview's ✓, and its next episode)
-          else if (typeof t === "number" && t > 0) list.set(absolute(file), { t: Math.round(t), at: Date.now() });
-          else list.delete(absolute(file));
-          await savePositions(list);
+          const { path: which, t, done } = await req.json();
+          const file = absolute(which);
+          await changePositions((list) => {
+            if (done) list.set(file, { t: null, at: Date.now() }); // watched (mediaview's ✓, and its next episode)
+            else if (typeof t === "number" && t > 0) list.set(file, { t: Math.round(t), at: Date.now() });
+            else list.delete(file);
+          });
           return json({ ok: true });
         }
         case "POST /api/mpv": {

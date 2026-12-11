@@ -35,13 +35,22 @@ const INSERT_MANY = `INSERT INTO totals SELECT * FROM json_populate_recordset(NU
 function privateTotals(rows = []) {
   const socket = pgServer("private");
   const admin = openPostgres({ socket, database: "phil" });
+  let pids = null; // the processes there are (one ps for all of them, the first time one's asked about); null: no ps
+  const alive = (pid) => {
+    if (pids === null) {
+      try {
+        const out = new Deno.Command("ps", { args: ["-e", "-o", "pid="], stdout: "piped", stderr: "null" }).outputSync();
+        if (!out.success) return true;
+        pids = new Set(new TextDecoder().decode(out.stdout).split("\n").map((l) => Number(l.trim())));
+      } catch {
+        return true; // no ps: kept
+      }
+    }
+    return pids.has(pid);
+  };
   for (const { name } of admin.all("SELECT nspname AS name FROM pg_namespace WHERE nspname LIKE 'totals\\_%'")) {
     const pid = Number(/^totals_(\d+)_/.exec(name)?.[1]);
-    let alive = true;
-    try {
-      alive = pid > 0 && new Deno.Command("ps", { args: ["-p", String(pid)], stdout: "null", stderr: "null" }).outputSync().success;
-    } catch { /* no ps: kept */ }
-    if (!alive) admin.exec(`DROP SCHEMA IF EXISTS ${ident(name)} CASCADE`);
+    if (!(pid > 0 && alive(pid))) admin.exec(`DROP SCHEMA IF EXISTS ${ident(name)} CASCADE`);
   }
   admin.close();
   const db = openPostgres({ socket, database: "phil", schema: `totals_${Deno.pid}_${crypto.randomUUID().slice(0, 8)}` });
@@ -174,6 +183,11 @@ export class FolderTotals {
     return known ? { bytes: known.bytes, stale: known.mtime !== mtime } : null;
   }
 
+  /** What's known of the folders in `dir`, in one question (a listing's): path -> {bytes, mtime}. */
+  inFolder(dir) {
+    return new Map(this.#q("SELECT path, bytes, mtime FROM totals WHERE parent = ? AND path != ?").all(dir, dir).map((r) => [r.path, r]));
+  }
+
   /**
    * Works the total out (again), calling `done(bytes)`, or done(null) if that fails;
    * `signal` aborted first: not called, and when nobody else waits, not worked out.
@@ -190,7 +204,8 @@ export class FolderTotals {
     const waiter = { done, signal, progress };
     signal?.addEventListener("abort", () => this.drop(path, waiter), { once: true });
     const order = ["update", "check", "walk"]; // (asked twice: the one that reads more)
-    if (order.indexOf(mode) > order.indexOf(this.modes.get(path) ?? "update")) this.modes.set(path, mode);
+    // (Not one being worked out already, its way set: kept, it'd be the next asking's, whatever that asked.)
+    if (!this.jobs.has(path) && order.indexOf(mode) > order.indexOf(this.modes.get(path) ?? "update")) this.modes.set(path, mode);
     const waiters = this.waiting.get(path);
     if (waiters) {
       waiters.push(waiter);
@@ -240,11 +255,15 @@ export class FolderTotals {
         })
         .finally(() => {
           clearTimeout(job.timer);
+          // Asked for again between its walk being stopped (nobody waited) and now: worked out afresh
+          // (they'd joined one that answers nobody).
+          const late = stop.signal.aborted && !job.cancelled ? this.waiting.get(path) ?? [] : [];
           this.jobs.delete(path);
           this.waiting.delete(path);
           if (!job.aside) this.running--;
           if (job.long) this.processesChanged();
           for (const f of job.followers) this.#follow(f, job);
+          for (const w of late) if (!w.signal?.aborted) this.refresh(path, w.done, w.signal, mode, w.progress);
           this.next();
         });
     }
@@ -264,10 +283,11 @@ export class FolderTotals {
   // it), or worked out now.
   async #follow({ path, done, signal, mode }, job) {
     if (signal?.aborted) return;
+    if (job.cancelled) return done(null); // stopped by hand: not walked again piece by piece, each of these its own walk
     const known = this.#row(path);
     const mtime = known && (await Deno.stat(path).catch(() => null))?.mtime?.getTime();
     if (signal?.aborted) return;
-    if (!job.cancelled && known && known.mtime === mtime && (mode !== "check" || job.mode !== "update")) return done(known.bytes);
+    if (known && known.mtime === mtime && (mode !== "check" || job.mode !== "update")) return done(known.bytes);
     this.refresh(path, done, signal, mode);
   }
 
@@ -345,12 +365,15 @@ export class FolderTotals {
     if (await notWorthIt(path)) return null;
     const list = []; // { path, depth, mtime, dev, known }, a folder before what's in it
     let rootDev = null;
+    // What's known under it, asked once (not a question a folder: a big tree's held every app's server).
+    const [from, to] = under(path);
+    const rows = new Map(this.#q("SELECT * FROM totals WHERE path = ? OR (path >= ? AND path < ?)").all(path, from, to).map((r) => [r.path, r]));
     const read = await find(path, ["-type", "d", "-printf", "%d %D %T@ %p\\0"], signal, (line) => {
       const [depth, dev, time] = line.split(" ", 3);
       rootDev ??= Number(dev);
       if (Number(dev) !== rootDev) return; // a drive mounted here
       const p = line.slice(depth.length + dev.length + time.length + 3);
-      list.push({ path: p, depth: Number(depth), mtime: ms(time), dev: rootDev, known: this.#row(p) });
+      list.push({ path: p, depth: Number(depth), mtime: ms(time), dev: rootDev, known: rows.get(p) });
     });
     if (!read || list[0]?.path !== path) return null;
     const changed = list.filter((d) => !d.known || d.known.mtime !== d.mtime);

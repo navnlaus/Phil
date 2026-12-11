@@ -53,10 +53,17 @@ async function start({ profile, controlSocket, tls }) {
     tick = now;
   }, 250);
   // Every app's server, then a listening port for each.
-  const apps = {};
+  // (One that can't be made (its data's server not starting, say) is told in its window; the others
+  // run: it took the worker down, and every app with it.)
+  const apps = Object.create(null); // (no "constructor" among them: an app's name comes from a request)
   await Promise.all(Object.entries(APPS).filter(([, app]) => app.server).map(async ([name, app]) => {
-    const mod = await app.server();
-    apps[name] = { uiDir: mod.UI_DIR, server: await mod.createServer({ profile, quit, restart, open, float, appWindow, controlSocket }) };
+    try {
+      const mod = await app.server();
+      apps[name] = { uiDir: mod.UI_DIR, server: await mod.createServer({ profile, quit, restart, open, float, appWindow, controlSocket }) };
+    } catch (err) {
+      console.error(`phil-engine: ${name} couldn't start:`, err);
+      apps[name] = { uiDir: null, server: { handle: () => text(503, `${name} couldn't start: ${err?.message ?? err}`) } };
+    }
   }));
   running = apps;
   const urls = {};
@@ -70,7 +77,9 @@ async function start({ profile, controlSocket, tls }) {
       if (message.to) return (await apps[message.to]?.server.control?.(message)) ?? { ok: false }; // for an app
       if (message.retire) {
         await stopListening();
-        await Promise.all(Object.values(apps).map((a) => a.server.retire?.())); // (ports of their own given up: phil's phone link)
+        // (ports of their own given up: phil's phone link; one failing: the engine's retired all the same,
+        // not left off the socket and never told)
+        await Promise.all(Object.values(apps).map(async (a) => await a.server.retire?.())).catch((err) => console.error(`phil-engine: retiring: ${err.message}`));
       }
       if (!message.ping) forward(message);
       return { ok: true };
@@ -171,6 +180,7 @@ function serve(name, apps, { token, quit, tls }) {
 
 // A request for an app, at the root of the URL space it's served in.
 async function route(req, url, { uiDir, server }) {
+  if (!uiDir) return server.handle(req, url); // (an app that couldn't start: why)
   if (req.method === "GET" && url.pathname === "/") return staticFile(uiDir, "index.html");
   if (req.method === "GET" && url.pathname.startsWith("/ui/")) return staticFile(uiDir, url.pathname.slice(4));
   if (req.method === "GET" && url.pathname.startsWith("/engine/ui/")) return staticFile(KIT_DIR, url.pathname.slice(11));

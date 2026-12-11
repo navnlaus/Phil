@@ -57,12 +57,21 @@ export async function refreshAdblock(dir, { force = false } = {}) {
   if (!force && format === FORMAT && st?.mtime && Date.now() - st.mtime.getTime() < DAYS * 86_400_000) return paths;
   const lists = await Promise.all(LISTS.map(async (l) => ({ ...l, text: await fetchList(l.url).catch((err) => (console.error(`browser: ${l.url}: ${err.message}`), "")) })));
   if (!lists.some((l) => l.text)) throw new Error("no filter list could be fetched");
-  const resources = await fetchScriptlets();
+  // (uBlock's scriptlets not to be had (GitHub's listing refused: so many an hour): those of the
+  // last time, or none, the lists fetched kept all the same; tried again the next day.)
+  let stale = false;
+  const resources = await fetchScriptlets().catch(async (err) => {
+    console.error(`browser: uBlock's scriptlets weren't fetched (${err.message}): the last ones kept`);
+    stale = true;
+    const was = await Deno.readTextFile(paths.cosmetic).then(JSON.parse).catch(() => ({}));
+    return { code: was.code ?? {}, deps: was.deps ?? {}, fn: was.fn ?? {}, aliases: was.aliases ?? {}, trusted: was.trusted ?? [] };
+  });
   const cosmetic = { ...resources, ...cosmeticRules(lists, resources) };
   await Deno.mkdir(dir, { recursive: true });
   await write(paths.filters, lists.map((l) => l.text).join("\n"));
   await write(paths.cosmetic, JSON.stringify(cosmetic));
   await write(paths.format, String(FORMAT));
+  if (stale) await Deno.utime(paths.cosmetic, new Date(), new Date(Date.now() - (DAYS - 1) * 86_400_000)).catch(() => {});
   return paths;
 }
 

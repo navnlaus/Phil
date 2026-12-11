@@ -55,7 +55,7 @@ const ZOOMS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2
 const level = (factor) => Math.log(factor) / Math.log(1.2); // (Chromium's zoom level: each step ×1.2)
 
 const state = {
-  tabs: [], here: null, closed: [], settings: {}, engines: {}, bookmarks: [], zoom: {}, adblock: null, unblocked: null, identity: null, incognito: false,
+  tabs: [], here: null, closed: [], settings: {}, engines: {}, bookmarks: [], zoom: {}, adblock: null, unblocked: null, incognito: false,
   downloads: new Map(), // id -> its last message, and `ui`: what's been asked and not yet done ("canceling"...)
   starting: new Map(), // address -> {key, url, name, at}: a download asked for, not yet begun
   overlays: 0,
@@ -107,6 +107,9 @@ function favicon(url, icon, cls = "favicon") {
     const u = new URL(icon || `${new URL(url).origin}/favicon.ico`);
     if (/^(https?|data|blob):$/.test(u.protocol) && (u.protocol === "data:" || u.protocol === "blob:" || u.host !== location.host)) src = u.href;
   } catch { /* not an address */ }
+  // (A private window's: none fetched here, by this page: asked for outside its profile, kept in
+  // this page's cache on disk. Its tabs' own come read in their pages: privateIcon.)
+  if (src && (PRIVATE || state.incognito) && !src.startsWith("data:")) src = null;
   if (src && (icon || /^https?:/.test(url))) {
     const img = document.createElement("img");
     img.className = cls;
@@ -137,16 +140,28 @@ const tabsEl = $("#tabs"), views = $("#views"), mainPage = $("#page");
 let page = mainPage;
 
 /** A new tab: at `url` (none: a new tab's page), or a page a web view opened (`adopt`: its "popup" id). */
-function newTab(url = "", { background = false, adopt = null, after = null } = {}) {
+// (`lazy`: a web page's, its view not made till it's shown (wake): a session's tabs opened again,
+// all loading at once otherwise.)
+function newTab(url = "", { background = false, adopt = null, after = null, lazy = false } = {}) {
+  const pending = lazy && adopt === null && !!url && !internalOf(url);
   // (A page to load: loading from the start, its spinner shown at once.)
-  const tab = { id: state.nextTab++, url: url || "", title: "", icon: null, loading: adopt !== null || (!!url && !internalOf(url)), back: false, forward: false, progress: 0, view: null, box: null, zoom: 0, opener: after?.id ?? null, found: null, focusedWeb: false };
+  const tab = { id: state.nextTab++, url: url || "", title: "", icon: null, pending, loading: adopt !== null || (!!url && !internalOf(url) && !pending), back: false, forward: false, progress: 0, view: null, box: null, zoom: 0, opener: after?.id ?? null, found: null, focusedWeb: false };
   const i = after ? state.tabs.indexOf(after) + 1 + state.tabs.filter((t) => t.opener === after.id).length : state.tabs.length;
   state.tabs.splice(i, 0, tab);
   tab.el = tabElement(tab);
-  if (adopt !== null || (url && !internalOf(url))) makeView(tab, adopt !== null ? { adopt } : { url });
+  if (adopt !== null || (url && !internalOf(url) && !pending)) makeView(tab, adopt !== null ? { adopt } : { url });
   renderTabs();
-  if (!background || !state.here) select(tab);
+  if (!background || (!state.here && !pending)) select(tab);
   return tab;
+}
+
+// A tab opened without its view (newTab's lazy): its view made, its page loading.
+function wake(tab) {
+  if (!tab.pending) return;
+  tab.pending = false;
+  tab.loading = true;
+  makeView(tab, { url: tab.url });
+  updateTabElement(tab);
 }
 
 function makeView(tab, how) {
@@ -180,9 +195,12 @@ function select(tab, { focusPage = true } = {}) {
   if (!tab) return;
   const was = state.here;
   if (was && was !== tab && was.box) was.box.hidden = true;
+  wake(tab);
   state.here = tab;
   if (!isButtonTab(tab)) state.lastStrip = tab;
   // (One of the browser's pages left that has no button of its own always: closed, its button gone.)
+  // (Not the AI's while it's answering: its answer went on unseen, not to be stopped, and was lost
+  // to the page opened again.)
   if (was && was !== tab && isButtonTab(was) && !pinned(internalOf(was.url))) close(was);
   closePopovers();
   if (document.activeElement === address || document.activeElement === find) document.activeElement.blur();
@@ -216,10 +234,11 @@ function show(tab) {
   renderTabs(); // (a tab become one of the browser's pages, or one of those a web page's: its place)
 }
 
-function close(tab) {
+// (`moved`: gone to another window: not one closed, to open again here too.)
+function close(tab, { moved = false } = {}) {
   const i = state.tabs.indexOf(tab);
   if (i < 0) return;
-  if (tab.url && !internalOf(tab.url)) state.closed.push({ url: tab.url, index: i });
+  if (tab.url && !internalOf(tab.url) && !moved) state.closed.push({ url: tab.url, index: i });
   state.tabs.splice(i, 1);
   tab.el.remove();
   tab.view?.remove();
@@ -339,6 +358,7 @@ function showTabLoad(tab, on) {
 async function tabLoads() {
   const showing = state.tabs.filter((t) => t.showLoad);
   if (!showing.length) return void (clearInterval(loadTimer), (loadTimer = 0));
+  if (document.hidden) return; // (the window not shown: nobody's reading it)
   const s = await api("/api/load").catch(() => null);
   if (!s) return;
   const byPid = new Map(s.procs.map((p) => [p.pid, p]));
@@ -400,7 +420,7 @@ function dragTab(tab, e) {
     if (on === floated) return;
     floated = on;
     ghost.style.visibility = on ? "hidden" : "";
-    post("/api/tab-float", on ? { title: tab.title || shown(tab.url) || "New tab", icon: tab.icon ?? "", grab: [Math.round(grabX), 15], label: ghost.dataset.label ?? "New window" } : { end: true }).catch(() => {});
+    post("/api/tab-float", on ? { title: tab.title || shown(tab.url) || "New tab", icon: (tab.icon ?? "").length < 4000 ? tab.icon ?? "" : "", grab: [Math.round(grabX), 15], label: ghost.dataset.label ?? "New window" } : { end: true }).catch(() => {});
   };
   const begin = () => {
     const r = tab.el.getBoundingClientRect();
@@ -473,11 +493,25 @@ function dragTab(tab, e) {
     }
   };
   // (Its page, live, to the new window (releaseTab); not moved: back in its tab here.)
-  const toOwnWindow = (moved) => post("/api/window", { url: tab.url, private: PRIVATE, ...(moved ? { adopt: moved } : {}) }).then(() => close(tab))
+  const toOwnWindow = (moved) => post("/api/window", { url: tab.url, private: PRIVATE, ...(moved ? { adopt: moved } : {}) }).then(() => close(tab, { moved: true }))
     .catch((err) => (retake(tab, moved), notice(`It couldn't be moved to a window of its own: ${err.message}`)));
+  // (The drag taken away (the pointer's capture lost): as if let go where it began; its ghost, the
+  // pages' pointer and the floating tab weren't given back.)
+  const cancel = () => {
+    removeEventListener("pointermove", move);
+    removeEventListener("pointerup", up);
+    removeEventListener("pointercancel", cancel);
+    if (!ghost) return;
+    overlay(false);
+    if (floated) float(false);
+    if (over) post("/api/tab-over", { id: WINDOW_ID, end: true }).catch(() => {});
+    ghost.remove();
+    tab.el.classList.remove("dragging");
+  };
   const up = () => {
     removeEventListener("pointermove", move);
     removeEventListener("pointerup", up);
+    removeEventListener("pointercancel", cancel);
     if (!ghost) return;
     overlay(false);
     if (floated) float(false);
@@ -488,7 +522,7 @@ function dragTab(tab, e) {
       tab.el.classList.remove("dragging");
       const last = stripTabs().length === 1;
       releaseTab(tab).then((moved) => post("/api/tab-over", { id: WINDOW_ID, drop: moved ?? { url: tab.url } }).then((r) => {
-        if (r?.moved) return last ? closeWindow() : close(tab);
+        if (r?.moved) return last ? closeWindow() : close(tab, { moved: true });
         if (!last) return toOwnWindow(moved);
         retake(tab, moved);
       }).catch((err) => (retake(tab, moved), notice(`It couldn't be moved: ${err.message}`))));
@@ -506,6 +540,7 @@ function dragTab(tab, e) {
   };
   addEventListener("pointermove", move);
   addEventListener("pointerup", up);
+  addEventListener("pointercancel", cancel);
 }
 
 // A tab's page let go of by its view, live (salir's "release": the view gone from this window, its
@@ -623,7 +658,7 @@ function renderPageButtons() {
   }
   const shown = isButtonTab(state.here) ? internalOf(state.here.url) : null;
   for (const b of $$(".page-btn")) b.classList.toggle("here", b.dataset.page === shown);
-  $('[data-page="playlist"]', box).classList.toggle("muted", !!pageTab("playlist")?.muted);
+
   renderVideosButton();
 }
 
@@ -643,7 +678,7 @@ function pageButton(b) {
     const t = pageTab(name);
     openMenu(e.clientX, e.clientY, [
       { label: t ? "Reload" : "Open", run: () => (t ? (select(t), reloadTab(t)) : openInternal(name)) },
-      ...(name === "playlist" && t ? [{ label: t.muted ? "Unmute" : "Mute", run: () => muteTab(t, !t.muted) }, { element: volumeSlider(t) }] : []),
+
       null,
       { label: pinned(name) ? "Unpin from the toolbar" : "Pin to the toolbar", run: () => pin(name, !pinned(name)) },
       null,
@@ -656,12 +691,13 @@ function updateTabElement(tab, el = tab.el) {
   const ic = $(".ic", el);
   const own = { newtab: "plus", ...PAGE_ICONS }[internalOf(tab.url)] ?? "globe";
   // (Made again only when it's another: each title, sound and load message came here, a new <img> each time, its spinner begun again.)
-  const key = tab.loading ? "loading" : tab.view ? `icon ${tab.icon || hostOf(tab.url)}` : `own ${own}`;
+  const web = tab.view || tab.pending; // (a web page's, its view there or to come)
+  const key = tab.loading ? "loading" : web ? `icon ${tab.icon || hostOf(tab.url)}` : `own ${own}`;
   if (ic.dataset.key !== key) {
     ic.dataset.key = key;
-    ic.replaceChildren(tab.loading ? Object.assign(document.createElement("span"), { className: "spinner" }) : tab.view ? favicon(tab.url, tab.icon) : document.createRange().createContextualFragment(icon(own)));
+    ic.replaceChildren(tab.loading ? Object.assign(document.createElement("span"), { className: "spinner" }) : web ? favicon(tab.url, tab.icon) : document.createRange().createContextualFragment(icon(own)));
   }
-  const title = tab.title || (tab.view ? shown(tab.url) : pageTitle(tab)) || "New tab";
+  const title = tab.title || (web ? shown(tab.url) : pageTitle(tab)) || "New tab";
   // (Its load instead, while it's asked for: View load.)
   $(".title", el).textContent = tab.showLoad ? tab.loadText ?? "…" : title;
   el.classList.toggle("showing-load", !!tab.showLoad);
@@ -733,6 +769,7 @@ function onView(tab, m) {
   }
   if ("icons" in m) {
     tab.icon = m.icons[0] ?? null;
+    if (tab.icon && (PRIVATE || state.incognito) && !tab.icon.startsWith("data:")) privateIcon(tab, tab.icon);
     updateTabElement(tab);
   }
   if ("loading" in m) {
@@ -740,7 +777,7 @@ function onView(tab, m) {
     if (!m.loading) for (const done of tab.loadedWaiters?.splice(0) ?? []) done(); // (loaded(): what waits for it)
     if (!m.loading && tab.authPending) setTimeout(() => keepAuth(tab), 500); // (a site's login taken: kept)
     // (A YouTube page loaded, videos waiting to be on YouTube's playlist: in it, now.)
-    if (!m.loading && state.youtube?.pending && !tab.playerOf && hostOf(tab.url) === "www.youtube.com") syncYouTube(true);
+    if (!m.loading && state.youtube?.pending && hostOf(tab.url) === "www.youtube.com") syncYouTube(true);
     if (!m.loading && tab.visitPending) {
       tab.visitPending = false;
       post("/api/visit", { url: tab.url, title: tab.title, typed: tab.typed }).catch(() => {});
@@ -801,6 +838,29 @@ function onView(tab, m) {
   if (m.found && here) found(m.found);
   if (m.pdf) printed(m.pdf);
   if ("fullscreen" in m) fullscreen(m.fullscreen, tab);
+}
+
+// A private window's tab's icon: read in its page (its profile's request, nothing of it kept
+// here), given as the picture itself; none if the page may not fetch it (the site's letter).
+async function privateIcon(tab, url) {
+  tab.icon = null;
+  const at = tab.url;
+  const read = async (u) => {
+    const r = await fetch(u);
+    const b = await r.blob();
+    if (!r.ok || b.size > 100_000) return null;
+    return await new Promise((done) => {
+      const f = new FileReader();
+      f.onload = () => done(f.result);
+      f.onerror = () => done(null);
+      f.readAsDataURL(b);
+    });
+  };
+  const r = await cdp(tab.view, "Runtime.evaluate", { expression: `(${read.toString()})(${JSON.stringify(url)})`, awaitPromise: true, returnByValue: true }).catch(() => null);
+  const data = r?.result?.result?.value;
+  if (typeof data !== "string" || !/^data:image\//.test(data) || tab.url !== at || !state.tabs.includes(tab)) return;
+  tab.icon = data;
+  updateTabElement(tab);
 }
 
 function progress(p, loading) {
@@ -885,12 +945,8 @@ function focusAddress(select = true) {
   if (select) address.select();
 }
 
-function focusAddressOrSearch(tab) {
+function focusAddressOrSearch() {
   keyboardToPage();
-  if (internalOf(tab.url) === "newtab" || !tab.url) {
-    const search = $(".newtab input", page);
-    if (search) return search.focus();
-  }
   focusAddress();
 }
 
@@ -1022,8 +1078,10 @@ function closeSuggest() {
 // (And the kit's: a text field's right-click menu.)
 addEventListener("kit-popover", (e) => overlay(e.detail));
 function overlay(open) {
+  const had = state.overlays;
   state.overlays = Math.max(0, state.overlays + (open ? 1 : -1));
-  for (const t of state.tabs) t.view?.send({ input: state.overlays === 0 });
+  // (Told as it changes: the first shown, the last shut; not every tab again for each.)
+  if (!had !== !state.overlays) for (const t of state.tabs) t.view?.send({ input: state.overlays === 0 });
   if (open) keyboardToPage();
   else if (!state.overlays) {
     setTimeout(() => {
@@ -1760,7 +1818,7 @@ $("#notice .close").addEventListener("click", hideNotice);
 // ---------------------------------------------------------------- web notifications
 
 // A site asking to show notifications (Notification.requestPermission: salir's notify.rs): Allow
-// or Block, kept (DuckDB's permissions) and every window's views told; neither (the notice
+// or Block, kept (the store's permissions) and every window's views told; neither (the notice
 // closed): asked again next time. A private window's: blocked, unasked, as Chrome's incognito.
 function askNotifications(tab, origin) {
   const answer = (allowed) => tab.view?.send({ notifications: { [origin]: allowed } });
@@ -2058,6 +2116,9 @@ function openInternal(name, arg = null) {
 // can't take it, downloaded here as before (a torrent: said so).
 async function handOff(tab, { url, name }) {
   const torrent = /^magnet:/i.test(url) || /\.torrent(\?|#|$)/i.test(url);
+  // (A private window's: downloaded here, in its profile (its cookies, nothing of it in phil's
+  // Transfers); a magnet: link only phil can take.)
+  if ((PRIVATE || state.incognito) && !/^magnet:/i.test(url)) return void tab.view?.send({ download: url });
   try {
     const res = await fetch("/engine/embed/phil/api/download", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "add", uri: url, dir: state.downloadsDir }) });
     if (!res.ok) throw new Error((await res.text().catch(() => "")) || `${res.status}`); // (phil's: the reason, as text)
@@ -2224,7 +2285,6 @@ async function playlistPage(tab) {
     grid.append(card);
   }
   for (const c of cards.values()) c.remove();
-  markPlaying(tab);
   youtubeStatus(tab);
   if (unreachable) {
     $(".empty", page).hidden = true;
@@ -2246,9 +2306,6 @@ function startPlayer(tab, video) {
   const open = list && state.tabs.find((t) => t.view && t.url?.includes(`list=${list}`));
   if (open) (open.view.send({ go: url }), select(open));
   else newTab(url, { after: tab });
-}
-function markPlaying(tab) {
-  for (const c of tab.page ? $$(".playlist .video", tab.page) : []) c.classList.toggle("playing", c.dataset.video === tab.playing);
 }
 
 // ---------------------------------------------------------------- the playlist on YouTube
@@ -2330,7 +2387,7 @@ function videoCard(tab, { play }) {
   const card = document.createElement("div"); // (not a link: its checkbox's clicks its own)
   card.className = "video";
   card.tabIndex = 0;
-  card.innerHTML = `<span class="thumb"><img loading="lazy" alt=""><span class="len" hidden></span><span class="seen" hidden><span></span></span></span>
+  card.innerHTML = `<span class="thumb"><img loading="lazy" alt=""><span class="len" hidden></span></span>
     <span class="meta"><span class="t"></span><span class="ch"></span><span class="st"></span></span>
     <button class="icon check" title="Not watched (click: watched)">${icon("check")}</button>
     <button class="icon x" title="Remove it from the playlist">${icon("x")}</button>`;
@@ -2358,20 +2415,13 @@ function fillCard(card, v) {
   const len = clock(Number(v.duration));
   $(".len", card).textContent = len;
   $(".len", card).hidden = !len;
-  // (How far it was watched: a bar under its thumbnail, as YouTube's.)
-  const seen = Number(v.duration) > 0 ? Math.min(1, (Number(v.position) || 0) / Number(v.duration)) : 0;
-  $(".seen", card).hidden = !seen;
-  $(".seen span", card).style.width = `${(seen * 100).toFixed(1)}%`;
+
   $(".t", card).textContent = v.title || "…";
   $(".ch", card).textContent = v.channel || "";
   $(".st", card).textContent = [viewsText(v.views), agoText(v.published)].filter(Boolean).join(" · ");
   $(".check", card).title = v.watched ? "Watched (click: not)" : "Not watched (click: watched)";
 }
 
-// `video` opened on YouTube in the playlist there (from the new tab's list, say).
-function playInPlaylist(video, from) {
-  startPlayer(from, video);
-}
 
 // Whether this window keeps a playlist (not a private window's, not an incognito engine's: there a
 // YouTube video middle-clicked opens as any link does).
@@ -2987,7 +3037,7 @@ async function newTabPage(tab, { focus = true } = {}) {
   box.hidden = !videos.length;
   const grid = $(".grid", box), cards = new Map([...grid.children].map((c) => [c.dataset.video, c]));
   for (const v of videos) {
-    const card = cards.get(v.video) ?? videoCard(tab, { play: (v) => playInPlaylist(v.video, tab, Number(v.position) || 0) });
+    const card = cards.get(v.video) ?? videoCard(tab, { play: (v) => startPlayer(tab, v.video) });
     cards.delete(v.video);
     fillCard(card, v);
     grid.append(card);
@@ -3278,7 +3328,7 @@ function runKey(combo) {
       closeSuggest();
     },
     "Alt+ArrowLeft": () => view?.send({ back: true }), "Alt+ArrowRight": () => view?.send({ forward: true }),
-    "BrowserBack": () => view?.send({ back: true }), "BrowserForward": () => view?.send({ forward: true }),
+
     "Alt+Home": () => state.settings.home && go(state.settings.home),
     "F5": () => view?.send({ reload: false }), "Ctrl+R": () => view?.send({ reload: false }), "Ctrl+F5": () => view?.send({ reload: true }), "Ctrl+Shift+R": () => view?.send({ reload: true }),
     "Ctrl+F": openFind, "F3": () => runFind(true, true), "Ctrl+G": () => runFind(true, true), "Shift+F3": () => runFind(false, true), "Ctrl+Shift+G": () => runFind(false, true),
@@ -3323,13 +3373,13 @@ addEventListener("keydown", (e) => {
 
 // ---------------------------------------------------------------- start
 
-// A link the browser's own page opens elsewhere (from a frame in it: the playlist's player's title,
-// middle-clicked): a tab after the one shown, behind or in front (salir's {openUrl}).
+// A link the browser's own page opens elsewhere (middle-clicked): a tab after the one shown,
+// behind or in front (salir's {openUrl}).
 globalThis.salir?.on((m) => m?.openUrl && newTab(m.openUrl.url, { background: m.openUrl.disposition === "background", after: state.here }));
 
 async function start() {
   const s = await api("/api/state");
-  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, adblock: s.adblock, unblocked: s.unblocked ?? null, userscripts: s.userscripts ?? null, identity: s.identity, incognito: s.incognito, kept: s.kept, tools: s.tools ?? {}, downloadsDir: s.downloadsDir, notifications: s.notifications ?? {} });
+  Object.assign(state, { settings: s.settings, engines: s.engines, bookmarks: s.bookmarks, zoom: s.zoom, adblock: s.adblock, unblocked: s.unblocked ?? null, userscripts: s.userscripts ?? null, incognito: s.incognito, kept: s.kept, tools: s.tools ?? {}, downloadsDir: s.downloadsDir, notifications: s.notifications ?? {} });
   document.body.classList.toggle("private", PRIVATE || s.incognito);
   $("#private-badge").hidden = !(PRIVATE || s.incognito);
   renderBar();
@@ -3344,14 +3394,17 @@ async function start() {
       return null;
     }
   })();
-  const kept = PRIVATE || s.incognito ? null : await api(`/api/restore?window=${WINDOW_ID}${params.get("session") ? `&session=${encodeURIComponent(params.get("session"))}` : ""}`).catch(() => null);
+  const kept = PRIVATE || s.incognito ? null : await api(`/api/restore?window=${WINDOW_ID}${params.get("session") ? `&session=${encodeURIComponent(params.get("session"))}` : ""}`, { method: "POST" }).catch(() => null);
   if (kept?.ai) state.ai = { ...state.ai, ...kept.ai }; // (its AI page's, as the window had it)
   if (kept?.tabs?.length) {
-    kept.tabs.forEach((t, i) => {
-      const tab = newTab(t.url, { background: urls.length > 0 || !!adopted || i !== kept.here });
+    // (Each without its view till it's shown: all of them loading at once, a big window's took
+    // the network, the processor and the GPU's memory as it started.)
+    for (const t of kept.tabs) {
+      const tab = newTab(t.url, { background: true, lazy: true });
       tab.title = t.title;
       updateTabElement(tab);
-    });
+    }
+    if (!urls.length && !adopted) select(state.tabs[kept.here] ?? state.tabs[0]); // (else what it was opened for is the one shown)
   }
   // (One of the browser's pages, `browser browser:load`: its button's, as if clicked.)
   // (A saved session opened: in this window, a private one, its cookies, storage and tabs.)
@@ -3403,10 +3456,13 @@ async function start() {
   const focused = () => post("/api/focused", { id: WINDOW_ID, title: document.title }).catch(() => {});
   addEventListener("focus", focused);
   events.onopen = focused;
-  new MutationObserver(() => post("/api/window-title", { id: WINDOW_ID, title: document.title }).catch(() => {}))
+  // (Once it's settled: a page counting in its title was a request each.)
+  let titled = 0;
+  new MutationObserver(() => (clearTimeout(titled), (titled = setTimeout(() => post("/api/window-title", { id: WINDOW_ID, title: document.title }).catch(() => {}), 300))))
     .observe(document.head, { childList: true, characterData: true, subtree: true });
-  new ResizeObserver(renderTabs).observe(tabsEl);
-  new ResizeObserver(renderTabs).observe($("#toolbar")); // (the window wider: the tabs' room, though the strip's not changed)
+  const sized = new ResizeObserver(renderTabs); // (one for both: a resize was two)
+  sized.observe(tabsEl);
+  sized.observe($("#toolbar")); // (the window wider: the tabs' room, though the strip's not changed)
   new ResizeObserver(fitBar).observe($("#bookmarks-bar"));
   tooltips();
   ready();

@@ -75,7 +75,9 @@ function launch(args, startupId) {
   const [cmd, ...base] = [...engineCommand(), "phil"];
   const env = startupId ? { DESKTOP_STARTUP_ID: startupId, XDG_ACTIVATION_TOKEN: startupId } : {};
   try {
-    new Deno.Command(cmd, { args: [...base, ...args], env, stdin: "null", stdout: "null", stderr: "null" }).spawn();
+    // Through a shell that leaves it running and ends (waited for here): this process sits in GLib's
+    // loop and never gets to wait for one it started itself, each left a zombie till the service went.
+    new Deno.Command("sh", { args: ["-c", '"$@" &', "phil", cmd, ...base, ...args], env, stdin: "null", stdout: "null", stderr: "null" }).outputSync();
   } catch (err) {
     console.error(`phil: couldn't launch phil: ${err.message}`);
   }

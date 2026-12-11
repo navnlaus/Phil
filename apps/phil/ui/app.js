@@ -29,6 +29,8 @@ const state = {
   path: null,
   entries: [], // everything in the folder, from the server
   view: [], // filtered + sorted, what the grid shows
+  byPath: new Map(), // its entries by their paths (render)
+  stoppedHere: [], // those of them a copy into was cut off (render; showTransfers)
   selected: -1, // index into view: the keyboard cursor
   marked: new Set(), // paths of the selected entries (one or more)
   anchor: -1, // where Shift+click / Shift+arrow ranges start
@@ -59,10 +61,11 @@ lucideDefs.setAttribute("style", "position: absolute; width: 0; height: 0; overf
 lucideDefs.setAttribute("aria-hidden", "true");
 let lucideSprite = null; // the sprite, parsed, once fetched
 const lucideWanted = new Set(); // asked for before that
+const lucideCopied = new Set(); // those in the page (looked for among them each time, the picker's 1,600 took a while)
 function lucideIcon(name) {
   const id = `l-${name}`;
   if (!lucideDefs.isConnected) document.body.append(lucideDefs);
-  if (lucideDefs.querySelector(`[id="${CSS.escape(id)}"]`)) return id;
+  if (lucideCopied.has(name)) return id;
   if (!lucideSprite) {
     if (!lucideWanted.size) {
       fetch(LUCIDE).then((r) => r.text()).then((text) => {
@@ -79,6 +82,7 @@ function lucideIcon(name) {
     const copy = document.importNode(symbol, true);
     copy.id = id;
     lucideDefs.append(copy);
+    lucideCopied.add(name);
   }
   return id;
 }
@@ -230,6 +234,16 @@ const thumbs = {
   connect() {
     this.ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
     this.ws.onopen = () => {
+      // Connected again (its server gone a while): the folder as it is now, the totals it was
+      // adding up asked for again (their spinners stayed), and the lists it only sends when
+      // there's something in them emptied first (what had ended meanwhile stayed on).
+      if (this.opened) {
+        for (const p of totalsPending) this.totals.set(p, this.totals.get(p) ?? false);
+        state.downloads = [], state.browserDownloads = [], state.processes = [];
+        renderProcesses();
+        if (state.path) refresh();
+      }
+      this.opened = true;
       this.wanted.forEach((p) => (this.folders.has(p) ? this.outFolders : this.outWant).add(p));
       if (this.watching) this.watch(this.watching);
       if (this.tagging) this.tag(this.tagging);
@@ -350,7 +364,12 @@ const observe = (margin, fn) =>
     }
   }, { root: grid, rootMargin: `${margin}px 0px` });
 
+const nearTiles = new Set(); // the tiles in that zone now (render: looked at again, their entries being new ones)
 const nearObserver = observe(800, (tile, entry, near) => {
+  near ? nearTiles.add(tile) : nearTiles.delete(tile);
+  nearTile(tile, entry, near);
+});
+function nearTile(tile, entry, near) {
   if (near && entry.kind === "dir") return drawFolderTexts(tile), wantSummary(tile, entry), wantTotal(entry);
   if (near && entry.icon) return; // (a file given an icon: that, no preview)
   if (near) return entry.kind === "file" ? showText(tile, entry) : showThumb(tile, entry);
@@ -358,7 +377,7 @@ const nearObserver = observe(800, (tile, entry, near) => {
     tile.firstElementChild.classList.remove("loading");
     thumbs.cancel(entry.path);
   }
-});
+}
 const farObserver = observe(4000, (tile, entry, inRange) => {
   if (!inRange && hasThumb(entry)) unloadThumb(tile);
   if (!inRange && entry.kind === "file") tile.firstElementChild.querySelector("canvas")?.remove(); // its pixels, not its text
@@ -430,7 +449,7 @@ function onFolderTotal(path, bytes, partial = false) {
 // changed, and gliding to their new places (resort).
 function resortSoon() {
   if (resortSoon.timer) return;
-  resortSoon.timer = setTimeout(() => ((resortSoon.timer = null), renaming ? resortSoon() : resort()), 1000); // moving a tile being renamed would end that
+  resortSoon.timer = setTimeout(() => ((resortSoon.timer = null), renaming || band?.active ? resortSoon() : resort()), 1000); // moving a tile being renamed would end that (and a rectangle being drawn has the tiles' places)
 }
 
 // The tiles in a new order without rebuilding the grid: each gets its place
@@ -444,10 +463,15 @@ function resort() {
   if (view.every((e, i) => e === state.view[i])) return; // nothing moved
   const visible = grid.getBoundingClientRect();
   const onScreen = (r) => r.bottom > visible.top && r.top < visible.bottom;
+  // (Where those near the view are, not every tile: the rest aren't on screen. And which places
+  // of the order are on screen, for those that come there.)
   const before = new Map();
-  for (const e of state.view) {
-    const r = tiles.get(e.path).getBoundingClientRect();
-    if (onScreen(r)) before.set(e.path, r);
+  let first = Infinity, last = -1;
+  for (const tile of nearTiles) {
+    const e = tile.isConnected && state.view[tile.dataset.index], r = e && tile.getBoundingClientRect();
+    if (!e || !onScreen(r)) continue;
+    before.set(e.path, r);
+    first = Math.min(first, +tile.dataset.index), last = Math.max(last, +tile.dataset.index);
   }
   const selected = state.view[state.selected]?.path;
   state.view = view;
@@ -457,7 +481,9 @@ function resort() {
     tile.style.order = i;
   });
   if (selected) state.selected = view.findIndex((e) => e.path === selected);
-  for (const e of view) {
+  const moving = new Set([...before.keys()].map((p) => view[tiles.get(p).dataset.index]));
+  for (let i = first; i <= last; i++) moving.add(view[i]);
+  for (const e of moving) {
     const tile = tiles.get(e.path), now = tile.getBoundingClientRect(), was = before.get(e.path);
     if (!was && !onScreen(now)) continue;
     // From where it was (or just below the view, coming in), to where it is.
@@ -542,7 +568,7 @@ function onThumbReady(path, url, busy = false, audio = undefined) {
   }
   if (busy) {
     tile.firstElementChild.classList.remove("loading");
-    return wantLater(path, busy, (t, e) => e?.path === path && thumbs.want(path, { quiet: true }));
+    return wantLater(path, busy, (_t, e) => e?.path === path && thumbs.want(path, { quiet: true }));
   }
   state.view[tile.dataset.index].thumb = url;
   const box = tile.firstElementChild;
@@ -767,7 +793,9 @@ async function load(path, { recount = false } = {}) {
     listing = await api(`/api/list?path=${encodeURIComponent(path)}&sort=${state.settings.sort}${choosing ? "&remember=0" : ""}`);
   } catch (err) {
     if (thisLoad !== loads) return; // another is shown by now
-    showGridMessage(`Can't open ${path}: ${err.message}`);
+    // It's the folder shown, with nothing in it (the one before stayed the one shown, under the
+    // message: its tiles came back with its next change, and what was pasted or made went there).
+    showNothing(`Can't open ${path}: ${err.message}`, path);
     return;
   } finally {
     clearTimeout(slowTimer);
@@ -775,6 +803,7 @@ async function load(path, { recount = false } = {}) {
     if (loading === path) loading = null;
   }
   if (thisLoad !== loads) return; // another was asked for meanwhile
+  tilesAsOf++; // (every tile brought up to date: what's shown on them besides their entries may have changed)
   state.path = listing.path;
   terminal.follow(listing.path);
   state.entries = listing.entries;
@@ -801,7 +830,7 @@ async function load(path, { recount = false } = {}) {
   if (selectPath) tiles.get(selectPath)?.scrollIntoView({ block: "center" });
   // Don't steal focus from the terminal when the view follows a `cd` typed there (or a
   // file chooser's box, a folder typed there).
-  if (!document.activeElement?.closest("#term-panel, #chooser")) grid.focus({ preventScroll: true });
+  if (!document.activeElement?.closest("#term-panel, #chooser, .rename")) grid.focus({ preventScroll: true });
   if (restoreTerminal) {
     restoreTerminal = false;
     if (startCovered) setTerminalCover(true);
@@ -829,6 +858,35 @@ const changedFolders = new Set();
 let refreshing = null;
 let refreshAgain = false;
 let refreshLater = null;
+
+// The folder shown can't be read (`path`: another, that couldn't be opened: the one shown now):
+// nothing in it, `message` in its place.
+function showNothing(message, path = state.path) {
+  for (const p of tiles.keys()) thumbs.cancel(p);
+  nearObserver.disconnect();
+  farObserver.disconnect();
+  nearTiles.clear();
+  tiles.clear();
+  if (renaming) renaming = null; // (its tile's gone)
+  const other = path !== state.path;
+  state.path = path;
+  state.entries = [], state.view = [], state.byPath = new Map(), state.stoppedHere = [];
+  state.selected = state.anchor = -1;
+  state.marked = new Set();
+  if (other) {
+    tagFilter.clear(), autoTags.clear(), carried.clear(), searchScores.clear(), changedFolders.clear(), totalsPending.clear();
+    thumbs.tag(null);
+    state.autoTagged = state.listingAutoTags = false;
+    renderTags();
+    document.title = (path.split("/").pop() || path) + (state.init.incognito ? " — phil (incognito)" : " — phil");
+    renderCrumbs();
+    $("#btn-up").disabled = !parentOf(path);
+    filterInput.value = "";
+  }
+  showGridMessage(message);
+  updateStatus();
+  showTransfers();
+}
 
 // A subfolder's summary, made again when it changes: at most every few
 // seconds (a download into it changes it all the time), and once more after.
@@ -861,7 +919,9 @@ async function refresh() {
   refreshing = api(`/api/list?path=${encodeURIComponent(path)}&sort=${state.settings.sort}${choosing ? "&remember=0" : ""}`).catch(() => null);
   const listing = await refreshing;
   refreshing = null;
+  let shown = false; // (for refreshNow)
   if (listing && state.path === path && !renaming) {
+    shown = true;
     state.entries = listing.entries;
     const top = grid.scrollTop;
     render();
@@ -872,12 +932,21 @@ async function refresh() {
     renderTags();
     thumbs.tag(state.autoTagged ? path : null); // new pictures get tagged (the rest come from the cache)
   } else if (!listing && state.path === path) {
-    showGridMessage(`${path} is gone.`);
+    showNothing(`${path} is gone.`);
   }
   if (refreshAgain) {
     refreshAgain = false;
     refresh();
   }
+  return shown;
+}
+
+// The folder read again in place, for what ends some time after it was asked (a copy, a move, a
+// delete): unlike load(), the filter, the keyboard's focus and a name being typed stay as they
+// are. Resolves to whether it's shown as it is now (not while renaming or dragging: then later).
+async function refreshNow() {
+  while (refreshing) await refreshing;
+  return !!(await refresh());
 }
 
 // Folders first, then files, each in the chosen order. By size, a folder
@@ -896,7 +965,10 @@ function sortEntries(list) {
 const folderFirst = (a, b) => (b.kind === "dir") - (a.kind === "dir");
 const sizeOf = (e) => (e.kind === "dir" ? (e.space ? e.space.size - e.space.avail : e.total?.bytes ?? e.summary?.size ?? 0) : e.size); // (a mounted drive: what's used)
 
-function render(selectPath = state.view[state.selected]?.path) {
+function render(selectPath) {
+  // (No path given: the selection as it is, the cursor's and the rest, none too.)
+  const keep = selectPath === undefined;
+  if (keep) selectPath = state.view[state.selected]?.path;
   const q = filterInput.value.trim().toLowerCase();
   const named = (e) => e.name.toLowerCase().includes(q);
   state.view = state.entries.filter((e) =>
@@ -910,29 +982,40 @@ function render(selectPath = state.view[state.selected]?.path) {
   // By size, every folder's total is wanted, not just those in view: they decide the order.
   if (state.settings.sort === "size") wantTotals(state.view.filter((e) => e.kind === "dir"));
 
-  nearObserver.disconnect();
-  farObserver.disconnect();
   // Every entry's tile is kept while it's the same kind of thing (keyed by
   // path), with its loaded picture or text, and brought up to date in place
   // (updateTile); tiles are moved only when out of place, as a canvas taken
   // out of the page can be blanked (its text is drawn again then).
   const old = new Map(tiles);
   tiles.clear();
+  const fresh = new Set(); // the tiles made now
+  state.byPath = new Map(state.view.map((e) => [e.path, e]));
+  state.stoppedHere = state.view.filter((e) => e.copying?.state === "stopped"); // (showTransfers)
   const ordered = state.view.map((entry, i) => {
     let tile = old.get(entry.path);
-    if (tile?.dataset.shape === tileShape(entry) && !tile.classList.contains("renaming")) {
+    // (One being renamed too: made again, its name's field went with the old one, mid-word.)
+    if (tile?.dataset.shape === tileShape(entry)) {
       old.delete(entry.path);
       put(tile.dataset, "index", String(i));
       if (tile.classList.contains("selected")) tile.classList.remove("selected");
-      updateTile(tile, entry);
+      // (Only if its entry isn't as it was: in a folder of 100,000, every tile gone through at each change of one.)
+      if (tile.asOf !== tilesAsOf || !sameEntry(tile.entry, entry)) updateTile(tile, entry);
     } else {
       tile = makeTile(entry, i);
+      fresh.add(tile);
     }
+    tile.entry = entry;
+    tile.asOf = tilesAsOf;
     put(tile.style, "order", ""); // in the page's order again (see resort)
     tiles.set(entry.path, tile);
     return tile;
   });
-  for (const [path, tile] of old) thumbs.cancel(path), tile.remove(); // first: so the rest needn't move around them
+  for (const [path, tile] of old) { // first: so the rest needn't move around them
+    thumbs.cancel(path);
+    nearObserver.unobserve(tile), farObserver.unobserve(tile), nearTiles.delete(tile);
+    tile.remove();
+  }
+  if (renaming && !renaming.input.isConnected) renaming = null; // (its tile gone: another folder's shown)
   grid.querySelector(":scope > .empty")?.remove(); // "This folder is empty"
   const redraw = [];
   let prev = null;
@@ -954,9 +1037,16 @@ function render(selectPath = state.view[state.selected]?.path) {
   }
   for (const tile of contentChanged.splice(0)) refreshPreview(tile, state.view[tile.dataset.index]);
   if (!state.view.length) showGridMessage(q ? "No matches" : "This folder is empty");
-  for (const tile of tiles.values()) {
+  // Only the new ones watched (the rest are), and those near the view looked at again with the
+  // entries they have now (a folder changed: its summary; a file without its picture yet), as
+  // watching every tile anew at each drawing did, for all of them.
+  for (const tile of fresh) {
     nearObserver.observe(tile);
     farObserver.observe(tile);
+  }
+  for (const tile of nearTiles) {
+    const entry = tile.isConnected && !fresh.has(tile) && state.view[tile.dataset.index];
+    if (entry) nearTile(tile, entry, true);
   }
   makeRestSoon();
 
@@ -966,8 +1056,8 @@ function render(selectPath = state.view[state.selected]?.path) {
   const idx = state.view.findIndex((e) => e.path === selectPath);
   if (idx !== -1) select(idx, { scroll: false });
   // (Survive re-sort/filter: several, or one that isn't the cursor's: Ctrl+clicked down to one, the
-  // next refresh selected the cursor's instead, and Delete offered that.)
-  if (marked.size > 1 || (marked.size === 1 && !marked.has(selectPath))) setMarked([...marked].filter((p) => tiles.has(p)));
+  // next refresh selected the cursor's instead, and Delete offered that. None, Ctrl+clicked off: none.)
+  if (keep || marked.size > 1 || (marked.size === 1 && !marked.has(selectPath))) setMarked([...marked].filter((p) => tiles.has(p)));
   updateStatus();
   showTransfers();
   markClipboard();
@@ -985,6 +1075,20 @@ function fileType(name) {
 const tileShape = (e) => `${e.kind} ${e.name.startsWith(".")}`;
 const tileContent = (e) => `${e.size} ${e.mtime}`;
 const contentChanged = []; // tiles whose file changed: their preview is made again (render)
+
+// Whether a tile's entry is as the one it was last drawn from (the listing's, each time a new
+// object): its own values, and those inside it (its summary, its tags) as JSON.
+let tilesAsOf = 0; // raised when what tiles show besides their entries changes (the found tags, Media or Music turned off): all drawn again
+function sameEntry(a, b) {
+  if (!a) return false;
+  for (const k in a) if (!(k in b)) return false;
+  for (const k in b) {
+    const x = a[k], y = b[k];
+    if (x === y) continue;
+    if (typeof x !== "object" || typeof y !== "object" || !x || !y || JSON.stringify(x) !== JSON.stringify(y)) return false;
+  }
+  return true;
+}
 
 // A kept tile, up to date: its details, marks and title; a folder's face and
 // contents; and when its file changed, its preview made again (the old one
@@ -1664,6 +1768,7 @@ function setMusicViewOn(on) {
   if (!on && musicOpen()) closeApp();
   showMusic(musicState);
   renderPlaces();
+  tilesAsOf++;
   render(); // (music folders' icons)
 }
 
@@ -1672,6 +1777,7 @@ function setMediaViewOn(on) {
   saveSettings(0);
   if (!on && mediaOpen()) closeApp();
   renderPlaces();
+  tilesAsOf++;
   render(); // (media folders' icons)
 }
 
@@ -1827,12 +1933,19 @@ function columns() {
 }
 
 function updateStatus() {
-  const dirs = state.view.filter((e) => e.kind === "dir").length;
+  // (The folders counted once for a view, and the selected found by their paths: the whole view
+  // was gone through three times at every change of the selection, a rectangle's every move.)
+  if (updateStatus.view !== state.view) (updateStatus.view = state.view), (updateStatus.dirs = state.view.filter((e) => e.kind === "dir").length);
+  const dirs = updateStatus.dirs;
   const files = state.view.length - dirs;
-  const sel = state.marked.size === 1 ? markedEntries()[0] : null;
+  const sel = state.marked.size === 1 ? state.byPath.get([...state.marked][0]) ?? null : null;
   let text = `${dirs} folder${dirs === 1 ? "" : "s"}, ${files} file${files === 1 ? "" : "s"}`;
   if (state.marked.size > 1) {
-    const size = markedEntries().reduce((sum, e) => sum + (e.kind === "dir" ? 0 : e.size), 0);
+    let size = 0;
+    for (const p of state.marked) {
+      const e = state.byPath.get(p);
+      if (e && e.kind !== "dir") size += e.size;
+    }
     text += `  ·  ${state.marked.size} selected  ${formatSize(size)}`;
   } else if (sel) {
     text += `  ·  ${sel.name}` + (sel.kind === "dir" ? "" : `  ${formatSize(sel.size)}  ${formatDate(sel.mtime)}`);
@@ -2066,7 +2179,7 @@ for (const box of prefsView.querySelectorAll(".prefs-list")) {
   area.oninput = () => (save.disabled = false, box.querySelector(".status").textContent = "Not saved");
   area.onkeydown = (e) => void ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && (e.preventDefault(), save.disabled || save.click()));
   save.onclick = () => put(area.value);
-  reset.onclick = () => confirm(`Go back to phil's list of ${box.dataset.kind === "pictures" ? "picture" : "document"} tags? Tags of your own in it go.`) && put(null);
+  reset.onclick = async () => void ((await askConfirm({ title: `Go back to phil's list of ${box.dataset.kind === "pictures" ? "picture" : "document"} tags?`, detail: "Tags of your own in it go.", ok: "Go back" })) && put(null));
 }
 
 // Whether this folder's pictures and documents are tagged: it's set to be
@@ -2079,6 +2192,7 @@ function retag() {
   state.autoTagged = autoTagging({ autoTags: state.listingAutoTags });
   thumbs.tag(state.autoTagged ? state.path : null);
   renderTags();
+  tilesAsOf++;
   render();
 }
 
@@ -2557,7 +2671,7 @@ async function deleteMarked() {
   grid.focus({ preventScroll: true });
   if (!confirmed) return;
 
-  const firstIndex = state.view.indexOf(targets[0]);
+  const here = state.path, firstIndex = state.view.findIndex((e) => e.path === targets[0].path);
   let result;
   try {
     for (const e of targets) deletingHere.add(e.path);
@@ -2567,8 +2681,10 @@ async function deleteMarked() {
   } finally {
     for (const e of targets) deletingHere.delete(e.path);
   }
-  await load(state.path);
-  select(Math.min(firstIndex, state.view.length - 1));
+  // (In place, and the next one selected only if it's still the folder shown: a long delete ended
+  // with the folder opened again, whatever was being done by then: the filter cleared, the
+  // keyboard taken, a name being typed gone.)
+  if (state.path === here && await refreshNow() && firstIndex !== -1) select(Math.min(firstIndex, state.view.length - 1));
   if (result.cancelled) { // stopped (×): not an error
     result.errors = result.errors.filter((e) => e.error !== "cancelled");
     flashStatus("Deleting stopped: what's gone is gone, the rest is still there");
@@ -2641,7 +2757,9 @@ function showContextMenu(x, y, entry) {
   items.push(["Properties", () => showProperties(entry)]);
   if (entry.kind === "dir") items.push(["Open", () => navigate(entry.path)], ...newItemsIn(entry.path, " inside"));
   if (entry.kind === "dir" && remoteOf(entry.path)) items.push([`SSH here (${remoteOf(entry.path).host})`, () => sshTo(entry.path)]);
-  if (entry.kind === "image") items.push(["View", () => open(state.view.indexOf(entry))]);
+  // (By its path: the folder read again while the menu's open, its entries are new ones.)
+  const indexNow = () => state.view.findIndex((e) => e.path === entry.path);
+  if (entry.kind === "image") items.push(["View", () => open(indexNow())]);
   if (entry.kind === "image") items.push(["Resize, crop, compress…", () => openInApp("imageresize", { file: entry.path })]);
   if (entry.kind === "video") items.push(["Play here", () => openInApp("videoplayer", { file: entry.path, sort: state.settings.sort })]);
   if (entry.kind === "video") items.push(["Play in mpv", () => openExternal(entry.path, "mpv")]);
@@ -2654,7 +2772,7 @@ function showContextMenu(x, y, entry) {
   if (resumable) items.push([resumable > 1 ? `Resume downloading ${resumable} items` : "Resume downloading", () => pauseDownloadFiles("resume_files", torrents)]);
   items.push(...clipItems(entry));
   if (entry.kind === "dir") items.push(["Paste into", () => pasteFiles(entry.path)]);
-  items.push(["Rename…", () => startRename(state.view.indexOf(entry))]);
+  items.push(["Rename…", () => startRename(indexNow())]);
   items.push(["Copy path", () => copyText(entry.path)]);
   items.push([state.marked.size > 1 ? `Add tags to ${state.marked.size} items…` : "Add tags…", addTags]);
   items.push([state.marked.size > 1 ? `Delete ${state.marked.size} items permanently…` : "Delete permanently…", deleteMarked]);
@@ -2821,8 +2939,10 @@ function onSearched({ searched, text, scores = {} }) {
 async function addTags() {
   const targets = markedEntries();
   if (!targets.length) return;
-  const text = prompt(targets.length > 1 ? `Tags for these ${targets.length} items (separated by commas):` : `Tags for ${targets[0].name} (separated by commas):`);
-  const tags = splitTags(text ?? "");
+  // (The page's own box: the webview's prompt() isn't shown in every engine's windows.)
+  const answer = await askConfirm({ title: targets.length > 1 ? `Tags for these ${targets.length} items` : `Tags for ${targets[0].name}`, ok: "Add", danger: false, fields: [{ name: "tags", label: "Tags", placeholder: "separated by commas" }] });
+  grid.focus({ preventScroll: true });
+  const tags = splitTags(answer?.tags ?? "");
   if (!tags.length) return;
   try {
     await api("/api/tags", { method: "POST", body: JSON.stringify({ paths: targets.map((e) => e.path), tags }) });
@@ -2837,7 +2957,7 @@ async function addTags() {
 // ---------------------------------------------------------------- properties
 
 const propsDialog = $("#props");
-const dialogOpen = () => confirmDialog.open || propsDialog.open;
+const dialogOpen = () => !!document.querySelector("dialog[open]"); // (any: the phone's pairing, the password's too)
 
 // Right-click → Properties (Alt+Enter): what it is, size, dates, owner and
 // permissions, and phil's own: a command to run when the file changes (see

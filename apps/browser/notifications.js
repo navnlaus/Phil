@@ -10,6 +10,23 @@ export function createNotifier({ cacheDir }) {
   const shown = new Map(); // a page's id -> {desktop (its id there), key}
   const byTag = new Map(); // origin + tag -> the desktop's id
 
+  // (The icons kept: those not used for a month gone, as it starts: none ever was.)
+  (async () => {
+    const dir = join(cacheDir, "notification-icons");
+    for await (const e of Deno.readDir(dir)) {
+      const st = await Deno.stat(join(dir, e.name)).catch(() => null);
+      if (st?.isFile && Date.now() - (st.mtime?.getTime() ?? Date.now()) > 30 * 86_400_000) await Deno.remove(join(dir, e.name)).catch(() => {});
+    }
+  })().catch(() => {}); // (no folder yet)
+
+  // Whether the desktop's notifications read their text as markup (<b>, <a>, <img>: "body-markup"
+  // among what it can do): a page's text is text, written so they show it as it is. Asked once.
+  let markup = null;
+  const bodyMarkup = () => (markup ??= new Deno.Command("gdbus", {
+    args: ["call", "--session", "--dest", "org.freedesktop.Notifications", "--object-path", "/org/freedesktop/Notifications", "--method", "org.freedesktop.Notifications.GetCapabilities"],
+    stdin: "null", stdout: "piped", stderr: "null",
+  }).output().then((out) => new TextDecoder().decode(out.stdout).includes("'body-markup'"), () => false));
+
   // Its icon, fetched to a file (notify-send takes a path), kept a while in the cache.
   async function iconFile(url) {
     if (!/^https?:\/\//.test(url ?? "")) return null;
@@ -18,6 +35,7 @@ export function createNotifier({ cacheDir }) {
     const file = join(cacheDir, "notification-icons", hash);
     try {
       await Deno.stat(file);
+      await Deno.utime(file, new Date(), new Date()).catch(() => {}); // (used: kept another month)
       return file;
     } catch { /* fetched now */ }
     const res = await fetch(url, { signal: AbortSignal.timeout(5000) }).catch(() => null);
@@ -36,11 +54,13 @@ export function createNotifier({ cacheDir }) {
       } catch { /* (an opaque origin) */ }
       const key = n.tag ? `${n.origin}\n${n.tag}` : null;
       const icon = await iconFile(n.icon).catch(() => null);
+      const body = String(n.body ?? "");
+      const text = (await bodyMarkup()) ? body.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]) : body;
       const args = ["--app-name", host || "Browser", "--print-id", "--action", "default=Open",
         ...(icon ? ["--icon", icon] : []),
         ...(key && byTag.has(key) ? ["--replace-id", String(byTag.get(key))] : []),
         ...(n.requireInteraction ? ["--urgency", "critical"] : []),
-        "--", String(n.title || host), String(n.body ?? "")];
+        "--", String(n.title || host), text];
       let child;
       try {
         child = new Deno.Command("notify-send", { args, stdin: "null", stdout: "piped", stderr: "null" }).spawn();

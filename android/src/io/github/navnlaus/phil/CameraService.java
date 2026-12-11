@@ -182,7 +182,8 @@ public class CameraService extends Service {
         } catch (IOException e) {
             error = "Its port (" + RtspServer.PORT + ") is taken";
         }
-        tilt = new android.view.OrientationEventListener(this, android.hardware.SensorManager.SENSOR_DELAY_UI) {
+        // (On while it's ready, watched or not: at the slowest rate, 5 a second.)
+        tilt = new android.view.OrientationEventListener(this, android.hardware.SensorManager.SENSOR_DELAY_NORMAL) {
             @Override public void onOrientationChanged(int degrees) {
                 if (degrees == ORIENTATION_UNKNOWN) return; // (flat: as it was)
                 int nearest = ((degrees + 45) / 90 * 90) % 360;
@@ -224,7 +225,9 @@ public class CameraService extends Service {
         if (intent != null && intent.getBooleanExtra("restart", false)) restartPicture(); // (another camera or size)
         notifyNow();
         tell(this);
-        return START_STICKY;
+        // (Not sticky: started again by Android with the app closed, it may not use the camera,
+        // and fell at once, again and again; MainActivity turns it on again as the app opens.)
+        return START_NOT_STICKY;
     }
 
     @Override public void onDestroy() {
@@ -294,7 +297,7 @@ public class CameraService extends Service {
     private void hold(boolean on) {
         if (on) {
             if (wake == null) wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "phil:camera");
-            if (!wake.isHeld()) wake.acquire(12 * 60 * 60 * 1000L);
+            if (!wake.isHeld()) wake.acquire(); // (let go as the camera closes: watched a day, it's held a day)
             if (wifi == null) wifi = getApplicationContext().getSystemService(WifiManager.class).createWifiLock(
                 Build.VERSION.SDK_INT >= 29 ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL_HIGH_PERF, "phil:camera");
             if (!wifi.isHeld()) wifi.acquire();
@@ -311,7 +314,7 @@ public class CameraService extends Service {
         JSONObject cam = on ? announce(this) : null;
         JSONObject body = new JSONObject();
         try {
-            body.put("phoneId", store.phoneId()).put("camera", cam == null ? JSONObject.NULL : cam).put("addresses", new org.json.JSONArray(Net.addresses()));
+            body.put("camera", cam == null ? JSONObject.NULL : cam).put("addresses", new org.json.JSONArray(Net.addresses()));
         } catch (Exception ignored) { /* never */ }
         Runnable send = () -> {
             try {

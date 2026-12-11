@@ -180,12 +180,12 @@ export async function addStream({ name, url }) {
     parsed = new URL(url);
   } catch { /* below */ }
   if (!parsed || !/^(rtsps?|https?):$/.test(parsed.protocol)) throw Object.assign(new Error("A stream's URL: rtsp://…, or http(s):// (MJPEG, HLS, MP4)"), { status: 400 });
-  const known = await load();
   const id = `stream:${crypto.randomUUID().slice(0, 8)}`;
   const base = { id, host: parsed.hostname, port: parsed.port, name: String(name ?? "").trim().slice(0, 80) || parsed.hostname, added: true };
   const ok = await answers(url);
   // Not a stream, but a web page (a camera's page that plays it some way of its own): shown as the page.
   const page = !ok && /^https?:$/.test(parsed.protocol) && !RESOLVERS.some((r) => r.test.test(url)) ? await pageType(url) : false;
+  const known = await load(); // (as it is now: the check took up to 12 s, and what changed meanwhile was written over)
   if (page) known.push({ ...base, type: "page", page: url, seen: Date.now() });
   else known.push({ ...base, type: "rtsp", streams: [{ token: "main", name: "Main", url }], absent: !ok, seen: ok ? Date.now() : 0 });
   await save(known);
@@ -260,11 +260,11 @@ export function onChange(fn) {
 
 /**
  * Looks for cameras (onvif.discover) and adds the new ones; at most every 10
- * minutes unless `force`. Resolves to the list.
+ * minutes (`within`: another while) unless `force`. Resolves to the list.
  */
-export function discover({ force = false } = {}) {
+export function discover({ force = false, within = RESCAN_MS } = {}) {
   if (scanning) return scanning;
-  if (!force && Date.now() - scannedAt < RESCAN_MS) return list();
+  if (!force && Date.now() - scannedAt < within) return list();
   scanning = (async () => {
     try {
       const known = await load();
@@ -345,19 +345,23 @@ export async function add(address, login = {}) {
 
 /** Changes a camera: {name}, {user, password} (checked first: rejected if the camera says no), {hidden}, {disabled}, {invert}, {profile}, {buffer}. */
 export async function update(id, changes) {
-  const known = await load();
-  const c = known.find((c) => c.id === id);
+  let known = await load();
+  let c = known.find((c) => c.id === id);
   if (!c) throw Object.assign(new Error("No such camera"), { status: 404 });
   if ("user" in changes) {
     const login = { user: String(changes.user ?? ""), password: String(changes.password ?? "") };
+    let info;
     try {
-      const info = await onvif.deviceInfo(c.url, login);
+      info = await onvif.deviceInfo(c.url, login);
       await onvif.services(c.url, login); // device information is often open to all: this one usually isn't
-      Object.assign(c, { manufacturer: info.manufacturer || c.manufacturer, model: info.model || c.model });
     } catch (err) {
       throw Object.assign(new Error(err.auth ? "The camera didn't take that user name and password" : err.message), { status: 403 });
     }
-    Object.assign(c, login, { auth: false });
+    // (The list as it is now: the camera was asked meanwhile, and what changed then was written over.)
+    known = await load();
+    c = known.find((c) => c.id === id);
+    if (!c) throw Object.assign(new Error("No such camera"), { status: 404 });
+    Object.assign(c, { manufacturer: info.manufacturer || c.manufacturer, model: info.model || c.model }, login, { auth: false });
   }
   if ("name" in changes) c.name = String(changes.name ?? "").trim().slice(0, 80);
   if ("hidden" in changes) c.hidden = !!changes.hidden;
@@ -444,8 +448,13 @@ export async function health(id) {
 // Whether the RTSP server at `u` answers an OPTIONS request (any RTSP reply, in 4 s).
 async function rtspAnswers(u) {
   let conn;
+  const connecting = Deno.connect({ hostname: u.hostname, port: Number(u.port) || 554 });
   try {
-    conn = await Promise.race([Deno.connect({ hostname: u.hostname, port: Number(u.port) || 554 }), new Promise((_, r) => setTimeout(() => r(new Error("timeout")), 4000))]);
+    conn = await Promise.race([connecting, new Promise((r) => setTimeout(() => r(null), 4000))]);
+    if (!conn) {
+      connecting.then((c) => c.close(), () => {}); // too slow: closed whenever it does connect (left open, it held one of the camera's few places)
+      return false;
+    }
     await conn.write(new TextEncoder().encode(`OPTIONS ${u.protocol}//${u.host}${u.pathname} RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: phil\r\n\r\n`));
     const buf = new Uint8Array(64);
     const n = await Promise.race([conn.read(buf), new Promise((r) => setTimeout(() => r(null), 4000))]);

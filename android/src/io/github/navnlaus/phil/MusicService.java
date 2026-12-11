@@ -69,11 +69,17 @@ public class MusicService extends Service {
     private PcProxy proxy;
     private Thumbs thumbs;
     private Store store;
-    private int loading; // (a newer one asked for: an older one's answers ignored)
+    private volatile int loading; // (a newer one asked for: an older one's answers ignored)
+    private int failed; // songs in a row that wouldn't play
+    private int queueRev, toldRev = -1; // the queue as it is, and as the page was last told it
+    // The page's commands, waiting for onStartCommand: not in its Intent (a list of every song
+    // of a library is more than an Intent carries: over a megabyte, and nothing played).
+    private static final java.util.concurrent.ConcurrentLinkedQueue<String> commands = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
     /** A command for the player ({cmd, ...}: Bridge.music's), the service started if need be. */
     static void command(Context context, String json) {
-        Intent i = new Intent(context, MusicService.class).putExtra("command", json);
+        commands.add(json);
+        Intent i = new Intent(context, MusicService.class);
         if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i);
         else context.startService(i);
     }
@@ -82,7 +88,12 @@ public class MusicService extends Service {
     static JSONObject stateNow() {
         MusicService m = running;
         try {
-            return m != null ? m.state() : new JSONObject().put("now", JSONObject.NULL).put("queue", new JSONArray()).put("at", -1).put("paused", true).put("shuffle", false).put("repeat", "off");
+            if (m != null && Looper.myLooper() != Looper.getMainLooper()) { // (Serve's thread: the queue is the main thread's)
+                java.util.concurrent.FutureTask<JSONObject> f = new java.util.concurrent.FutureTask<>(() -> m.state(true));
+                m.main.post(f);
+                return f.get(2, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            return m != null ? m.state(true) : new JSONObject().put("now", JSONObject.NULL).put("queue", new JSONArray()).put("at", -1).put("paused", true).put("shuffle", false).put("repeat", "off");
         } catch (Exception e) {
             return new JSONObject();
         }
@@ -110,19 +121,21 @@ public class MusicService extends Service {
         });
         session.setActive(true);
         registerReceiver(noisy, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
-        main.post(this::tick);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        notifyNow(); // (foreground at once, as a started foreground service must be)
-        String json = intent == null ? null : intent.getStringExtra("command");
-        if (json != null) {
+        // Foreground at once, as a started foreground service must be: paused too (it wasn't,
+        // and a seek or a shuffle while paused ended the app a while later), then as it is.
+        notifyNow(true);
+        String json = intent == null ? null : intent.getStringExtra("command"); // (the notification's)
+        for (String c = json != null ? json : commands.poll(); c != null; c = commands.poll()) {
             try {
-                handle(new JSONObject(json));
+                handle(new JSONObject(c));
             } catch (Exception ignored) { /* not one */ }
         }
         if (queue.isEmpty()) stopSelf();
+        else notifyNow(false);
         return START_NOT_STICKY;
     }
 
@@ -148,6 +161,7 @@ public class MusicService extends Service {
     }
 
     private void handle(JSONObject c) throws Exception {
+        if (!java.util.Arrays.asList("play", "pause", "toggle", "next", "previous", "seek", "playAt").contains(c.optString("cmd"))) queueRev++;
         switch (c.optString("cmd")) {
             case "list": {
                 JSONArray items = c.getJSONArray("items");
@@ -228,14 +242,17 @@ public class MusicService extends Service {
             player.setWakeMode(this, android.os.PowerManager.PARTIAL_WAKE_LOCK);
             player.setOnPreparedListener((mp) -> {
                 prepared = true;
+                failed = 0;
                 if (!paused && takeFocus()) mp.start();
                 tell();
             });
             player.setOnCompletionListener((mp) -> next(true));
             player.setOnErrorListener((mp, what, extra) -> {
                 JSONObject now = at >= 0 && at < queue.size() ? queue.get(at) : null;
-                if (now != null && !"radio".equals(now.optString("kind"))) next(true); // (a song that won't play: the next)
+                // (a song that won't play: the next; all of them, the PC away: not round and round)
+                if (now != null && !"radio".equals(now.optString("kind")) && ++failed < queue.size()) next(true);
                 else {
+                    failed = 0;
                     paused = true;
                     tell();
                 }
@@ -267,7 +284,13 @@ public class MusicService extends Service {
                 }
                 tell();
             });
-            if ("radio".equals(item.optString("kind"))) radioNow(item, mine);
+            // (On a thread of its own: it sleeps between asks, and the next song or station
+            // waited behind it here, up to 20 s of silence.)
+            if ("radio".equals(item.optString("kind"))) {
+                Thread t = new Thread(() -> radioNow(item, mine), "radio now");
+                t.setDaemon(true);
+                t.start();
+            }
         });
     }
 
@@ -389,6 +412,7 @@ public class MusicService extends Service {
 
     private void stop() {
         ++loading;
+        queueRev++;
         queue = new ArrayList<>();
         at = -1;
         paused = true;
@@ -426,22 +450,23 @@ public class MusicService extends Service {
         @Override public void onReceive(Context c, Intent i) { pause(); }
     };
 
-    // Every second while it plays: the position, for the lock screen.
-    private void tick() {
-        if (running == null) return;
-        if (!paused && prepared) updateSession();
-        main.postDelayed(this::tick, 1000);
-    }
+    // (The position, for the lock screen: the session's state has it and its speed, told as
+    // they change; not the cover and all again every second.)
 
-    JSONObject state() throws Exception {
+    // `withQueue`: the queue too (else it's as the page has it).
+    JSONObject state(boolean withQueue) throws Exception {
         JSONObject now = at >= 0 && at < queue.size() ? queue.get(at) : null;
-        JSONArray q = new JSONArray();
-        for (JSONObject item : queue) q.put(item);
         boolean radio = now != null && "radio".equals(now.optString("kind"));
-        return new JSONObject()
+        JSONObject s = new JSONObject();
+        if (withQueue) {
+            JSONArray q = new JSONArray();
+            for (JSONObject item : queue) q.put(item);
+            s.put("queue", q);
+        }
+        return s
             .put("now", now == null ? JSONObject.NULL : now)
             .put("playing", radioNow == null ? JSONObject.NULL : radioNow)
-            .put("queue", q).put("at", at)
+            .put("at", at)
             .put("paused", paused)
             .put("loading", now != null && !prepared)
             .put("position", prepared && !radio ? player.getCurrentPosition() / 1000.0 : 0)
@@ -450,12 +475,14 @@ public class MusicService extends Service {
     }
 
     private void tell() {
-        updateSession();
-        notifyNow();
+        if (running == this) updateSession(); // (not once it's let go: onDestroy's)
+        notifyNow(false);
         java.util.function.Consumer<String> to = listener;
         if (to == null) return;
         try {
-            to.accept(new JSONObject().put("music", state()).toString());
+            // The queue only when it's another (every song of it, at each pause and each song: megabytes).
+            to.accept(new JSONObject().put("music", state(queueRev != toldRev)).toString());
+            toldRev = queueRev;
         } catch (Exception ignored) { /* no page */ }
     }
 
@@ -488,7 +515,10 @@ public class MusicService extends Service {
     }
 
     // The notification: what's playing, with previous, play/pause, next (the lock screen's too).
-    private void notifyNow() {
+    // `start`: foreground whatever it's doing (onStartCommand's); else nothing with nothing in it
+    // (stopping: it was made foreground just before it was taken out of it).
+    private void notifyNow(boolean start) {
+        if (!start && (at < 0 || running != this)) return;
         String[] t = titles();
         Intent open = new Intent(this, MainActivity.class).setAction("music");
         Notification.Builder b = new Notification.Builder(this, "music")
@@ -504,12 +534,18 @@ public class MusicService extends Service {
             .addAction(new Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_next), "Next", action("next")).build())
             .setDeleteIntent(action("stop"));
         Notification n = b.build();
-        if (paused && at >= 0) {
+        if (paused && at >= 0 && !start) {
             // Paused: the notification stays (play from it), but it can be swiped away (that stops it).
             getSystemService(NotificationManager.class).notify(NOTE, n);
             stopForeground(STOP_FOREGROUND_DETACH);
-        } else if (Build.VERSION.SDK_INT >= 29) startForeground(NOTE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-        else startForeground(NOTE, n);
+            return;
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(NOTE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            else startForeground(NOTE, n);
+        } catch (RuntimeException e) { // (not allowed from the background: its notification, at least)
+            getSystemService(NotificationManager.class).notify(NOTE, n);
+        }
     }
 
     private PendingIntent action(String cmd) {

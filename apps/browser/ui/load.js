@@ -82,8 +82,13 @@ export function loadPage(page, { api, askPassword }) {
   const rows = new Map(); // "pid:start" -> its row; "dpid:start" -> its details
   let last = null, stopped = false;
 
-  async function tick() {
-    const s = await api("/api/load").catch(() => null);
+  // (One at a time: a sample slower than a second had the next ticks given the same one, the
+  // charts a point for each. `timed`: the timer's; not while the window isn't shown: nobody's looking.)
+  let asking = false;
+  async function tick(timed = false) {
+    if (asking || (timed === true && document.hidden)) return;
+    asking = true;
+    const s = await api("/api/load").catch(() => null).finally(() => (asking = false));
     if (stopped || !s) return;
     last = s;
     const add = (k, v) => (history[k].push(v), history[k].length > HISTORY && history[k].shift());
@@ -108,7 +113,7 @@ export function loadPage(page, { api, askPassword }) {
     procs(s);
   }
   tick();
-  const timer = setInterval(tick, 1000);
+  const timer = setInterval(() => tick(true), 1000);
   const resize = new ResizeObserver(() => page.querySelectorAll("canvas.chart").forEach(chart));
   resize.observe(page.querySelector(".load"));
 

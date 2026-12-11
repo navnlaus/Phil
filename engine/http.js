@@ -12,7 +12,7 @@ const CONTENT_TYPES = {
   avi: "video/x-msvideo", wmv: "video/x-ms-wmv", flv: "video/x-flv", mpg: "video/mpeg", mpeg: "video/mpeg",
   m2ts: "video/mp2t", mts: "video/mp2t", ts: "video/mp2t", "3gp": "video/3gpp", ogv: "video/ogg",
 };
-export const contentType = (path) => CONTENT_TYPES[extname(path).slice(1).toLowerCase()] ?? "application/octet-stream";
+const contentType = (path) => CONTENT_TYPES[extname(path).slice(1).toLowerCase()] ?? "application/octet-stream";
 
 /** An error that becomes a response with this status and the message as text. */
 export const httpError = (status, message) => Object.assign(new Error(message), { status });
@@ -78,7 +78,12 @@ export async function serveFile(req, path, extraHeaders = {}) {
   if (req.method === "HEAD" || length === 0) return new Response(null, { status, headers });
 
   const file = await Deno.open(path);
-  if (start) await file.seek(start, Deno.SeekMode.Start);
+  try {
+    if (start) await file.seek(start, Deno.SeekMode.Start);
+  } catch (err) {
+    file.close();
+    throw err;
+  }
   return new Response(rangeStream(file, length), { status, headers });
 }
 
@@ -91,7 +96,13 @@ function rangeStream(file, length) {
   return new ReadableStream({
     async pull(ctrl) {
       const buf = new Uint8Array(Math.min(left, 512 * 1024));
-      const n = await file.read(buf);
+      let n;
+      try {
+        n = await file.read(buf);
+      } catch (err) {
+        close(); // (a read failing, a share gone: the file not left open)
+        throw err;
+      }
       if (!n) {
         close();
         return ctrl.close();

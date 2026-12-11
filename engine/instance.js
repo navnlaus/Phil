@@ -51,10 +51,13 @@ function hash(s) {
  */
 export async function ask(path, message, timeoutMs = 5000) {
   let conn;
+  // (The socket as it is when tried: one refused is taken away only if it's still that one, not a
+  // new engine's, bound there since.)
+  const tried = (await Deno.lstat(path).catch(() => null))?.ino;
   try {
     conn = await Deno.connect({ transport: "unix", path });
   } catch (err) {
-    if (err instanceof Deno.errors.ConnectionRefused) await Deno.remove(path).catch(() => {});
+    if (err instanceof Deno.errors.ConnectionRefused && tried !== undefined && (await Deno.lstat(path).catch(() => null))?.ino === tried) await Deno.remove(path).catch(() => {});
     if (err instanceof Deno.errors.NotFound || err instanceof Deno.errors.ConnectionRefused) return null;
     throw err;
   }

@@ -54,12 +54,18 @@ export async function mediaInFolder(path, kind, sort = "name") {
   const stat = await Deno.stat(path).catch(() => null);
   if (!stat) throw httpError(404, `${path} doesn't exist`);
   const dir = stat.isDirectory ? path : dirname(path);
-  const items = [];
+  const items = [], names = [];
   for await (const d of Deno.readDir(dir)) {
-    const file = join(dir, d.name);
-    if (file !== path && (d.name.startsWith(".") || mediaKind(d.name) !== kind)) continue;
-    const s = file === path ? stat : await Deno.stat(file).catch(() => null);
-    if (s?.isFile) items.push({ path: file, name: d.name, size: s.size, mtime: s.mtime?.getTime() ?? 0 });
+    if (join(dir, d.name) !== path && (d.name.startsWith(".") || mediaKind(d.name) !== kind)) continue;
+    names.push(d.name);
+  }
+  // (Looked at 64 at a time, not one after another: seconds, in a folder of many thousands.)
+  for (let i = 0; i < names.length; i += 64) {
+    await Promise.all(names.slice(i, i + 64).map(async (name) => {
+      const file = join(dir, name);
+      const s = file === path ? stat : await Deno.stat(file).catch(() => null);
+      if (s?.isFile) items.push({ path: file, name, size: s.size, mtime: s.mtime?.getTime() ?? 0 });
+    }));
   }
   const ext = (name) => name.slice(name.lastIndexOf(".") + 1);
   const by = {

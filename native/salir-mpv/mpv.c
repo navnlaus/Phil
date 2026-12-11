@@ -3,19 +3,28 @@
  * context there (decoding on the GPU, as it decides: hwdec=auto-safe), plays
  * its sound itself, and is driven by messages, JSON as libmpv's own nodes:
  *
- *   to it   {"command": ["loadfile", "/path", "replace"]}   any of mpv's commands
- *           {"set": {"pause": true, "volume": 50}}           properties
+ *   to it   {"command": ["loadfile", "/path", "replace"]}   mpv's commands (a player's: COMMANDS)
+ *           {"set": {"pause": true, "volume": 50}}           properties (PROPERTIES)
  *           {"observe": ["time-pos", "pause", ...]}          their changes sent back
+ *           {"unobserve": ["time-pos", ...]}                 no more (what's only shown now and then: stats)
  *   from it {"properties": {"time-pos": 12.5, ...}}          those changed (at most 20 times a second)
  *           {"event": "file-loaded" | "playback-restart" | "seek" | "end-file", "reason"?, "error"?}
  *           {"error": "...", "command": [...]}               a command that failed
  *
- * The element's attributes are mpv's options (<salir-embed kind="mpv" hwdec="no">).
+ * The element's attributes are mpv's options (<salir-embed kind="mpv" hwdec="no">); one changed
+ * later, the property of that name (PROPERTIES). SALIR_MPV_AO: its sound's output (null: none, tests).
+ *
+ * salir's thread (render(), message()) only draws and passes on, never waiting for mpv's core
+ * (libmpv's rule for the thread that renders: the asynchronous calls); mpv's events are read on a
+ * thread of the player's own, and sent from there (the host's send() is any thread's): heard
+ * whether or not the element is drawn (hidden, its window not shown), and no frame drawn to tell them.
  * Built by scripts/install.sh (cc ... -lmpv) into ~/.local/lib/phil/salir-mpv.so. */
 #include "salir.h"
 #include <math.h>
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,10 +32,21 @@
 
 #define SEND_EVERY 0.05 /* properties sent at most this often, seconds */
 
+/* A command asked of mpv, not answered yet: as JSON, to say which failed. */
+struct asked {
+  struct asked *next;
+  char *json;
+};
+
 struct player {
   const salir_host *host;
   mpv_handle *mpv;
   mpv_render_context *render;
+  pthread_t thread; /* its events' (events()) */
+  atomic_int quit;
+  pthread_mutex_t lock; /* asked's */
+  struct asked *asked;
+  /* (The events' thread's own:) */
   char *pending; /* properties changed, not yet sent: `"name": value, ...` */
   size_t len, cap;
   double sent_at;
@@ -159,6 +179,7 @@ static const char *parse_value(const char *s, mpv_node *out) {
     if (*s == close) return s + 1;
     for (;;) {
       list->values = realloc(list->values, (list->num + 1) * sizeof *list->values);
+      memset(&list->values[list->num], 0, sizeof *list->values); /* (counted before it's parsed, where its key is wrong: freed) */
       if (map) {
         list->keys = realloc(list->keys, (list->num + 1) * sizeof *list->keys);
         list->keys[list->num] = NULL;
@@ -262,11 +283,66 @@ static const char *end_reason(int r) {
   }
 }
 
-static void events(struct player *p) {
-  for (;;) {
-    mpv_event *e = mpv_wait_event(p->mpv, 0);
-    if (e->event_id == MPV_EVENT_NONE) break;
+/* A command asked: remembered till mpv answers. */
+static struct asked *ask(struct player *p, const mpv_node *command) {
+  struct buf b = {0};
+  put_node(&b, command);
+  struct asked *a = calloc(1, sizeof *a);
+  a->json = b.s;
+  pthread_mutex_lock(&p->lock);
+  a->next = p->asked, p->asked = a;
+  pthread_mutex_unlock(&p->lock);
+  return a;
+}
+
+/* Answered: its JSON (the caller's to free), or NULL (not one of this player's). */
+static char *answered(struct player *p, const struct asked *a) {
+  char *json = NULL;
+  pthread_mutex_lock(&p->lock);
+  for (struct asked **at = &p->asked; *at; at = &(*at)->next) {
+    if (*at != a) continue;
+    struct asked *found = *at;
+    *at = found->next;
+    json = found->json;
+    free(found);
+    break;
+  }
+  pthread_mutex_unlock(&p->lock);
+  return json;
+}
+
+static void failed(struct player *p, int error, const char *command) {
+  struct buf b = {0};
+  puts_(&b, "{\"error\":");
+  put_string(&b, mpv_error_string(error));
+  puts_(&b, ",\"command\":");
+  puts_(&b, command);
+  puts_(&b, "}");
+  send_json(p, &b);
+}
+
+/* mpv's events, on a thread of their own (till destroy()): told the page as they come, the
+ * properties at most every SEND_EVERY (waited for here, no frame asked for to send them). */
+static void *events(void *ctx) {
+  struct player *p = ctx;
+  while (!atomic_load(&p->quit)) {
+    double wait = -1; /* (till there's one, or destroy()'s mpv_wakeup) */
+    if (p->len) {
+      wait = SEND_EVERY - (now() - p->sent_at);
+      if (wait <= 0) {
+        flush(p);
+        continue;
+      }
+    }
+    mpv_event *e = mpv_wait_event(p->mpv, wait);
     switch (e->event_id) {
+    case MPV_EVENT_SHUTDOWN: return NULL;
+    case MPV_EVENT_COMMAND_REPLY: {
+      char *json = e->reply_userdata ? answered(p, (const struct asked *)(uintptr_t)e->reply_userdata) : NULL;
+      if (json && e->error < 0) failed(p, e->error, json);
+      free(json);
+      break;
+    }
     case MPV_EVENT_PROPERTY_CHANGE: changed(p, e->data); break;
     case MPV_EVENT_FILE_LOADED: flush(p), send_event(p, "file-loaded", NULL, NULL); break;
     case MPV_EVENT_PLAYBACK_RESTART: flush(p), send_event(p, "playback-restart", NULL, NULL); break;
@@ -280,8 +356,7 @@ static void events(struct player *p) {
     default: break;
     }
   }
-  if (p->len && now() - p->sent_at >= SEND_EVERY) flush(p);
-  else if (p->len) p->host->request_frame(p->host->ctx); /* (sent at a later frame) */
+  return NULL;
 }
 
 /* ------------------------------------------------------------- salir's calls */
@@ -291,7 +366,7 @@ static void *proc_address(void *ctx, const char *name) {
   return p->host->get_proc_address(p->host->ctx, name);
 }
 
-/* mpv has something: a frame, an event (any of its threads). */
+/* mpv has a frame to draw (any of its threads). */
 static void wake(void *ctx) {
   const struct player *p = ctx;
   p->host->request_frame(p->host->ctx);
@@ -314,6 +389,13 @@ static const char *const NOT_OPTIONS[] = {
   "input-ipc-client", "ytdl", "ytdl-raw-options", "ytdl-format", "stream-record", "record-file", "log-file", "dump-stats", "watch-later-dir",
   "watch-later-directory", "screenshot-dir", "screenshot-directory", "screenshot-template", "o", "of", "ovc", "oac", "stream-dump", NULL,
 };
+/* A property's observer, by its name (to stop it by: unobserve). */
+static uint64_t observer(const char *name) {
+  uint64_t h = 1469598103934665603ULL;
+  for (; *name; name++) h = (h ^ (unsigned char)*name) * 1099511628211ULL;
+  return h | 1;
+}
+
 /* loadfile <what> [how [index [options]]]: its options a place to start at only (start=N). */
 static int command_allowed(const mpv_node *n) {
   const mpv_node_list *l = n->u.list;
@@ -350,11 +432,15 @@ static void *create(const salir_host *host, const char *options) {
       const char *key = opts.u.list->keys[i];
       if (one_of(key, NOT_OPTIONS)) continue;
       mpv_node *v = &opts.u.list->values[i];
-      if (v->format == MPV_FORMAT_STRING) mpv_set_option_string(p->mpv, key, v->u.string);
-      else mpv_set_option(p->mpv, key, MPV_FORMAT_NODE, v);
+      const int r = v->format == MPV_FORMAT_STRING ? mpv_set_option_string(p->mpv, key, v->u.string) : mpv_set_option(p->mpv, key, MPV_FORMAT_NODE, v);
+      /* (Said, not told the page: an "error" there is the player's, and the page would do without it.) */
+      if (r < 0) fprintf(stderr, "salir-mpv: option %s: %s\n", key, mpv_error_string(r));
     }
   }
   free_node(&opts);
+  /* Its sound's output, whatever the page says (a test's: null). */
+  const char *ao = getenv("SALIR_MPV_AO");
+  if (ao && *ao) mpv_set_option_string(p->mpv, "ao", ao);
   if (mpv_initialize(p->mpv) < 0) return mpv_terminate_destroy(p->mpv), free(p), NULL;
   mpv_opengl_init_params gl = {.get_proc_address = proc_address, .get_proc_address_ctx = p};
   mpv_render_param params[] = {
@@ -363,14 +449,19 @@ static void *create(const salir_host *host, const char *options) {
     {0},
   };
   if (mpv_render_context_create(&p->render, p->mpv, params) < 0) return mpv_terminate_destroy(p->mpv), free(p), NULL;
+  pthread_mutex_init(&p->lock, NULL);
+  if (pthread_create(&p->thread, NULL, events, p)) {
+    mpv_render_context_free(p->render);
+    mpv_terminate_destroy(p->mpv);
+    pthread_mutex_destroy(&p->lock);
+    return free(p), NULL;
+  }
   mpv_render_context_set_update_callback(p->render, wake, p);
-  mpv_set_wakeup_callback(p->mpv, wake, p);
   return p;
 }
 
 static void render(void *embed, uint32_t fbo, int width, int height) {
   struct player *p = embed;
-  events(p);
   mpv_render_context_update(p->render);
   mpv_opengl_fbo target = {.fbo = (int)fbo, .w = width, .h = height};
   int flip = 1; /* (salir shows the framebuffer as a window shows GL's) */
@@ -389,33 +480,50 @@ static void message(void *embed, const char *json) {
     return;
   }
   const mpv_node *n;
+  /* (Asked, not waited for: this thread renders, and mpv's core can be waiting for a frame of it:
+   * each waiting for the other till libmpv's timeout. What fails is told from events().) */
   if ((n = get(&m, "command")) && n->format == MPV_FORMAT_NODE_ARRAY) {
-    mpv_node result;
-    const int r = command_allowed(n) ? mpv_command_node(p->mpv, (mpv_node *)n, &result) : MPV_ERROR_INVALID_PARAMETER;
+    struct asked *a = ask(p, n);
+    const int r = command_allowed(n) ? mpv_command_node_async(p->mpv, (uint64_t)(uintptr_t)a, (mpv_node *)n) : MPV_ERROR_INVALID_PARAMETER;
     if (r < 0) {
-      struct buf b = {0};
-      puts_(&b, "{\"error\":");
-      put_string(&b, mpv_error_string(r));
-      puts_(&b, ",\"command\":");
-      put_node(&b, n);
-      puts_(&b, "}");
-      send_json(p, &b);
-    } else mpv_free_node_contents(&result);
+      char *json = answered(p, a);
+      if (json) failed(p, r, json);
+      free(json);
+    }
   }
   if ((n = get(&m, "set")) && n->format == MPV_FORMAT_NODE_MAP)
     for (int i = 0; i < n->u.list->num; i++)
-      if (one_of(n->u.list->keys[i], PROPERTIES)) mpv_set_property(p->mpv, n->u.list->keys[i], MPV_FORMAT_NODE, &n->u.list->values[i]);
+      if (one_of(n->u.list->keys[i], PROPERTIES)) mpv_set_property_async(p->mpv, 0, n->u.list->keys[i], MPV_FORMAT_NODE, &n->u.list->values[i]);
   if ((n = get(&m, "observe")) && n->format == MPV_FORMAT_NODE_ARRAY)
     for (int i = 0; i < n->u.list->num; i++)
-      if (n->u.list->values[i].format == MPV_FORMAT_STRING) mpv_observe_property(p->mpv, 0, n->u.list->values[i].u.string, MPV_FORMAT_NODE);
+      if (n->u.list->values[i].format == MPV_FORMAT_STRING) mpv_observe_property(p->mpv, observer(n->u.list->values[i].u.string), n->u.list->values[i].u.string, MPV_FORMAT_NODE);
+  if ((n = get(&m, "unobserve")) && n->format == MPV_FORMAT_NODE_ARRAY)
+    for (int i = 0; i < n->u.list->num; i++)
+      if (n->u.list->values[i].format == MPV_FORMAT_STRING) mpv_unobserve_property(p->mpv, observer(n->u.list->values[i].u.string));
+  /* An attribute of the element changed since it was made: the property of that name. */
+  if ((n = get(&m, "attribute")) && n->format == MPV_FORMAT_NODE_MAP) {
+    const mpv_node *name = get(n, "name"), *value = get(n, "value");
+    if (name && value && name->format == MPV_FORMAT_STRING && value->format == MPV_FORMAT_STRING && one_of(name->u.string, PROPERTIES))
+      mpv_set_property_async(p->mpv, 0, name->u.string, MPV_FORMAT_STRING, (void *)&value->u.string);
+  }
   free_node(&m);
-  p->host->request_frame(p->host->ctx); /* (its answers, and a frame of what changed) */
 }
 
+/* (Events may be waiting, commands unanswered: the thread's stopped first, and nothing's sent after.) */
 static void destroy(void *embed) {
   struct player *p = embed;
+  atomic_store(&p->quit, 1);
+  mpv_wakeup(p->mpv); /* (out of its wait; not in it yet: its next returns at once) */
+  pthread_join(p->thread, NULL);
   mpv_render_context_free(p->render); /* (salir's GL context current) */
   mpv_terminate_destroy(p->mpv);
+  while (p->asked) {
+    struct asked *a = p->asked;
+    p->asked = a->next;
+    free(a->json);
+    free(a);
+  }
+  pthread_mutex_destroy(&p->lock);
   free(p->pending);
   free(p);
 }

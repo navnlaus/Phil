@@ -29,11 +29,13 @@ const SUMMARY = 12; // a folder's most common tags, kept for its tile
 const MOST = 5; // tags per picture at most
 const BATCH = 32;
 const IDLE = 5 * 60 * 1000; // ms without work before the helper goes (it holds GPU memory)
+const FOLDERS_KEPT = 4; // folders' embeddings in memory at once (megabytes each; the rest are read again from their files)
+const SAVE_MS = 20_000; // a folder being tagged: its embeddings written this often (and when it's done, or left), not after every batch
 
 const env = (name) => Deno.env.get(name) || null;
 const dataHome = () => env("XDG_DATA_HOME") ?? join(env("HOME") ?? "/", ".local", "share");
 /** The helper's Python: PHIL_TAGGING_PYTHON, or the environment the installer makes. */
-export const taggingPython = () => env("PHIL_TAGGING_PYTHON") ?? join(dataHome(), "phil", "tagging", "venv", "bin", "python");
+const taggingPython = () => env("PHIL_TAGGING_PYTHON") ?? join(dataHome(), "phil", "tagging", "venv", "bin", "python");
 
 const DOCUMENT_EXT = new Set(["txt", "text", "md", "markdown", "mdown", "mkd", "org", "rst", "adoc"]);
 
@@ -174,18 +176,25 @@ export class Tagging {
     const all = {}; // path -> tags, for the summary
     const described = (items) => Object.fromEntries(items.filter(([, it]) => it.meta?.description).map(([p, it]) => [p, it.meta.description]));
 
-    const store = await this.#load(`folder ${dir}`, this.#folderFile(dir));
-    store.items ??= {};
+    const store = await this.#loadFolder(dir);
     const ready = {}, todo = [];
+    let scored = 0, dirty = false;
     for (const f of files) {
       const known = store.items[basename(f.path)];
-      if (known?.sig === sig(f) && (tagKind(f.path) === "pictures" ? known.emb : known.doc)) ready[f.path] = all[f.path] = tagsOf(f, known);
-      else todo.push(f);
+      if (known?.sig === sig(f) && (tagKind(f.path) === "pictures" ? known.emb : known.doc)) {
+        ready[f.path] = all[f.path] = tagsOf(f, known);
+        if (++scored % 200 === 0) await new Promise((r) => setTimeout(r)); // (a big folder's: not all in one go, every app's server waiting)
+      } else todo.push(f);
     }
+    // What's kept of files no longer there (of the kinds tagged now) goes.
+    const names = new Set(files.map((f) => basename(f.path)));
+    for (const name of Object.keys(store.items)) if (kinds[tagKind(name)] && !names.has(name)) delete store.items[name], (dirty = true);
     yield { tags: ready, descriptions: described(files.map((f) => [f.path, store.items[basename(f.path)]]).filter(([p, it]) => ready[p] && it)), left: todo.length };
 
     // Documents first (quick), then pictures.
     todo.sort((a, b) => (tagKind(a.path) === "documents" ? 0 : 1) - (tagKind(b.path) === "documents" ? 0 : 1));
+    let saved = Date.now();
+    try {
     for (let i = 0; i < todo.length;) {
       signal?.throwIfAborted();
       const kind = tagKind(todo[i].path);
@@ -217,22 +226,28 @@ export class Tagging {
         tags[f.path] = all[f.path] = tagsOf(f, item);
         items.push([f.path, item]);
       });
-      await this.#save(this.#folderFile(dir), store);
+      dirty = true;
+      // (Not after every batch: the whole file each time, tens of megabytes for a big folder.)
+      if (Date.now() - saved > SAVE_MS) await this.#save(this.#folderFile(dir), store), (saved = Date.now()), (dirty = false);
       yield { tags, descriptions: described(items), left: todo.length - i };
+    }
+    } finally { // done, stopped or failed: what was embedded is kept
+      if (dirty) await this.#save(this.#folderFile(dir), store).catch(() => {});
     }
     // Done: the folder's most common tags, for its tile.
     const counts = new Map();
     for (const list of Object.values(all)) for (const [t] of list) counts.set(t, (counts.get(t) ?? 0) + 1);
     const summary = [...counts].sort((a, b) => b[1] - a[1]).slice(0, SUMMARY);
     this.#summaries.set(dir, summary);
-    if (this.#cacheDir && this.#persist) await this.#save(this.#summaryFile(dir), { tags: summary });
+    if (this.#cacheDir && this.#persist) await this.#save(this.#summaryFile(dir), { dir, tags: summary });
   }
 
   /** A tagged folder's most common tags, [[tag, count]] (empty if it wasn't tagged). */
   async summary(dir) {
     if (!this.#summaries.has(dir)) {
       const file = this.#summaryFile(dir);
-      this.#summaries.set(dir, file ? (await Deno.readTextFile(file).then(JSON.parse).catch(() => ({}))).tags ?? [] : []);
+      const kept = file ? await Deno.readTextFile(file).then(JSON.parse).catch(() => ({})) : {};
+      this.#summaries.set(dir, kept?.dir === undefined || kept.dir === dir ? kept?.tags ?? [] : []); // (another folder's, its name's hash the same: not this one's)
     }
     return this.#summaries.get(dir);
   }
@@ -244,7 +259,7 @@ export class Tagging {
    * document's how much better it fits than text about nothing.
    */
   async search(dir, text, kinds = { pictures: true, documents: false }) {
-    const store = await this.#load(`folder ${dir}`, this.#folderFile(dir));
+    const store = await this.#loadFolder(dir);
     const items = Object.entries(store.items ?? {});
     const dot = (a, b) => {
       let d = 0;
@@ -326,6 +341,23 @@ export class Tagging {
     return this.#memory.get(key);
   }
 
+  // A folder's embeddings ({dir, items}). Its file is named by a short hash of its path: one that
+  // says it's another folder's (the same hash) isn't read as this one's. Only the last few
+  // folders' stay in memory (those kept in files: incognito's are only here).
+  async #loadFolder(dir) {
+    const key = `folder ${dir}`, file = this.#folderFile(dir);
+    let store = await this.#load(key, file);
+    if (store.dir !== undefined && store.dir !== dir) this.#memory.set(key, store = {});
+    store.dir = dir;
+    store.items ??= {};
+    this.#memory.delete(key), this.#memory.set(key, store); // (the last used, last)
+    if (file && this.#persist) {
+      const folders = [...this.#memory.keys()].filter((k) => k.startsWith("folder "));
+      for (const old of folders.slice(0, Math.max(0, folders.length - FOLDERS_KEPT))) this.#memory.delete(old);
+    }
+    return store;
+  }
+
   async #save(file, data) {
     if (!file || !this.#persist) return;
     await Deno.mkdir(dirname(file), { recursive: true });
@@ -339,7 +371,8 @@ export class Tagging {
 const sig = (f) => `${f.size} ${f.mtime}`;
 
 const decode = (b64) => {
-  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const text = atob(b64), bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
   return new Float32Array(bytes.buffer);
 };
 
@@ -407,7 +440,8 @@ class Helper {
       if (res.error) throw new Error(res.error);
       return res;
     } finally {
-      if (!this.#pending.size) this.#idle = setTimeout(() => this.#stop(), IDLE);
+      // (Two answered together each set it: the first's timer, never cleared, stopped the helper mid-request.)
+      if (!this.#pending.size) clearTimeout(this.#idle), (this.#idle = setTimeout(() => this.#stop(), IDLE));
     }
   }
 

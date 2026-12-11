@@ -54,10 +54,11 @@ import { Recipes } from "../recipes/store.js";
 import { downloadDir, reportsDir } from "./browserdownloads.js";
 import { gioInfo, mount } from "./locate.js";
 
-export const LINK_PORT = Number(Deno.env.get("PHIL_LINK_PORT")) || 47210; // (PHIL_LINK_PORT: another, for testing)
+const LINK_PORT = Number(Deno.env.get("PHIL_LINK_PORT")) || 47210; // (PHIL_LINK_PORT: another, for testing)
 const ONLINE_MS = 7 * 60_000; // a check-in within this: in reach (they come every five minutes)
 const PAIR_MS = 10 * 60_000; // "Add a phone…" open this long at most
 const MAX_TRIES = 5; // wrong codes before pairing ends
+const TEXT_MAX = 64 * 1024 * 1024; // a text file saved from the app's editor, at most (its JSON, held in memory)
 const enc = new TextEncoder();
 
 /**
@@ -166,12 +167,15 @@ export function createLink({ configDir, broadcast, thumbs, list, summary: summar
   async function publish() {
     const name = await hostname();
     if (stopped || !server) return;
-    await new Deno.Command("pkill", { args: ["-f", "^(/usr/bin/)?avahi-publish-service -s phil on "], stdin: "null", stdout: "null", stderr: "null" }).output().catch(() => {});
+    // (This port's only: an engine on another, PHIL_LINK_PORT's, has its own, and each took the other's every minute.)
+    await new Deno.Command("pkill", { args: ["-f", `^(/usr/bin/)?avahi-publish-service -s phil on .* _phil\\._tcp ${LINK_PORT} `], stdin: "null", stdout: "null", stderr: "null" }).output().catch(() => {});
+    const addresses = await addressesHere();
+    if (stopped || !server) return; // (stopped meanwhile: none left announcing a port that's gone)
     try {
       const mine = avahi = new Deno.Command("avahi-publish-service", {
         // (a=: its IPv4 addresses: an older Android finds it at its IPv6 link-local address,
         // which it can't use, and takes one of these instead)
-        args: ["-s", `phil on ${name}`, "_phil._tcp", String(LINK_PORT), `fp=${fingerprint.slice(0, 16)}`, "v=1", `a=${(await addressesHere()).join(",")}`],
+        args: ["-s", `phil on ${name}`, "_phil._tcp", String(LINK_PORT), `fp=${fingerprint.slice(0, 16)}`, "v=1", `a=${addresses.join(",")}`],
         stdin: "null", stdout: "null", stderr: "null",
       }).spawn();
       mine.status.then(() => {
@@ -209,9 +213,9 @@ export function createLink({ configDir, broadcast, thumbs, list, summary: summar
         if (!await appVersion()) return text(404, "No app here");
         return serveFile(req, apk, { "content-type": "application/vnd.android.package-archive" });
       case "POST /link/hello":
-        return json(await hello(phone, await req.json(), remote));
+        return json(await hello(phone, await smallJson(req), remote));
       case "POST /link/camera": { // {camera: {port, path, user, password} or null, addresses}: the phone as a camera, on or off
-        const body = await req.json();
+        const body = await smallJson(req);
         if (Array.isArray(body.addresses)) phone.addresses = body.addresses.filter((a) => typeof a === "string" && /^[\d.]+$/.test(a)).slice(0, 8);
         phone.remote = remote;
         await save();
@@ -246,7 +250,7 @@ export function createLink({ configDir, broadcast, thumbs, list, summary: summar
       case "GET /m/cam/stream": // ?id=&profile=&mode=: one's live video, as camview's page has it (live.js)
         return await live.stream(req, url.searchParams.get("id"), url.searchParams.get("profile"), url.searchParams.get("mode") ?? "copy");
       case "POST /m/api/ptz": // its pan, tilt and zoom; saved positions (live.ptz)
-        return json(await live.ptz(await req.json()));
+        return json(await live.ptz(await smallJson(req)));
       case "GET /m/api/presets":
         return json({ presets: await live.presets(url.searchParams.get("id") ?? "") });
       case "GET /m/api/transfers": // ?since=: the copies to this phone under way (answered when they change, or in a while)
@@ -264,7 +268,7 @@ export function createLink({ configDir, broadcast, thumbs, list, summary: summar
       case "GET /m/api/text": // a text file, for the app's editor (as textedit reads it: engine/files.js)
         return json(await readText(pathParam(url)));
       case "PUT /m/api/text": { // {path, text, mtime, encoding, bom, force}: saved (as textedit saves it; never as root)
-        const body = await req.json();
+        const body = await smallJson(req, TEXT_MAX);
         return json(await writeText({ ...body, path: normalize(String(body.path ?? "")), sudo: undefined }, { root: false }));
       }
       case "POST /m/api/upload": // the light phil's: into the folder shown
@@ -582,24 +586,36 @@ export function createLink({ configDir, broadcast, thumbs, list, summary: summar
 
   // Received from the phone into `dir`, under its own name (one there already:
   // "name (2).ext"), as a .part file first; in the Transfers list meanwhile.
+  const receiving = new Set(); // where files being received will be (their names taken)
   async function receive(req, dir, name, phone) {
     if (!req.body) throw httpError(400, "Nothing sent");
     dir = normalize(dir);
     if (!(await Deno.stat(dir).then((s) => s.isDirectory, () => false))) throw httpError(404, `No folder ${dir}`);
-    const safe = String(name ?? "").replace(/[/\0]/g, "_").replace(/^\.+/, "").trim().slice(0, 200) || "file";
-    const target = await freeName(join(dir, safe));
+    const safe = clipName(String(name ?? "").replace(/[/\0]/g, "_").replace(/^\.+/, "").trim().slice(0, 200)) || "file";
+    // (Two of one name sent together: the second is "name (2)", not refused for the first's .part being there.)
+    let target;
+    do target = await freeName(join(dir, safe), receiving); while (receiving.has(target));
+    receiving.add(target);
     const part = join(dir, `.${basename(target)}.part`);
     const total = Number(new URL(req.url).searchParams.get("size")) || Number(req.headers.get("content-length")) || null;
     const id = crypto.randomUUID(), started = Date.now();
     const reportFile = join(reportsDir(), `${id}.json`);
     let bytes = 0, reported = 0;
+    // (Written aside, then put in place: read half written it was no report. One after another: the last done before it's removed.)
+    let reporting = Promise.resolve();
     const report = () =>
-      Deno.writeTextFile(reportFile, JSON.stringify({
-        id, app: phone.name, name: basename(target), target, path: part, bytes, total, percent: total ? (bytes / total) * 100 : null,
-        speed: bytes / Math.max(0.001, (Date.now() - started) / 1000), state: "receiving", started, pid: Deno.pid,
-      })).catch(() => {});
+      (reporting = reporting.then(async () => {
+        await Deno.writeTextFile(`${reportFile}.tmp`, JSON.stringify({
+          id, app: phone.name, name: basename(target), target, path: part, bytes, total, percent: total ? (bytes / total) * 100 : null,
+          speed: bytes / Math.max(0.001, (Date.now() - started) / 1000), state: "receiving", started, pid: Deno.pid,
+        }));
+        await Deno.rename(`${reportFile}.tmp`, reportFile);
+      }).catch(() => {}));
     await Deno.mkdir(reportsDir(), { recursive: true, mode: 0o700 }).catch(() => {});
-    const file = await Deno.open(part, { write: true, createNew: true });
+    const file = await Deno.open(part, { write: true, createNew: true }).catch((err) => {
+      receiving.delete(target);
+      throw err;
+    });
     try {
       await req.body.pipeThrough(new TransformStream({
         transform(chunk, out) {
@@ -616,6 +632,8 @@ export function createLink({ configDir, broadcast, thumbs, list, summary: summar
       await Deno.remove(part).catch(() => {});
       throw httpError(500, `It didn't all come: ${err.message}`);
     } finally {
+      receiving.delete(target);
+      await reporting;
       await Deno.remove(reportFile).catch(() => {});
     }
   }
@@ -632,7 +650,7 @@ export function createLink({ configDir, broadcast, thumbs, list, summary: summar
     return text(404, "No thumbnail");
   }
 
-  return { start, stop, list: phonesList, pairStart, pairStop, open, rename, forget, mountNames, transferProgress, status: () => ({ listening: !!server, problem }) };
+  return { start, stop, list: phonesList, pairStart, pairStop, open, rename, forget, mountNames, transferProgress };
 }
 
 // ---------------------------------------------------------------- the app's light phil
@@ -709,13 +727,22 @@ function pathParam(url, key = "path") {
 
 // ---------------------------------------------------------------- helpers
 
-async function freeName(path) {
+async function freeName(path, reserved = new Set()) {
   const dir = dirname(path), name = basename(path);
   const dot = name.lastIndexOf(".") > 0 ? name.lastIndexOf(".") : name.length;
   const taken = (p) => Deno.lstat(p).then(() => true, () => false);
   let out = path;
-  for (let n = 2; await taken(out) || await taken(join(dir, `.${basename(out)}.part`)); n++) out = join(dir, `${name.slice(0, dot)} (${n})${name.slice(dot)}`);
+  for (let n = 2; reserved.has(out) || await taken(out) || await taken(join(dir, `.${basename(out)}.part`)); n++) out = join(dir, `${name.slice(0, dot)} (${n})${name.slice(dot)}`);
   return out;
+}
+
+// A name short enough for its ".name (2).ext.part" too (a file's name: 255 bytes at most, and 200
+// letters can be 800), its extension kept.
+function clipName(name, max = 230) {
+  const dot = name.lastIndexOf(".") > 0 && name.length - name.lastIndexOf(".") <= 16 ? name.lastIndexOf(".") : name.length;
+  const stem = [...name.slice(0, dot)], ext = name.slice(dot);
+  while (stem.length > 1 && enc.encode(stem.join("") + ext).length > max) stem.pop();
+  return stem.join("") + ext;
 }
 
 const attachment = (name) => `attachment; filename="${name.replace(/["\\\r\n]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}`;

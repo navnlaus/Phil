@@ -112,6 +112,18 @@ export async function gioInfo(url) {
 
 // ---------------------------------------------------------------- web addresses
 
+// Earlier engines' folders of them (/tmp is often memory, and nothing else removes them): those
+// nothing's been put in for a day go, when this engine makes its own.
+let swept = false;
+async function sweep(mine) {
+  for await (const e of Deno.readDir("/tmp")) {
+    const old = join("/tmp", e.name);
+    if (!e.isDirectory || !e.name.startsWith("phil-download-") || old === mine) continue;
+    const st = await Deno.lstat(old).catch(() => null);
+    if (st?.isDirectory && Date.now() - (st.mtime?.getTime() ?? Date.now()) > 24 * 3600_000) await Deno.remove(old, { recursive: true }).catch(() => {});
+  }
+}
+
 // Downloaded into this engine's folder in /tmp (/tmp/phil-download-XXXXXX: made new
 // by the first, only this user's), under its own name (one there already: "name
 // (2).ext"), into a .part file first; in the Transfers list (a report:
@@ -132,6 +144,7 @@ async function download(url, incognito) {
     downloads = null;
     throw err;
   }));
+  if (!swept) (swept = true), sweep(dir).catch(() => {});
   const name = fileName(res);
   const dot = name.lastIndexOf(".") > 0 ? name.lastIndexOf(".") : name.length;
   let path = join(dir, name);
@@ -143,11 +156,16 @@ async function download(url, incognito) {
   const id = crypto.randomUUID(), started = Date.now();
   const reportFile = join(reportsDir(), `${id}.json`);
   let bytes = 0, reported = 0;
+  // (Written aside, then put in place: read half written it was no report. One after another: the last done before it's removed.)
+  let reporting = Promise.resolve();
   const report = () =>
-    Deno.writeTextFile(reportFile, JSON.stringify({
-      id, app: "phil", name: path.split("/").pop(), target: path, path: part, bytes, total, percent: total ? (bytes / total) * 100 : null,
-      speed: bytes / Math.max(0.001, (Date.now() - started) / 1000), state: "downloading", started, pid: Deno.pid, incognito,
-    })).catch(() => {});
+    (reporting = reporting.then(async () => {
+      await Deno.writeTextFile(`${reportFile}.tmp`, JSON.stringify({
+        id, app: "phil", name: path.split("/").pop(), target: path, path: part, bytes, total, percent: total ? (bytes / total) * 100 : null,
+        speed: bytes / Math.max(0.001, (Date.now() - started) / 1000), state: "downloading", started, pid: Deno.pid, incognito,
+      }));
+      await Deno.rename(`${reportFile}.tmp`, reportFile);
+    }).catch(() => {}));
   await Deno.mkdir(reportsDir(), { recursive: true, mode: 0o700 }).catch(() => {});
   const file = await Deno.open(part, { write: true, createNew: true });
   try {
@@ -164,6 +182,7 @@ async function download(url, incognito) {
     await Deno.remove(part).catch(() => {});
     throw new Error(`The download stopped: ${err.message}`);
   } finally {
+    await reporting;
     await Deno.remove(reportFile).catch(() => {});
   }
 }

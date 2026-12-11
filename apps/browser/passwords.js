@@ -18,7 +18,16 @@ async function secretTool(args, input = null) {
 }
 
 /** The key (the keyring's; made and put there the first time). */
-async function keyOf() {
+// (Asked for once: two first asks at the same moment each made a key, the second's put over the
+// first's in the keyring, what the first sealed never opened again.)
+let asking = null;
+function keyOf() {
+  return (asking ??= findKey().catch((err) => {
+    asking = null;
+    throw err;
+  }));
+}
+async function findKey() {
   if (key) return key;
   let found = await secretTool(["lookup", ...ATTRS]).catch(() => null);
   if (!found) throw Object.assign(new Error("secret-tool isn't installed (libsecret): passwords can't be kept safely"), { status: 501 });

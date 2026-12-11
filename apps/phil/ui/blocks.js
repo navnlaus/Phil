@@ -16,6 +16,7 @@
 import { render } from "/engine/ui/markdown.js";
 
 const OSC = 5379;
+const MOST = 200; // blocks kept (a frame each): the oldest go (a file of thousands of them, cat: as many frames)
 // The theme's colors and fonts, given to a block (it's a page of its own).
 const VARS = ["--bg", "--bg-side", "--bg-raised", "--bg-hover", "--border", "--text", "--text-dim", "--accent", "--accent-bg", "--selection", "--mono", "--good", "--error",
   "--s-comment", "--s-string", "--s-number", "--s-keyword", "--s-literal", "--s-type", "--s-fn", "--s-attr", "--s-variable", "--s-meta", "--s-heading"];
@@ -110,8 +111,18 @@ export class Blocks {
     this.wire(doc, block, spec.base);
     frame.classList.remove("measuring");
     this.list.push(block);
+    while (this.list.length > MOST) this.list[0].marker.dispose();
     this.place();
     return true;
+  }
+
+  // The theme's colors changed: the blocks there get them (each a page of its own, with its own).
+  retheme() {
+    const css = getComputedStyle(document.documentElement);
+    for (const b of this.list) {
+      const root = b.frame.contentDocument?.documentElement;
+      if (root) for (const v of VARS) root.style.setProperty(v, css.getPropertyValue(v).trim());
+    }
   }
 
   // Each where its rows are now (or hidden: scrolled away, a full-screen program's screen).
@@ -155,7 +166,7 @@ export class Blocks {
         if (to) this.term.scrollToLine(block.marker.line + Math.floor(to.getBoundingClientRect().top / this.cell().h));
       } else if (/^(https?|mailto):/i.test(href)) this.openLink({ url: href });
       else if (base && !/^[a-z][\w+.-]*:/i.test(href)) {
-        this.openLink({ path: decodeURIComponent(new URL(href.split("#")[0], `file://${base}/`).pathname) });
+        this.openLink({ path: decodeURIComponent(new URL(href.split("#")[0], `file://${base.split("/").map(encodeURIComponent).join("/")}/`).pathname) });
       }
     });
     doc.addEventListener("mouseup", () => {

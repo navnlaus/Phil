@@ -2,7 +2,6 @@
 // panel's shells. Runs in the engine's server worker (engine/server.js).
 import { basename, dirname, join, normalize } from "@std/path";
 import { httpError, json, serveFile, text } from "../../engine/http.js";
-import { imagePreview } from "../../engine/media.js";
 import { currentTheme, themeNames, themesDir } from "../../engine/themes.js";
 import { FolderSummaries, makeSummary } from "./folders.js";
 import { createTerms } from "./terms.js";
@@ -438,8 +437,6 @@ export function createServer({ profile, controlSocket, restart }) {
         return serveFile(req, requirePath(path), { "content-security-policy": "sandbox" });
       case "GET /api/is-text": // opening a file: run it in the terminal? in the text editor?
         return json({ run: await runCommand(requirePath(path)), text: await isTextFile(path) });
-      case "GET /preview":
-        return imagePreview(requirePath(path), url.searchParams.get("size") ?? "2560");
       case "POST /api/open":
         return openExternal(await req.json(), config.incognito);
       case "POST /api/delete": {
@@ -620,6 +617,8 @@ export function createServer({ profile, controlSocket, restart }) {
         await addTagsToLists(body.paths ?? [], tags);
         return json({ ok: true, tags });
       }
+      case "POST /api/thumbs-retry": // {dir}: its files no thumbnail could be made of are tried again when next asked for (F5)
+        return json({ retried: await thumbs.retry(requirePath((await req.json()).dir)) });
       case "POST /api/run-hook": { // Properties' "Run now"
         const { path, command } = await req.json();
         return json(await runHook(requirePath(path), String(command ?? "")));
@@ -745,6 +744,8 @@ export function createServer({ profile, controlSocket, restart }) {
       const counts = byHand.get(dirname(p)) ?? byHand.set(dirname(p), new Map()).get(dirname(p));
       for (const t of m.tags) counts.set(t, (counts.get(t) ?? 0) + 1);
     }
+    // (Its folders' tags found, asked for together: one after another, a folder of many thousand folders waited on each.)
+    const found = new Map(await mapLimit(entries.filter((e) => e.kind === "dir"), 64, async (e) => [e.path, await tagging.summary(e.path)]));
     for (const e of entries) {
       if (meta[e.path]?.onChange) e.onChange = meta[e.path].onChange;
       if (meta[e.path]?.description) e.description = meta[e.path].description;
@@ -758,7 +759,7 @@ export function createServer({ profile, controlSocket, restart }) {
       }
       if (meta[e.path]?.tags?.length) e.tags = meta[e.path].tags; // given by hand
       if (e.kind === "dir") { // its most common tags, for its tile: found when it was last tagged, and given by hand
-        const counts = new Map(await tagging.summary(e.path));
+        const counts = new Map(found.get(e.path));
         for (const [t, n] of byHand.get(e.path) ?? []) counts.set(t, Math.max(counts.get(t) ?? 0, n));
         if (counts.size) e.folderTags = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 12);
       }
@@ -783,6 +784,7 @@ export function createServer({ profile, controlSocket, restart }) {
     const dirStat = lookups ? await Deno.stat(dir).catch(() => null) : null;
     const counted = lookups && await countsTotals(dir);
     const previews = !lookups || await previewsOn(dir);
+    const known = counted ? totals.inFolder(dirname(join(dir, "x"))) : null; // its folders' totals, asked once (not a question each)
     const mountPoints = []; // subfolders on another file system: drives mounted there
     const entries = await mapLimit(dirents, 64, async (d) => {
       const path = join(dir, d.name);
@@ -808,7 +810,7 @@ export function createServer({ profile, controlSocket, restart }) {
       if (stat && (kind === "image" || kind === "video" || kind === "audio" || kind === "pdf")) entry.thumb = previews ? await thumbs.lookup(path, stat) : false; // (false: none, nothing asked)
       if (stat && kind === "audio") entry.audio = await audioInfo.lookup(path, stat); // its title and artist, if read (null: asked with its thumbnail)
       if (kind === "dir" && !d.isSymlink && dirStat && stat.dev !== dirStat.dev) mountPoints.push(entry);
-      else if (kind === "dir") entry.total = counted ? await totals.get(path, entry.mtime) : null; // { bytes, stale } or null; the page asks for stale ones
+      else if (kind === "dir") entry.total = known?.has(path) ? { bytes: known.get(path).bytes, stale: known.get(path).mtime !== entry.mtime } : null; // { bytes, stale } or null; the page asks for stale ones
       if (kind === "dir") entry.summary = await folders.get(path);
       // A drive without previews: its folders' faces without them. One made so, with them again: made again.
       if (entry.summary && !previews) entry.summary = { ...entry.summary, previews: [] };
@@ -928,8 +930,11 @@ export function createServer({ profile, controlSocket, restart }) {
         });
       }
       for (const path of msg.cancel ?? []) pending.get(path)?.abort();
+      // (One cancelled and asked for again before it has let go, a big folder's summary still reading
+      // it: asked anew, not left out as under way. It was never answered: its tile's spinner stayed.)
+      const underWay = (path) => pending.has(path) && !pending.get(path).signal.aborted;
       for (const path of msg.want ?? []) {
-        if (pending.has(path)) continue;
+        if (underWay(path)) continue;
         if (mediaKind(path) === "file") { // other files: the start of their text, if they're text (documents: converted)
           const ctrl = new AbortController();
           pending.set(path, ctrl);
@@ -951,16 +956,16 @@ export function createServer({ profile, controlSocket, restart }) {
             if (!song) console.error(`phil: ${err.message}`); // (a song without cover art: no thumbnail, as ever)
             send(await withAudio({ path, url: false }));
           })
-          .finally(() => pending.delete(path));
+          .finally(() => pending.get(path) === ctrl && pending.delete(path));
       }
       for (const path of msg.folders ?? []) {
-        if (pending.has(path)) continue;
+        if (underWay(path)) continue;
         const ctrl = new AbortController();
         pending.set(path, ctrl);
         summarize(path, msg.sort, ctrl.signal)
           .then((summary) => send({ folder: path, summary }))
           .catch(() => ctrl.signal.aborted || send({ folder: path, summary: null }))
-          .finally(() => pending.delete(path));
+          .finally(() => pending.get(path) === ctrl && pending.delete(path));
       }
     };
     sockets.add(socket);
@@ -1040,7 +1045,8 @@ export function createServer({ profile, controlSocket, restart }) {
     const subfolders = [];
     try {
       for await (const d of Deno.readDir(dir)) {
-        if (d.name.startsWith(".") || subfolders.length >= 2000) continue;
+        if (subfolders.length >= 2000) break; // (enough: the rest of a huge folder isn't read for nothing)
+        if (d.name.startsWith(".")) continue;
         const path = join(dir, d.name);
         if (d.isDirectory || (d.isSymlink && await isDir(path))) subfolders.push(path);
       }
@@ -1180,6 +1186,12 @@ export function createServer({ profile, controlSocket, restart }) {
     // overtake its key sequence + Enter and end up executed as a command.
     let queue = Promise.resolve();
     socket.onmessage = (e) => {
+      // ({ack: bytes}: how much of the output its page has gone through, for its host, which holds
+      // the rest back meanwhile. At once, not behind a {cd} that's taking its time.)
+      if (typeof e.data === "string" && e.data.startsWith('{"ack":')) {
+        const { ack } = JSON.parse(e.data);
+        return void (typeof ack === "number" && host.send({ ack }));
+      }
       queue = queue.then(async () => {
         if (typeof e.data !== "string") return host.write(new Uint8Array(e.data));
         const { resize, cd, host: remote, background, line } = JSON.parse(e.data);
@@ -1274,8 +1286,6 @@ export function createServer({ profile, controlSocket, restart }) {
     return !await onUsb(path);
   }
 
-  const ENGINE_SETTINGS = ENGINE_KEYS;
-
   async function readSettings() {
     try {
       const settings = JSON.parse(await Deno.readTextFile(config.settingsFile));
@@ -1297,7 +1307,7 @@ export function createServer({ profile, controlSocket, restart }) {
     delete settings.theme;
     // (The file's, whatever the page sent: it sends all it had when it loaded, and WebGPU turned off
     // in the browser's settings since was turned on again by the next zoom or sort in a window opened before.)
-    for (const key of ENGINE_SETTINGS) {
+    for (const key of ENGINE_KEYS) {
       if (key in now) settings[key] = now[key];
       else delete settings[key];
     }
@@ -1835,7 +1845,6 @@ async function isDir(path) {
   }
 }
 
-// Full-size preview for formats the webview can't decode itself (HEIC, TIFF, ...).
 // Permanent delete (Shift+Delete). Folders go recursively; symlinks are
 // removed themselves, never what they point to.
 // Deleting: a folder with a lot in it (counted first, find) goes with rm -rv,

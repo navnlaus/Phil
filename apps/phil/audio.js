@@ -102,8 +102,10 @@ export async function readCover(path) {
   const info = await readAudio(path);
   if (!info.cover) return null;
   const png = info.cover.codec === "png";
+  // As it is when it's a PNG or a JPEG; another kind (WebP, BMP...) made a JPEG (copied, it was called one and wasn't).
+  const as = png || info.cover.codec === "mjpeg" ? ["-c", "copy"] : ["-frames:v", "1", "-c:v", "mjpeg", "-q:v", "2"];
   const out = await new Deno.Command("ffmpeg", {
-    args: ["-v", "error", "-i", path, "-an", "-map", "0:v:0", "-c", "copy", "-f", png ? "image2pipe" : "mjpeg", "-"],
+    args: ["-v", "error", "-i", path, "-an", "-map", "0:v:0", ...as, "-f", png ? "image2pipe" : "mjpeg", "-"],
     stdin: "null", stdout: "piped", stderr: "null", signal: AbortSignal.timeout(PROBE_MS),
   }).output();
   return out.success && out.stdout.length ? { bytes: out.stdout, type: png ? "image/png" : "image/jpeg" } : null;

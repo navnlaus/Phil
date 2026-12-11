@@ -130,10 +130,13 @@ final class Cams {
     // page letting go (the pipe closed) stops it.
     private static InputStream play(String id, Rtsp rtsp) {
         Pipe pipe = new Pipe();
+        // (Let go before anything was written, a camera with no key frame yet: its thread and
+        // connection would go on, the next write being what notices.)
+        pipe.onClose = () -> new Thread(rtsp::close, "camera " + id + " closing").start();
         Thread t = new Thread(() -> {
             try {
                 rtsp.play(pipe.sink());
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException | OutOfMemoryError e) { // (what a camera says that isn't RTSP, or H.264: uncaught here, the app's gone)
                 if (pipe.written == 0 && !pipe.closed) directFailed.put(id, System.currentTimeMillis());
             } finally {
                 rtsp.close();
@@ -155,6 +158,7 @@ final class Cams {
         private boolean ended;
         volatile boolean closed;
         volatile long written;
+        volatile Runnable onClose;
 
         OutputStream sink() {
             return new OutputStream() {
@@ -213,10 +217,13 @@ final class Cams {
         }
 
         @Override public synchronized void close() {
+            boolean first = !closed;
             closed = true;
             chunks.clear();
             head = null;
             notifyAll();
+            Runnable r = onClose;
+            if (first && r != null) r.run();
         }
     }
 }

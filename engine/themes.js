@@ -12,7 +12,7 @@
 // copies that haven't been edited follow new builds: .builtin.json remembers
 // what was copied. Until then, or for a file not there, the built-in one is
 // served.
-import { join } from "@std/path";
+import { join, toFileUrl } from "@std/path";
 import { staticFile, text } from "./http.js";
 
 const BUILTIN = new URL("../themes/", import.meta.url);
@@ -115,7 +115,7 @@ export async function themeNames() {
 export async function themeFile(name) {
   if (name === "current.css") name = `${await currentTheme()}.css`;
   if (!/^[\w-]+\.css$/.test(name)) return text(404, "Not found");
-  const res = await staticFile(new URL(`file://${encodeURI(themesDir())}/`), name);
+  const res = await staticFile(toFileUrl(`${themesDir()}/`), name); // (a # or ? in its path: the folder's, not an address's)
   return res.ok ? res : await staticFile(BUILTIN, name);
 }
 
@@ -139,6 +139,7 @@ export function themeEvents() {
 async function watch(dir, matters) {
   let timer = null;
   const paths = new Set(); // since the last time pages were told
+  await Deno.mkdir(dir, { recursive: true }).catch(() => {}); // (not there yet: never watched, themes put there later not followed)
   try {
     for await (const event of Deno.watchFs(dir, { recursive: false })) {
       if (event.kind === "access") continue;

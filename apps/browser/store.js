@@ -159,8 +159,9 @@ export class BrowserStore {
     const now = Date.now();
     this.db.transaction(() => {
       // (The same page again within a minute, a reload: not another visit.)
-      const last = this.db.get("SELECT visited FROM visits WHERE url = ? ORDER BY visited DESC LIMIT 1", url);
-      if (!last || now - last.visited > 60_000) this.db.run("INSERT INTO visits VALUES (?, ?, ?)", url, title || null, now);
+      // (By md5(url), as its index is: by url, a page never visited could be looked for through every visit.)
+      const last = this.db.get("SELECT max(visited) AS visited FROM visits WHERE md5(url) = md5(?)", url);
+      if (!last?.visited || now - last.visited > 60_000) this.db.run("INSERT INTO visits VALUES (?, ?, ?)", url, title || null, now);
       this.db.run(`INSERT INTO pages VALUES (?, ?, 1, ?, ?) ON CONFLICT ((md5(url))) DO UPDATE SET
         title = coalesce(excluded.title, pages.title), visits = pages.visits + 1, typed = pages.typed + excluded.typed, last = excluded.last`, url, title || null, typed ? 1 : 0, now);
     });
@@ -169,8 +170,8 @@ export class BrowserStore {
   /** A page's title, once it has one (it comes after its address). */
   title(url, title) {
     if (!title) return;
-    this.db.run("UPDATE pages SET title = ? WHERE url = ?", title, url);
-    this.db.run("UPDATE visits SET title = ? WHERE url = ? AND visited = (SELECT max(visited) FROM visits WHERE url = ?)", title, url, url);
+    this.db.run("UPDATE pages SET title = ? WHERE md5(url) = md5(?)", title, url);
+    this.db.run("UPDATE visits SET title = ? WHERE md5(url) = md5(?) AND visited = (SELECT max(visited) FROM visits WHERE md5(url) = md5(?))", title, url, url);
   }
 
   /** Visits, the newest first: `q` in their address or title; before `before` (ms). */
@@ -185,11 +186,11 @@ export class BrowserStore {
 
   forget({ url = null, since = null } = {}) {
     if (url) {
-      this.db.run("DELETE FROM visits WHERE url = ?", url);
-      this.db.run("DELETE FROM pages WHERE url = ?", url);
+      this.db.run("DELETE FROM visits WHERE md5(url) = md5(?)", url);
+      this.db.run("DELETE FROM pages WHERE md5(url) = md5(?)", url);
     } else if (since !== null) {
       this.db.run("DELETE FROM visits WHERE visited >= ?", since);
-      this.db.run("DELETE FROM pages WHERE url NOT IN (SELECT DISTINCT url FROM visits)");
+      this.db.run("DELETE FROM pages p WHERE NOT EXISTS (SELECT 1 FROM visits v WHERE md5(v.url) = md5(p.url))");
     }
   }
 
@@ -206,10 +207,6 @@ export class BrowserStore {
     return rows.sort((a, b) => score(b) - score(a)).slice(0, limit).map(({ url, title }) => ({ url, title }));
   }
 
-  /** The most visited pages (a new tab's). */
-  topSites(limit = 12) {
-    return this.db.all("SELECT url, title FROM pages WHERE visits > 1 OR typed > 0 ORDER BY visits + typed * 4 DESC, last DESC LIMIT ?", limit);
-  }
 
   // ---------------------------------------------------------------- bookmarks
 
@@ -218,9 +215,6 @@ export class BrowserStore {
     return this.db.all("SELECT id, parent, folder, title, url, position FROM bookmarks ORDER BY parent NULLS FIRST, position, id");
   }
 
-  bookmarked(url) {
-    return this.db.get("SELECT id, parent, title FROM bookmarks WHERE url = ? AND NOT folder LIMIT 1", url) ?? null;
-  }
 
   addBookmark({ parent = BAR, title = "", url = null, folder = false }) {
     if (!folder && !url) throw new Error("a bookmark needs an address");
@@ -313,10 +307,6 @@ export class BrowserStore {
     return this.db.all("SELECT * FROM playlist WHERE day = ? ORDER BY added DESC", day);
   }
 
-  /** `video` watched (its page visited), wherever it's in the playlist. */
-  watched(video) {
-    this.db.run("UPDATE playlist SET watched = ? WHERE video = ? AND watched IS NULL", Date.now(), video);
-  }
 
   /** `video` marked watched (`on`) or not, wherever it's in the playlist. */
   setWatched(video, on) {
@@ -345,10 +335,6 @@ export class BrowserStore {
     else this.db.run("DELETE FROM unblocked WHERE host = ?", host);
   }
 
-  /** Where `video` was left (s; 0 or null: from its start), wherever it's in the playlist. */
-  setPosition(video, at) {
-    this.db.run("UPDATE playlist SET position = ? WHERE video = ?", at > 0 ? at : null, video);
-  }
 
   /** The latest videos added not watched yet (each once, however many days it's on). */
   unwatched(limit = 3) {
@@ -426,8 +412,9 @@ export class BrowserStore {
 
   /** A window's tabs ([{url, title}]) and which it's on, kept to be opened again. */
   // (`ai`: its AI page's, {model, context, open}, or null.)
-  saveSession(window, tabs, here, ai = null) {
-    this.db.run("INSERT INTO sessions (win, tabs, here, updated, ai) VALUES (?, ?, ?, ?, ?) ON CONFLICT (win) DO UPDATE SET tabs = excluded.tabs, here = excluded.here, updated = excluded.updated, ai = excluded.ai",
+  // (`ai` undefined: its tabs only, the AI page's left as it's kept: megabytes, not written again for a tab's title.)
+  saveSession(window, tabs, here, ai) {
+    this.db.run(`INSERT INTO sessions (win, tabs, here, updated, ai) VALUES (?, ?, ?, ?, ?) ON CONFLICT (win) DO UPDATE SET tabs = excluded.tabs, here = excluded.here, updated = excluded.updated${ai === undefined ? "" : ", ai = excluded.ai"}`,
       window, JSON.stringify(tabs), here, Date.now(), ai ? JSON.stringify(ai) : null);
   }
 
@@ -456,11 +443,13 @@ export class BrowserStore {
     let added = 0, pages = 0;
     this.db.transaction(() => {
       const known = new Set(this.db.all("SELECT url FROM bookmarks WHERE url IS NOT NULL").map((r) => r.url));
+      // (A folder that's here from the last time: that one, not another of its name beside it, empty.)
+      const folder = (parent, title) => this.db.get("SELECT id FROM bookmarks WHERE parent = ? AND folder AND title = ? ORDER BY id LIMIT 1", parent, title ?? "")?.id
+        ?? this.addBookmark({ parent, title: title ?? "", folder: true });
       const put = (nodes, parent) => {
         for (const n of nodes) {
           if (n.folder) {
-            const id = this.addBookmark({ parent, title: n.title, folder: true });
-            put(n.children ?? [], id);
+            put(n.children ?? [], folder(parent, n.title));
           } else if (n.url && !known.has(n.url)) {
             this.addBookmark({ parent, title: n.title, url: n.url });
             known.add(n.url);
@@ -471,31 +460,26 @@ export class BrowserStore {
       for (const root of bookmarks) {
         // The other browser's bar onto this one's; its others in a folder named after it.
         if (root.bar) put(root.children ?? [], BAR);
-        else if (root.children?.length) put(root.children, this.addBookmark({ parent: OTHER, title: `${from}: ${root.title}`, folder: true }));
+        else if (root.children?.length) put(root.children, folder(OTHER, `${from}: ${root.title}`));
       }
-      // The pages in one go: from JSON of them (a file, as it was for DuckDB).
+      // The pages in one go: from JSON of them. Taken in again (Settings' Import, the Bookmarks
+      // page's): what's new only; a page's counts the greater, not added once more, its visits
+      // those not here yet (each was there twice, its page twice as visited).
       if (history.length) {
-        const file = Deno.makeTempFileSync({ prefix: "phil-browser-import-", suffix: ".json" });
-        try {
-          const seen = new Set();
-          const rows = history.filter((p) => p.url && !seen.has(p.url) && seen.add(p.url)).map((p) => ({ url: p.url, title: p.title || null, visits: p.visits ?? 1, typed: p.typed ?? 0, last: p.last ?? 0, times: p.visitTimes ?? [] }));
-          Deno.writeTextFileSync(file, JSON.stringify(rows));
-          const json = Deno.readTextFileSync(file);
-          const source = "json_to_recordset(?::json) AS x(url text, title text, visits integer, typed integer, last bigint, times bigint[])";
-          this.db.run(`INSERT INTO pages SELECT url, title, visits, typed, last FROM ${source} ON CONFLICT ((md5(url))) DO UPDATE SET
-            title = coalesce(pages.title, excluded.title), visits = pages.visits + excluded.visits, typed = pages.typed + excluded.typed, last = greatest(pages.last, excluded.last)`, json);
-          this.db.run(`INSERT INTO visits SELECT url, title, unnest(times) FROM ${source}`, json);
-          pages = rows.length;
-        } finally {
-          Deno.removeSync(file);
-        }
+        const seen = new Set();
+        const rows = history.filter((p) => p.url && !seen.has(p.url) && seen.add(p.url)).map((p) => ({ url: p.url, title: p.title || null, visits: p.visits ?? 1, typed: p.typed ?? 0, last: p.last ?? 0, times: p.visitTimes ?? [] }));
+        const json = JSON.stringify(rows);
+        const source = "json_to_recordset(?::json) AS x(url text, title text, visits integer, typed integer, last bigint, times bigint[])";
+        this.db.run(`INSERT INTO pages SELECT url, title, visits, typed, last FROM ${source} ON CONFLICT ((md5(url))) DO UPDATE SET
+          title = coalesce(pages.title, excluded.title), visits = greatest(pages.visits, excluded.visits), typed = greatest(pages.typed, excluded.typed), last = greatest(pages.last, excluded.last)`, json);
+        this.db.run(`INSERT INTO visits SELECT x.url, x.title, t.visited FROM ${source}, unnest(x.times) AS t(visited)
+          WHERE NOT EXISTS (SELECT 1 FROM visits v WHERE md5(v.url) = md5(x.url) AND v.visited = t.visited)`, json);
+        pages = rows.length;
       }
     });
     return { bookmarks: added, pages };
   }
 
-  /** (DuckDB's log put in its file, once: PostgreSQL's server keeps its own.) */
-  checkpoint() {}
 
   /** Done with: a private one's schema dropped (all of it gone). */
   close() {

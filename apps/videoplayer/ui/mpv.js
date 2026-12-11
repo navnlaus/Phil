@@ -1,6 +1,6 @@
 // The player as mpv, under the page, when the window is salir's and has phil's
 // mpv plugin (native/salir-mpv: <salir-embed kind="mpv">): what the browser
-// can't play (H.264 and AAC in salir's Chromium, HEVC, AVI...) plays, decoded
+// can't play (HEVC, AVI...) plays, decoded
 // on the GPU. MpvVideo stands in for the <video> element: the same properties,
 // methods and events, as app.js uses them, from mpv's properties.
 
@@ -46,6 +46,8 @@ class MpvVideo extends EventTarget {
     this.#el = el;
     this.style = el.style;
     el.addEventListener("message", (e) => this.#heard(e.detail));
+    // (What has an "error" in it comes as the element's "error": a file that ended in one, a command refused.)
+    el.addEventListener("error", (e) => this.#heard(e.detail));
   }
 
   #send(m) {

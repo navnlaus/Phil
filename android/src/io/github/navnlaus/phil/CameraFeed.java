@@ -132,11 +132,16 @@ final class CameraFeed {
         return out;
     }
 
+    private static volatile MediaCodecInfo.VideoCapabilities capabilities; // (asked once: an encoder made each time, three as the camera opened)
+
     private static MediaCodecInfo.VideoCapabilities encoderCapabilities() {
+        MediaCodecInfo.VideoCapabilities known = capabilities;
+        if (known != null) return known;
         try {
             MediaCodec e = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
             MediaCodecInfo.VideoCapabilities v = e.getCodecInfo().getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).getVideoCapabilities();
             e.release();
+            capabilities = v;
             return v;
         } catch (Exception ex) {
             return null;

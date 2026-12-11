@@ -331,7 +331,7 @@ function toggleComment() {
   const { start, end, text, s, e } = selectedLines();
   const ls = text.split("\n");
   const filled = ls.filter((l) => l.trim());
-  const minIndent = Math.min(...filled.map((l) => /^\s*/.exec(l)[0].length));
+  const minIndent = filled.reduce((n, l) => Math.min(n, /^\s*/.exec(l)[0].length), Infinity); // (not Math.min(...): too many arguments for a whole big file's lines)
   let out;
   if (comment.line) {
     const mark = comment.line;
@@ -492,12 +492,20 @@ function closeFind() {
   focusText();
 }
 
+// Lowercase with every character staying as long as it was (İ's is two: every match after
+// one was a place off, and Replace all replaced there).
+function lower(s) {
+  const l = s.toLowerCase();
+  if (l.length === s.length) return l;
+  return [...s].map((c) => (c.toLowerCase().length === c.length ? c.toLowerCase() : c)).join("");
+}
+
 function matches() {
   const q = findInput.value;
   if (!q) return [];
   const caseful = $("#find-case").checked;
-  const hay = caseful ? ta.value : ta.value.toLowerCase();
-  const needle = caseful ? q : q.toLowerCase();
+  const hay = caseful ? ta.value : lower(ta.value);
+  const needle = caseful ? q : lower(q);
   const out = [];
   for (let i = hay.indexOf(needle); i !== -1; i = hay.indexOf(needle, i + needle.length)) out.push(i);
   return out;

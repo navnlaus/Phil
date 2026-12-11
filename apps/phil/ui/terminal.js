@@ -36,7 +36,9 @@ class Shell {
     this.idle = false; // at a prompt with nothing typed since
     this.typedAt = null; // where the cursor was, and what followed it, at the first key typed at this prompt
     this.running = false; // a command was entered and its prompt hasn't come back
-    this.promptRow = null; // buffer line where the current prompt began, if at column 0
+    this.promptMark = null; // the buffer line where the current prompt began, if at column 0 (a marker: it follows the lines' rewrapping)
+    this.following = null; // the folder a follow() asked the shell to go to, till its prompt's back
+    this.wanted = null; // where the view last was (follow)
     this.dropEcho = false; // swallow the newline bash echoes for a silent cd's Enter
     this.hideLine = false; // swallow what the shell echoes up to the end of the line (a command run quietly)
     this.exited = false;
@@ -64,7 +66,8 @@ class Shell {
 
   /** Its shell, started (in `cwd`) if it has none. */
   async ensure(cwd) {
-    await (this.starting ??= this.start(cwd));
+    // (Not started, xterm.js not loaded, say: tried again the next time, not failed for good.)
+    await (this.starting ??= this.start(cwd).catch((err) => ((this.starting = null), Promise.reject(err))));
     if (this.needsShell) {
       this.needsShell = false;
       this.term.reset();
@@ -74,7 +77,7 @@ class Shell {
 
   /** Shell `session` (one in the background) shown in it (the one it showed let go). */
   async attach(session, cwd) {
-    if (!this.starting) return void await (this.starting = this.start(cwd, session));
+    if (!this.starting) return void await (this.starting = this.start(cwd, session).catch((err) => ((this.starting = null), Promise.reject(err))));
     await this.starting;
     if (this.session === session && this.isRunning) return;
     this.letGo();
@@ -102,21 +105,21 @@ class Shell {
       import("/ui/vendor/addon-fit.mjs"),
       import("/ui/vendor/addon-image.mjs"),
     ]);
-    const css = getComputedStyle(document.documentElement);
-    const color = (name) => css.getPropertyValue(name).trim();
+    // The theme's colors: now, and again when its stylesheets change (kit.js: once they've loaded).
+    const colors = () => {
+      const css = getComputedStyle(document.documentElement);
+      const color = (name) => css.getPropertyValue(name).trim();
+      return { background: color("--bg"), foreground: color("--text"), cursor: color("--accent"), selectionBackground: color("--accent-bg") };
+    };
     this.term = new Terminal({
       fontFamily: "monospace",
       fontSize: this.panel.fontSize,
       cursorBlink: true,
       scrollback: 5000,
       allowProposedApi: true,
-      theme: {
-        background: color("--bg"),
-        foreground: color("--text"),
-        cursor: color("--accent"),
-        selectionBackground: color("--accent-bg"),
-      },
+      theme: colors(),
     });
+    document.addEventListener("themes-changed", () => setTimeout(() => ((this.term.options.theme = colors()), this.blocks?.retheme()), 1000));
     this.fit = new FitAddon();
     this.term.loadAddon(this.fit);
     // Pictures drawn in it (iTerm's inline images, sixel): vu's (engine/vu.js), fitted to it.
@@ -148,14 +151,21 @@ class Shell {
       if (this.remote) path = this.toLocal(host, path) ?? `ssh://${host}${path}`;
       const changed = path !== this.cwd;
       const buf = this.term.buffer.active;
-      this.promptRow = buf.cursorX === 0 ? buf.baseY + buf.cursorY : null;
+      this.promptMark?.dispose();
+      this.promptMark = (buf.cursorX === 0 && this.term.registerMarker(0)) || null;
       this.cwd = path;
       this.idle = true;
       this.typedAt = null;
       this.running = false;
+      const followed = this.following;
+      this.following = null;
       // Back from ssh: the view stays where the remote shell left it, and this
       // shell follows it there instead.
       if (wasRemote && !this.remote) setTimeout(() => this.onBack?.(), 200); // once the prompt is drawn, so it's replaced
+      // The prompt after a cd the view asked for (follow): not the shell's own move, the view's
+      // not taken there (it had gone on to another folder meanwhile, and was pulled back to this
+      // one); the shell follows it to where it is now instead.
+      else if (followed !== null) this.wanted !== followed && setTimeout(() => this.wanted && this.follow(this.wanted), 200);
       else if (changed && path.startsWith("/")) this.onCwd(path);
       return true;
     });
@@ -201,12 +211,16 @@ class Shell {
       if (action && e.type === "keydown") {
         e.preventDefault();
         // (Without its control characters: an Esc[201~ in what's pasted ended the bracketed paste, and the rest was typed, Enter and all.)
+        // deno-lint-ignore no-control-regex
         if (action === "paste") pasteText().then((text) => (text = text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")) && this.term.paste(text));
         else if (this.term.hasSelection()) copyText(this.term.getSelection());
       }
       return !action;
     });
-    new ResizeObserver(() => this.visible && this.fit.fit()).observe(this.container);
+    // (Once its size has settled: fitted at every step of a window being resized, its lines were
+    // wrapped again and what runs there told, each time.)
+    let fitting = 0;
+    new ResizeObserver(() => (clearTimeout(fitting), (fitting = setTimeout(() => this.visible && this.fit.fit(), 60)))).observe(this.container);
 
     this.connect(cwd, session);
   }
@@ -218,10 +232,22 @@ class Shell {
     this.running = false;
     this.typedAt = null;
     this.cwd = null;
+    this.following = null;
+    this.hideLine = this.dropEcho = false; // (an earlier shell's)
     this.replaying = !!session;
     const params = new URLSearchParams({ ...(session ? { session } : { cwd }), cols: this.term.cols, rows: this.term.rows });
     const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/term?${params}`);
     ws.binaryType = "arraybuffer";
+    // What's been gone through of its output, told its host every so often ({ack: bytes so far}):
+    // it holds the shell's output back while much is waiting here (a flood, `yes`: xterm.js
+    // throws what it's given away past 50 MB waiting, and the page stood still).
+    let got = 0, told = 0;
+    const parsed = (bytes) => {
+      got += bytes;
+      if (got - told < 65536 || ws.readyState !== WebSocket.OPEN) return;
+      told = got;
+      ws.send(JSON.stringify({ ack: got }));
+    };
     ws.onmessage = (e) => {
       if (typeof e.data === "string") { // not terminal output: {open: {app, params}}, {replayed}, {background}
         const { session: id, open, replayed, atPrompt, keep, background, taken } = JSON.parse(e.data);
@@ -240,9 +266,10 @@ class Shell {
         return;
       }
       let data = new Uint8Array(e.data);
+      const bytes = data.length;
       if (this.hideLine) {
         const nl = data.indexOf(10);
-        if (nl === -1) return;
+        if (nl === -1) return parsed(bytes);
         this.hideLine = false;
         data = data.subarray(nl + 1);
       }
@@ -250,7 +277,7 @@ class Shell {
         this.dropEcho = false;
         if (data[0] === 13 && data[1] === 10) data = data.subarray(2);
       }
-      this.term.write(data);
+      this.term.write(data, () => parsed(bytes));
     };
     ws.onclose = () => {
       if (this.ws !== ws) return; // (one that went to the background: closed on purpose)
@@ -320,6 +347,7 @@ class Shell {
     this.cwd = null;
     this.idle = false;
     this.running = false;
+    this.following = null;
   }
 
   focusSoon(focus = true) {
@@ -348,6 +376,7 @@ class Shell {
       this.typedAt = { x: buf.cursorX, row, rest: this.textFrom(row, buf.cursorX) };
     }
     this.idle = false;
+    this.following = null; // (typed since: the next prompt is its own)
     if (/[\r\n]/.test(data) && !data.startsWith("\x1b[200~")) this.running = true; // (not a paste's lines, bracketed: the shell only puts them in)
   }
 
@@ -378,6 +407,7 @@ class Shell {
    */
   follow(path) {
     if (!this.remote) this.restartCwd = path;
+    this.wanted = path;
     if (!this.isRunning || !this.atEmptyPrompt || path === this.cwd) return;
     let message = { cd: path };
     if (this.remote) {
@@ -387,6 +417,7 @@ class Shell {
     }
     this.idle = false;
     this.running = true;
+    this.following = path;
     this.erasePrompt();
     this.ws.send(JSON.stringify(message));
   }
@@ -424,8 +455,9 @@ class Shell {
   // the shell. Skipped when the prompt's start isn't on screen.
   erasePrompt() {
     const buf = this.term.buffer.active;
-    const promptLine = this.promptRow - buf.baseY; // viewport row
-    if (this.promptRow === null || promptLine < 0) return;
+    const promptRow = this.promptMark && !this.promptMark.isDisposed ? this.promptMark.line : -1;
+    const promptLine = promptRow - buf.baseY; // viewport row
+    if (promptRow < 0 || promptLine < 0) return;
     const up = buf.cursorY - promptLine;
     this.term.write(`${up > 0 ? `\x1b[${up}A` : ""}\r\x1b[J`);
     this.dropEcho = true;

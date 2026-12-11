@@ -46,7 +46,8 @@ export function createServer({ profile = {} } = {}) {
       switch (`${req.method} ${url.pathname}`) {
         case "GET /api/cameras": {
           const list = await cameras.list();
-          return json(list.length ? list : await cameras.discover({ force: true }));
+          // (None on: looked for, but not at every asking: the page asks after each change of its list.)
+          return json(list.length ? list : await cameras.discover({ within: 30_000 }));
         }
         case "GET /api/camera":
           try {

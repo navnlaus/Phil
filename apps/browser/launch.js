@@ -17,7 +17,7 @@ Tabs, bookmarks (and a bar of them), history, downloads, find in page, zoom,
 print (to a PDF), private windows (--private: nothing kept, its cookies gone
 with it), DuckDuckGo to search (or another: the menu's Settings), ads and
 trackers' requests refused (a hosts list, fetched once a week). Your history
-and bookmarks are kept in ~/.local/share/phil/browser.duckdb; Brave's can be
+and bookmarks are kept in phil's PostgreSQL database; Brave's can be
 taken in (the menu: Import from Brave). An address given opens in a new tab of
 the browser window last used (a new window if there's none). Runs on
 phil-engine, like phil; see \`phil-engine --help\` for the engine options

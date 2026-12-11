@@ -29,6 +29,7 @@ import java.util.regex.Pattern;
 // (tried on the PC too).
 final class Rtsp implements Closeable {
     private static final int CONNECT_MS = 3000, READ_MS = 10_000;
+    private static final int MAX_BODY = 1024 * 1024, MAX_FRAME = 16 * 1024 * 1024; // an answer's body (an SDP), a frame's NAL units: more isn't a camera's
     private final URI uri;
     private final String url; // (without the login)
     private final String user, password;
@@ -103,11 +104,11 @@ final class Rtsp implements Closeable {
         if (setup.status != 200) throw new IOException("The camera said " + setup.status + " to its video");
         String s = setup.header("session");
         if (s == null) throw new IOException("The camera gave no session");
-        Matcher t = Pattern.compile(";\\s*timeout=(\\d+)").matcher(s);
+        Matcher t = Pattern.compile(";\\s*timeout=(\\d{1,6})\\b").matcher(s);
         if (t.find()) keepAliveMs = Math.max(5, Integer.parseInt(t.group(1))) * 1000L / 2;
         session = s.split(";")[0].trim();
         int channel = 0;
-        Matcher ch = Pattern.compile("interleaved=(\\d+)").matcher(setup.header("transport") == null ? "" : setup.header("transport"));
+        Matcher ch = Pattern.compile("interleaved=(\\d{1,3})").matcher(setup.header("transport") == null ? "" : setup.header("transport"));
         if (ch.find()) channel = Integer.parseInt(ch.group(1));
         Answer playing = ask("PLAY", sdp.control.equals("*") ? track : withoutLogin(base), Map.of("Range", "npt=0.000-"));
         if (playing.status != 200) throw new IOException("The camera said " + playing.status + " to playing");
@@ -210,7 +211,14 @@ final class Rtsp implements Closeable {
         }
         String length = a.header("content-length");
         if (length != null) {
-            a.body = new byte[Integer.parseInt(length.trim())];
+            int n;
+            try {
+                n = Integer.parseInt(length.trim());
+            } catch (NumberFormatException e) {
+                n = -1;
+            }
+            if (n < 0 || n > MAX_BODY) throw new IOException("Not an RTSP camera"); // (its word for it: not an array of any size)
+            a.body = new byte[n];
             in.readFully(a.body);
         }
         return a;
@@ -355,7 +363,7 @@ final class Rtsp implements Closeable {
         private long frameTs = -1, heldTs, time, lastStep = 90_000 / 15;
         private List<byte[]> held;
         private boolean heldKey;
-        private int lastSeq = -1;
+        private int lastSeq = -1, frameBytes;
         private boolean broken, waitKey = true;
 
         H264(Fmp4 mp4, byte[] sps, byte[] pps) {
@@ -378,6 +386,7 @@ final class Rtsp implements Closeable {
             lastSeq = seq;
             if (gap) { // (the frame it was in, and the one before if it was its end, go)
                 frame.clear();
+                frameBytes = 0;
                 fu = null;
                 broken = true;
             } else if (frameTs >= 0 && ts != frameTs && !frame.isEmpty()) endFrame();
@@ -400,6 +409,7 @@ final class Rtsp implements Closeable {
                     fu = new ByteArrayOutputStream();
                     fu.write((p[at] & 0xe0) | (header & 0x1f));
                 }
+                if (fu != null && fu.size() + end - at > MAX_FRAME) fu = null; // (pieces with no end)
                 if (fu != null) {
                     fu.write(p, at + 2, end - at - 2);
                     if ((header & 0x40) != 0) {
@@ -422,10 +432,17 @@ final class Rtsp implements Closeable {
             if (type == 7) sps = n;
             else if (type == 8) pps = n;
             else if (type == 9) return; // (access unit delimiters: not needed)
+            if ((frameBytes += n.length) > MAX_FRAME) { // (a frame with no end: dropped, as one with a piece lost)
+                frame.clear();
+                frameBytes = 0;
+                broken = true;
+                return;
+            }
             frame.add(n);
         }
 
         private void endFrame() throws IOException {
+            frameBytes = 0;
             if (frame.isEmpty()) return;
             boolean picture = false, key = false;
             for (byte[] n : frame) {

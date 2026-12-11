@@ -38,7 +38,6 @@ const state = {
   streaming: false, // playing /stream (not the file)
   offset: 0, // where that stream starts, in the video
   settings: {},
-  incognito: false,
   token: 0, // the video being loaded; earlier loads finishing late are ignored
   seeking: null, // the time dragged to on the timeline
   crop: null, // the aspect ratio cropped to ("2.39:1"), or none
@@ -404,7 +403,7 @@ function setSubtitles(tracks, at = 0) {
     li.dataset.id = track?.id ?? "";
     li.textContent = track ? track.label : "Off";
     if (track?.what) li.append(Object.assign(document.createElement("span"), { className: "what", textContent: track.what }));
-    if (track && !track.text) li.classList.add("off"), (li.title = "Pictures, not text: not shown here (mpv shows them)");
+    if (track && !track.text) li.classList.add("off"), (li.title = mpv ? "Pictures, not text: not shown here" : "Pictures, not text: not shown here (mpv shows them)");
     else li.onclick = () => (pickSubtitle(track), toggleSubsMenu(false));
     return li;
   };
@@ -499,7 +498,8 @@ function showSubs() {
 let subsFrame = 0;
 function subsLoop() {
   cancelAnimationFrame(subsFrame);
-  if (state.subs.track && !video.paused) subsFrame = requestAnimationFrame(() => (showSubs(), subsLoop()));
+  // (mpv: its time comes 20 times a second at most, each a "timeupdate": nothing new to show between.)
+  if (!mpv && state.subs.track && !video.paused) subsFrame = requestAnimationFrame(() => (showSubs(), subsLoop()));
 }
 video.addEventListener("play", subsLoop);
 for (const type of ["seeked", "timeupdate", "emptied"]) video.addEventListener(type, showSubs);
@@ -735,7 +735,6 @@ const file = params.get("file");
 try {
   const { settings, incognito, file: settingsFile } = await api("api/settings");
   state.settings = settings;
-  state.incognito = incognito;
   video.volume = Math.max(0, Math.min(1, Number(settings.volume) || 0));
   video.muted = !!settings.muted;
   video.playbackRate = video.defaultPlaybackRate = Number(settings.speed) || 1; // (the default: kept from video to video)

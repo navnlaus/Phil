@@ -34,7 +34,6 @@ export function parse(text) {
       }
     }
     if (c === "'") fail("Strings need double quotes");
-    if (c === "}" || c === "]") fail(`Expected a value, found ${describe(i)}`);
     fail(`Expected a value, found ${describe(i)}`);
   }
 

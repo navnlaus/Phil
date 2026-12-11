@@ -38,6 +38,7 @@ final class RtspServer {
     static final String PATH = "/camera";
     private static final String REALM = "phil camera";
     private static final int MTU = 1400, BACKLOG_FRAMES = 45;
+    private static final int MAX_CLIENTS = 16, MAX_BODY = 64 * 1024, MAX_HEADERS = 64; // (anyone on the network can connect: before the login, little is taken)
     private final String user, password;
     private final Feed feed;
     private final Set<Client> playing = new CopyOnWriteArraySet<>();
@@ -155,11 +156,21 @@ final class RtspServer {
         while (s != null && !s.isClosed()) {
             try {
                 Socket socket = s.accept();
+                if (clients.size() >= MAX_CLIENTS) { // (a thread each: not as many as anyone cares to open)
+                    try {
+                        socket.close();
+                    } catch (IOException ignored) { /* closed */ }
+                    continue;
+                }
                 Client c = new Client(socket);
                 clients.add(c);
-                Thread t = new Thread(c::serve, "rtsp client");
-                t.setDaemon(true);
-                t.start();
+                try {
+                    Thread t = new Thread(c::serve, "rtsp client");
+                    t.setDaemon(true);
+                    t.start();
+                } catch (Throwable e) { // (no thread for it)
+                    c.close();
+                }
             } catch (IOException e) {
                 return;
             }
@@ -206,12 +217,24 @@ final class RtspServer {
                     for (String l; !(l = line(in, -1)).isEmpty(); ) {
                         int colon = l.indexOf(':');
                         if (colon > 0) h.put(l.substring(0, colon).trim().toLowerCase(Locale.ROOT), l.substring(colon + 1).trim());
+                        if (h.size() > MAX_HEADERS) throw new IOException("Too many headers");
                     }
-                    if (h.containsKey("content-length")) in.readFully(new byte[Integer.parseInt(h.get("content-length").trim())]);
+                    // Its body, read past: a small one (its length is the sender's word, before any
+                    // login: an array of that size was the whole app out of memory, and gone).
+                    if (h.containsKey("content-length")) {
+                        int length = Integer.parseInt(h.get("content-length").trim());
+                        if (length < 0 || length > MAX_BODY) break;
+                        byte[] skip = new byte[Math.min(length, 8192)];
+                        for (int left = length; left > 0; ) {
+                            int n = in.read(skip, 0, Math.min(left, skip.length));
+                            if (n < 0) throw new IOException("Closed");
+                            left -= n;
+                        }
+                    }
                     if (request.length < 3) break;
                     if (!answer(request[0], request[1], h)) break;
                 }
-            } catch (IOException | RuntimeException ignored) { /* gone */ }
+            } catch (Throwable ignored) { /* gone (an Error too: uncaught, it takes the app with it) */ }
             close();
         }
 
@@ -342,8 +365,10 @@ final class RtspServer {
         }
 
         void close() {
-            if (closed) return;
-            closed = true;
+            synchronized (queue) { // (its reader and its sender both, at once: counted out once)
+                if (closed) return;
+                closed = true;
+            }
             clients.remove(this);
             queue.offer(new byte[0]);
             if (playing.remove(this)) onViewers.run();

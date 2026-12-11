@@ -7,6 +7,8 @@
 
 import { join } from "@std/path";
 
+let leaving = false;
+
 /** This process noted: `title`, `text` (and `extra`'s fields). Best effort: nothing if it can't. */
 export async function noteSelf(title, text, extra = {}) {
   try {
@@ -22,5 +24,14 @@ export async function noteSelf(title, text, extra = {}) {
     const tmp = join(dir, `.${Deno.pid}.json.tmp`);
     await Deno.writeTextFile(tmp, JSON.stringify({ pid: Deno.pid, start, by: "phil", title, text, ...extra }));
     await Deno.rename(tmp, join(dir, `${Deno.pid}.json`));
+    // (Taken away as it ends: a note for each process there's been stayed till logout.)
+    if (!leaving) {
+      leaving = true;
+      addEventListener("unload", () => {
+        try {
+          Deno.removeSync(join(dir, `${Deno.pid}.json`));
+        } catch { /* gone */ }
+      });
+    }
   } catch { /* not noted */ }
 }

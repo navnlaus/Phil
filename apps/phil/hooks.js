@@ -192,16 +192,25 @@ export class Hooks {
  */
 export async function runHook(path, command) {
   try {
-    const out = await new Deno.Command("bash", {
+    const child = new Deno.Command("bash", {
       args: ["-c", command, "phil-hook", path],
       cwd: dirname(path),
       env: { PHIL_FILE: path },
       stdin: "null",
       stdout: "piped",
       stderr: "piped",
-    }).output();
-    const decode = (bytes) => new TextDecoder().decode(bytes).trimEnd();
-    const output = [decode(out.stdout), decode(out.stderr)].filter(Boolean).join("\n");
+    }).spawn();
+    // Only the end of what it says is kept as it comes (one that goes on printing: all of it was held, for as long as it ran).
+    const end = async (stream) => {
+      let text = "";
+      for await (const chunk of stream.pipeThrough(new TextDecoderStream())) {
+        text += chunk;
+        if (text.length > 4 * OUTPUT_LIMIT) text = text.slice(-2 * OUTPUT_LIMIT);
+      }
+      return text.trimEnd();
+    };
+    const [out, stdout, stderr] = await Promise.all([child.status, end(child.stdout), end(child.stderr)]);
+    const output = [stdout, stderr].filter(Boolean).join("\n");
     return { ok: out.success, code: out.code, output: output.length > OUTPUT_LIMIT ? "…" + output.slice(-OUTPUT_LIMIT) : output, needsSudo: !out.success && sudoWanted(output) };
   } catch (err) {
     return { ok: false, code: -1, output: err.message };

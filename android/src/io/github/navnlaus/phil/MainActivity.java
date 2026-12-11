@@ -14,8 +14,7 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.view.WindowInsets;
 import android.webkit.JavascriptInterface;
-import android.webkit.PermissionRequest;
-import android.webkit.ValueCallback;
+
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -40,7 +39,7 @@ public class MainActivity extends Activity {
     private static final int ASK_CAMERA = 5;
     private WebView web;
     private Store store;
-    private ValueCallback<Uri[]> choosing;
+    private java.util.function.Consumer<String> events; // this window's, the services' listener
     private String sendingTo; // the PC's folder the files picked go into (Bridge.pickAndSend)
     private Serve serve;
 
@@ -84,27 +83,14 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
-        web.setWebChromeClient(new WebChromeClient() {
-            @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
-                if (choosing != null) choosing.onReceiveValue(null);
-                choosing = callback;
-                Intent pick = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
-                startActivityForResult(Intent.createChooser(pick, "Files to send"), CHOOSE_FILES);
-                return true;
-            }
-
-            // The camera and microphone, for the light phil only (the phone as a camera).
-            @Override public void onPermissionRequest(PermissionRequest request) {
-                Uri origin = request.getOrigin();
-                if (origin != null && Serve.HOST.equals(origin.getHost())) request.grant(request.getResources());
-                else request.deny();
-            }
-        });
+        // (Its own doings only, the pages' confirm() and alert(): they pick files through
+        // Bridge.pickAndSend and ask for no camera or microphone, CameraService's.)
+        web.setWebChromeClient(new WebChromeClient());
         // What the services did that the page shows (files sent into a folder it shows, a download done; the music player).
-        LinkService.listener = (event) -> runOnUiThread(() -> web.evaluateJavascript("window.philEvent && philEvent(" + event + ")", null));
-        MusicService.listener = LinkService.listener;
-        CameraService.listener = LinkService.listener;
+        events = (event) -> runOnUiThread(() -> web.evaluateJavascript("window.philEvent && philEvent(" + event + ")", null));
+        LinkService.listener = events;
+        MusicService.listener = events;
+        CameraService.listener = events;
         // Back: the page's own back (a dialog closed, the view before, the folder before), else out
         // (Android 13 on: its own callback; before it, onBackPressed).
         if (Build.VERSION.SDK_INT >= 33) {
@@ -158,10 +144,7 @@ public class MainActivity extends Activity {
             if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
             else if (data.getData() != null) uris.add(data.getData());
         }
-        if (choosing != null) {
-            choosing.onReceiveValue(uris.isEmpty() ? null : uris.toArray(new Uri[0]));
-            choosing = null;
-        } else if (sendingTo != null && !uris.isEmpty()) send(uris, sendingTo);
+        if (sendingTo != null && !uris.isEmpty()) send(uris, sendingTo);
         sendingTo = null;
     }
 
@@ -425,9 +408,11 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        LinkService.listener = null;
-        MusicService.listener = null;
-        CameraService.listener = null;
+        // (Only if they're still this window's: one closed is destroyed a while after, and the
+        // app opened again meanwhile lost its own, no event reaching its page.)
+        if (LinkService.listener == events) LinkService.listener = null;
+        if (MusicService.listener == events) MusicService.listener = null;
+        if (CameraService.listener == events) CameraService.listener = null;
         web.destroy();
         super.onDestroy();
     }

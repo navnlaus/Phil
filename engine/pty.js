@@ -85,7 +85,18 @@ export class Pty {
     try {
       this.child.kill("SIGHUP");
     } catch { /* already gone */ }
-    await this.exited.catch(() => {});
+    // (One that doesn't go on a hangup (stopped, or a program that ignores it, run in a shell's place):
+    // ended. Waited for for good, its host stayed, with no panel to show it.)
+    let timer = 0;
+    const gone = await Promise.race([this.exited.then(() => true, () => true), new Promise((r) => (timer = setTimeout(() => r(false), 3000)))]);
+    clearTimeout(timer);
+    if (!gone) {
+      try {
+        this.child.kill("SIGKILL");
+      } catch { /* already gone */ }
+      await this.exited.catch(() => {});
+    }
+    if (this.closed) return; // (closed twice, the second while the first waited)
     this.closed = true;
     libc.symbols.close(this.fd);
   }

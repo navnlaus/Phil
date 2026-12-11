@@ -9,7 +9,7 @@ import { httpError } from "../../engine/http.js";
 const decode = (bytes) => new TextDecoder().decode(bytes);
 
 /** Whether sudo goes without a password now. */
-export async function sudoReady() {
+async function sudoReady() {
   const out = await new Deno.Command("sudo", { args: ["-n", "true"], stdin: "null", stdout: "null", stderr: "null" }).output();
   return out.success;
 }

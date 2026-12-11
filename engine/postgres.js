@@ -17,6 +17,8 @@
 // query (`?::bigint IS NULL`, where nothing else says). No locks between processes: every engine's connection is
 // the server's to serve, at once.
 
+import { pgPlaces, pgServer } from "./pgserver.js";
+
 const LIBRARY = Deno.env.get("PHIL_LIBPQ") || "libpq.so.5";
 
 const SYMBOLS = {
@@ -67,19 +69,27 @@ const read = (p) => (p ? Deno.UnsafePointerView.getCString(p) : "");
 
 /** A connection to the server whose socket's in `socket` (a folder), `database`, `schema` first. */
 export function openPostgres({ socket, database = "phil", schema = null }) {
+  const db = new Postgres(connect(socket, database), { socket, database, schema });
+  db.exec(setup(schema));
+  return db;
+}
+
+// (Its port and user said: phil's server's (pgserver.js), not a PGPORT's or a PGUSER's in the environment.)
+function connect(socket, database) {
   const d = library();
   const quote = (v) => `'${String(v).replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`;
-  const conn = d.PQconnectdb(cstr(`host=${quote(socket)} dbname=${quote(database)} application_name='phil' connect_timeout=5`));
+  const user = Deno.env.get("USER") || Deno.env.get("LOGNAME");
+  const conn = d.PQconnectdb(cstr(`host=${quote(socket)} port=5432 dbname=${quote(database)}${user ? ` user=${quote(user)}` : ""} application_name='phil' connect_timeout=5`));
   if (!conn || d.PQstatus(conn) !== CONNECTION_OK) {
     const message = conn ? read(d.PQerrorMessage(conn)).trim() : "out of memory";
     if (conn) d.PQfinish(conn);
     throw new PostgresError(`PostgreSQL: ${message}`);
   }
-  const db = new Postgres(conn);
-  db.exec("SET client_min_messages = warning");
-  if (schema) db.exec(`CREATE SCHEMA IF NOT EXISTS ${ident(schema)}; SET search_path TO ${ident(schema)}, public`);
-  return db;
+  return conn;
 }
+
+// What a connection's given as it's made (and made again): its messages, its schema first.
+const setup = (schema) => "SET client_min_messages = warning" + (schema ? `; CREATE SCHEMA IF NOT EXISTS ${ident(schema)}; SET search_path TO ${ident(schema)}, public` : "");
 
 /** `name` as an identifier, quoted. */
 export const ident = (name) => `"${String(name).replaceAll('"', '""')}"`;
@@ -87,9 +97,12 @@ export const ident = (name) => `"${String(name).replaceAll('"', '""')}"`;
 class Postgres {
   #conn;
   #listeners = new Map(); // channel -> [fn]
+  #where; // {socket, database, schema}: to connect again
+  #inTransaction = false;
 
-  constructor(conn) {
+  constructor(conn, where) {
     this.#conn = conn;
+    this.#where = where;
   }
 
   /** SQL without parameters (several statements, ;-separated). */
@@ -124,12 +137,17 @@ class Postgres {
   /** `fn` in a transaction: committed if it returns, rolled back if it throws. */
   transaction(fn) {
     this.exec("BEGIN");
+    this.#inTransaction = true;
     try {
       const value = fn();
       this.exec("COMMIT");
+      this.#inTransaction = false;
       return value;
     } catch (err) {
-      this.exec("ROLLBACK");
+      this.#inTransaction = false;
+      try {
+        this.exec("ROLLBACK");
+      } catch { /* (the connection gone, nothing of it kept: `err` is what's told, not this) */ }
       throw err;
     }
   }
@@ -152,7 +170,7 @@ class Postgres {
   poll() {
     if (!this.#conn || !this.#listeners.size) return;
     const d = library();
-    d.PQconsumeInput(this.#conn);
+    if (!d.PQconsumeInput(this.#connection())) return; // (the server gone: connected again the next time)
     for (let n = d.PQnotifies(this.#conn); n; n = d.PQnotifies(this.#conn)) {
       // (PGnotify: relname, be_pid, extra: two pointers round an int.)
       const view = new Deno.UnsafePointerView(n);
@@ -174,9 +192,30 @@ class Postgres {
     this.#conn = null;
   }
 
+  // The connection; one the server dropped (it was restarted, or stopped: all its sessions ended)
+  // made again first, as it was (its schema, what it listens to): every query failed from then on,
+  // till the engine was restarted. Not in a transaction: what's left of it would be done outside one.
   #connection() {
     if (!this.#conn) throw new PostgresError("PostgreSQL: closed");
-    return this.#conn;
+    const d = library();
+    if (d.PQstatus(this.#conn) === CONNECTION_OK) return this.#conn;
+    if (this.#inTransaction) throw new PostgresError("PostgreSQL: the connection was lost in a transaction");
+    const { socket, database, schema } = this.#where;
+    const kind = ["own", "private"].find((k) => pgPlaces(k).socket === socket);
+    let conn;
+    try {
+      conn = connect(socket, database);
+    } catch (err) {
+      if (!kind) throw err;
+      pgServer(kind, { again: true }); // (phil's own, not running: started again)
+      conn = connect(socket, database);
+    }
+    d.PQfinish(this.#conn);
+    this.#conn = conn;
+    const again = [setup(schema), ...[...this.#listeners.keys()].map((c) => `LISTEN ${ident(c)}`)].join("; ");
+    this.#result(d.PQexec(conn, cstr(again)), () => null);
+    console.error(`postgres: connected again (${schema ?? database})`);
+    return conn;
   }
 
   // A result: its rows (`take`), or its error thrown; cleared either way.
@@ -216,17 +255,23 @@ class Postgres {
   }
 }
 
-// `?`s as `$1`, `$2`... (not inside quotes: a string's, an identifier's).
+// `?`s as `$1`, `$2`... (not inside quotes: a string's, an identifier's; nor a comment, nor $$ … $$).
 function placeholders(sql) {
   if (!sql.includes("?")) return sql;
-  let out = "", n = 0, quote = null;
-  for (const ch of sql) {
-    if (quote) {
-      if (ch === quote) quote = null;
-      out += ch;
-    } else if (ch === "'" || ch === '"') (quote = ch), (out += ch);
-    else if (ch === "?") out += `$${++n}`;
-    else out += ch;
+  const past = (found, length) => (found === -1 ? sql.length : found + length);
+  let out = "", n = 0;
+  for (let i = 0; i < sql.length;) {
+    const ch = sql[i];
+    let end = -1; // (where what's left as it is ends)
+    if (ch === "'" || ch === '"') end = past(sql.indexOf(ch, i + 1), 1);
+    else if (ch === "-" && sql[i + 1] === "-") end = past(sql.indexOf("\n", i), 1);
+    else if (ch === "/" && sql[i + 1] === "*") end = past(sql.indexOf("*/", i + 2), 2);
+    else if (ch === "$") {
+      const tag = /^\$[A-Za-z_]*\$/.exec(sql.slice(i, i + 64))?.[0];
+      if (tag) end = past(sql.indexOf(tag, i + tag.length), tag.length);
+    }
+    if (end !== -1) (out += sql.slice(i, end)), (i = end);
+    else (out += ch === "?" ? `$${++n}` : ch), i++;
   }
   return out;
 }

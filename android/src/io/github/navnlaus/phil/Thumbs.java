@@ -46,8 +46,13 @@ final class Thumbs {
         pcs = new File(context.getCacheDir(), "pc-thumbs");
         mine.mkdirs();
         pcs.mkdirs();
-        new Thread(this::prune).start();
+        if (!pruned) { // (once, not for each of the app's parts that keeps thumbnails)
+            pruned = true;
+            new Thread(this::prune).start();
+        }
     }
+
+    private static volatile boolean pruned;
 
     static boolean hasThumb(String kind) {
         return kind.equals("image") || kind.equals("video") || kind.equals("pdf") || kind.equals("audio");
@@ -90,6 +95,9 @@ final class Thumbs {
         boolean got;
         try (OutputStream o = new FileOutputStream(part)) {
             got = fetch.into(o);
+        } catch (IOException | RuntimeException e) { // (the PC busy, or gone: no part of it left here)
+            part.delete();
+            throw e;
         }
         if (!got || part.length() == 0) {
             part.delete();

@@ -73,7 +73,7 @@ export class FolderSummaries {
  */
 export async function makeSummary({ entries, mtime, sort, previewOf, subfolderPreviewOf = null }) {
   const files = entries.filter((e) => e.kind !== "dir");
-  const candidates = sortFiles(files.filter((e) => !e.name.startsWith(".")), sort);
+  const candidates = firstFiles(files, sort, 12);
   const previews = [];
   let complete = true, next = 0;
   // A few at a time, in order, until there are enough or a dozen were tried.
@@ -107,8 +107,10 @@ export async function makeSummary({ entries, mtime, sort, previewOf, subfolderPr
   };
 }
 
-// Files as the page would list them (see sortEntries in ui/app.js).
-function sortFiles(files, sort) {
+// The first `n` files as the page would list them (see sortEntries in ui/app.js), hidden ones
+// left out. Picked in one pass: not all of them sorted (a folder of 100,000, at every listing)
+// for the dozen looked at.
+function firstFiles(files, sort, n) {
   const ext = (e) => extname(e.name).toLowerCase();
   const by = {
     name: (a, b) => collator.compare(a.name, b.name),
@@ -116,5 +118,14 @@ function sortFiles(files, sort) {
     size: (a, b) => b.size - a.size,
     kind: (a, b) => collator.compare(a.kind, b.kind) || collator.compare(ext(a), ext(b)),
   }[sort] ?? (() => 0);
-  return files.sort((a, b) => by(a, b) || collator.compare(a.name, b.name));
+  const before = (a, b) => (by(a, b) || collator.compare(a.name, b.name)) < 0;
+  const first = [];
+  for (const file of files) {
+    if (file.name.startsWith(".") || (first.length === n && !before(file, first[n - 1]))) continue;
+    let i = first.length;
+    while (i > 0 && before(file, first[i - 1])) i--;
+    first.splice(i, 0, file);
+    if (first.length > n) first.pop();
+  }
+  return first;
 }

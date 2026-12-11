@@ -49,7 +49,7 @@ import org.json.JSONObject;
 // changes, and every few minutes. Also what's sent to the PC (Share → phil) and
 // downloaded from it (the light phil's downloads), one at a time, in notifications.
 public class LinkService extends Service {
-    static final String SHARE = "share", DOWNLOAD = "download", STOP = "stop", HELLO = "hello";
+    static final String SHARE = "share", DOWNLOAD = "download", STOP = "stop";
     private static final int ONGOING = 1;
     private static final long HELLO_EVERY_MS = 5 * 60_000;
 
@@ -89,11 +89,22 @@ public class LinkService extends Service {
             return;
         }
         net.execute(() -> {
-            try {
-                sftp.start(this, store.sftpPassword());
-                status = "Its files are shared with " + store.pcName();
-            } catch (Exception e) {
-                status = "Can't share its files: " + e.getMessage();
+            // (Its port still the service's before this one, stopping, sharing turned off and on: in a moment.)
+            for (int tries = 0; ; tries++) {
+                try {
+                    sftp.start(this, store.sftpPassword());
+                    status = "Its files are shared with " + store.pcName();
+                    break;
+                } catch (Exception e) {
+                    status = "Can't share its files: " + e.getMessage();
+                    boolean taken = e instanceof java.net.BindException || e.getCause() instanceof java.net.BindException;
+                    if (!taken || tries >= 5) break;
+                    try {
+                        Thread.sleep(500);
+                    } catch (InterruptedException interrupted) {
+                        break;
+                    }
+                }
             }
             main.post(() -> goForeground(status));
             hello();
@@ -136,8 +147,6 @@ public class LinkService extends Service {
         } else if (DOWNLOAD.equals(action)) {
             String path = intent.getStringExtra("path"), name = intent.getStringExtra("name");
             work.execute(() -> download(path, name));
-        } else if (HELLO.equals(action)) {
-            net.execute(this::hello);
         }
         return START_STICKY;
     }
@@ -153,6 +162,9 @@ public class LinkService extends Service {
             } catch (IllegalArgumentException ignored) { /* never started */ }
         }
         net.execute(sftp::stop);
+        // Sharing turned off: the PC told so (it listed the phone as in reach for minutes more,
+        // and asked what was blocking its port).
+        if (store.paired() && !store.sharing()) new Thread(() -> hello(false), "last hello").start();
         net.shutdown();
         work.shutdown();
         super.onDestroy();
@@ -165,21 +177,23 @@ public class LinkService extends Service {
 
     // ------------------------------------------------------------ the PC
 
+    private void hello() {
+        hello(sftp.running());
+    }
+
     private void helloLater() {
         net.execute(this::hello);
         main.postDelayed(this::helloLater, HELLO_EVERY_MS);
     }
 
     // Tells the PC where this phone is; it answers with its own addresses (new ones kept).
-    private void hello() {
+    private void hello(boolean sharing) {
         if (!store.paired()) return;
         try {
             JSONObject body = new JSONObject()
-                .put("phoneId", store.phoneId())
                 .put("name", Store.deviceName(this))
                 .put("model", Build.MANUFACTURER + " " + Build.MODEL)
-                .put("sftpPort", Store.SFTP_PORT)
-                .put("sharing", sftp.running())
+                .put("sharing", sharing)
                 .put("addresses", new JSONArray(Net.addresses()))
                 .put("camera", CameraService.announce(this) == null ? JSONObject.NULL : CameraService.announce(this)); // (camview's, on the PC: where it is now)
             android.os.StatFs fs = new android.os.StatFs(Sftp.root().getPath()); // (its storage: free, and all of it)
@@ -193,9 +207,19 @@ public class LinkService extends Service {
             JSONObject answer = Net.call(store, "POST", "/link/hello", body);
             Updater.offered(this, answer.optJSONObject("app")); // (a newer app there: offered)
             JSONArray hosts = answer.optJSONArray("hosts");
-            if (hosts != null) {
-                List<String> all = store.hosts();
-                for (int i = 0; i < hosts.length(); i++) if (!all.contains(hosts.getString(i))) all.add(hosts.getString(i));
+            if (hosts != null && hosts.length() > 0) {
+                List<String> now = new ArrayList<>();
+                for (int i = 0; i < hosts.length(); i++) now.add(hosts.getString(i));
+                // Its addresses now; of the ones before, not the private ones it no longer has (its
+                // Wi-Fi's of other days, each a few seconds' wait with the PC away): the one that
+                // just answered stays, and names and public addresses (typed in when pairing).
+                List<String> all = new ArrayList<>();
+                List<String> before = store.hosts();
+                for (int i = 0; i < before.size(); i++) {
+                    String h = before.get(i);
+                    if (i == 0 || now.contains(h) || !h.matches("(10|192\\.168|169\\.254|172\\.(1[6-9]|2\\d|3[01])|100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7]))\\.[\\d.]+")) all.add(h);
+                }
+                for (String h : now) if (!all.contains(h)) all.add(h);
                 store.setHosts(all);
             }
         } catch (Net.Answer e) {
@@ -248,7 +272,8 @@ public class LinkService extends Service {
             @Override public void onServiceFound(NsdServiceInfo s) {
                 Discovery.resolve(nsd, s, (host, port, fp) -> {
                     String mine = store.fingerprint();
-                    if (mine == null || fp == null || !mine.startsWith(fp) || port != store.pcPort()) return;
+                    // (fp: the 16 it announces; an empty one "starts" any, and whoever announced it was put first)
+                    if (mine == null || fp == null || fp.length() < 16 || !mine.startsWith(fp) || port != store.pcPort()) return;
                     List<String> hosts = store.hosts();
                     if (!hosts.isEmpty() && hosts.get(0).equals(host)) return;
                     hosts.remove(host);

@@ -82,12 +82,14 @@ async function launch(argv) {
   if (flags.has("--retire")) {
     try {
       for await (const entry of Deno.readDir(socketDir())) {
-        if (entry.name.endsWith(".sock")) await ask(join(socketDir(), entry.name), { retire: true }).catch(() => null);
+        // (The engines' own: main.sock, incognito.sock, a profile's main-1a2b3c4d.sock; musicview's
+        // mpv has its socket here too, which isn't asked.)
+        if (/^(main|incognito)(-[0-9a-f]{8})?\.sock$/.test(entry.name)) await ask(join(socketDir(), entry.name), { retire: true }).catch(() => null);
       }
     } catch { /* no engine running */ }
     Deno.exit(0);
   }
-  if (!APPS[name]) {
+  if (!name || !Object.hasOwn(APPS, name)) {
     if (name && name !== "--help" && name !== "-h") console.error(`${NAME}: no app called ${name}\n`);
     console.log(HELP);
     Deno.exit(!name || name === "--help" || name === "-h" ? 0 : 2);
@@ -183,8 +185,9 @@ async function startEngine(job, socket, { fatal = true } = {}) {
   let exited = null;
   child.status.then((status) => (exited = status));
   trace("engine started");
-  for (let i = 0; i < 150; i++) {
-    if (await ask(socket, { ping: true }).catch(() => null)) return trace("engine answered");
+  // (15 s by the clock: an engine there and not answering took each ask its own 5 s, 150 of them.)
+  for (const end = Date.now() + 15_000; Date.now() < end;) {
+    if (await ask(socket, { ping: true }, 1000).catch(() => null)) return trace("engine answered");
     if (exited?.success) return; // another engine started at the same moment and took the request
     if (exited) {
       if (!logging) console.error(`${NAME}: the engine stopped while starting; run with PHIL_LOG=1 to see why (${log})`);
@@ -219,8 +222,10 @@ async function serve({ profile = {}, request = null, browser = false, standalone
   trace(tls ? "certificate made" : "plain HTTP");
 
   const server = new Worker(new URL("./server.js", import.meta.url), { type: "module" });
+  const early = [];
   const serverReady = new Promise((resolve, reject) => {
-    server.onmessage = (e) => resolve(e.data);
+    // (A request on the control socket, taken before this thread's ready for it: kept, not dropped.)
+    server.onmessage = (e) => (e.data?.urls ? resolve(e.data) : early.push(e.data));
     server.onerror = (e) => reject(e.error ?? new Error(e.message));
     server.postMessage({ profile, controlSocket: instance, tls });
   });
@@ -272,11 +277,13 @@ async function serve({ profile = {}, request = null, browser = false, standalone
   const cleanUp = () => Object.values(launchers).forEach((app) => app.cleanUp?.(profile));
   const windowUrl = ({ app, ...open }) => launchers[app].windowUrl(new URL(urls[app]), open).href;
   const openWindow = ({ open }, { over = null } = {}) => {
-    const app = launchers[open?.app];
-    if (!app) return console.error(`${NAME}: no app called ${open?.app}`);
+    const app = open?.app && Object.hasOwn(launchers, open.app) ? launchers[open.app] : null;
+    if (!app || !urls[open.app]) return console.error(`${NAME}: no app called ${open?.app}`);
     // Its class: the app's, a variant's (phil --choose: phil-choose), incognito's.
     const appId = app.appId + (open.variant ? `-${open.variant}` : "") + (profile.incognito ? "-incognito" : "");
-    windows.openWindow(windowUrl(open), { appId, embeds: !!app.embeds, over });
+    // (A window that can't be opened is said, no more: unhandled, it ended the engine.)
+    Promise.resolve().then(() => windows.openWindow(windowUrl(open), { appId, embeds: !!app.embeds, over }))
+      .catch((err) => console.error(`${NAME}: ${open.app}'s window not opened: ${err.message}`));
   };
 
   if (profile.incognito) console.log(`${NAME}: incognito`);
@@ -333,6 +340,7 @@ async function serve({ profile = {}, request = null, browser = false, standalone
       // {app, path, params, width, height}: its page, see-through, its class phil-tab-drag (Hyprland's
       // rule for it floating, unfocused: the app's).
       const { app, path, params = {}, width, height } = message.float;
+      if (!urls[app]) return;
       const u = new URL(urls[app]);
       u.pathname = path;
       for (const [k, v] of Object.entries(params)) u.searchParams.set(k, String(v));
@@ -355,12 +363,15 @@ async function serve({ profile = {}, request = null, browser = false, standalone
       windows.quit();
     }
   };
+  for (const data of early.splice(0)) server.onmessage({ data });
   if (request) openWindow(request);
   await windows.run();
   trace("exiting");
+  // (Ended by a signal: no next engine, nothing handed on; what follows is its cleaning up.)
+  const next = !windows.signalled && (restart || retired) && instance;
   // Its music (and whatever else an app hands on) for the next engine: a restart's, or the newer one
   // that retired this one (its last window closed). Taken from the servers before they go.
-  if ((restart || retired) && instance) await takeHandOver(); // (the music stopped, before the next engine plays it)
+  if (next) await takeHandOver(); // (the music stopped, before the next engine plays it)
   cleanUp();
   // A retired engine already gave up the socket, and a newer one may own the path now: taken away
   // only if it's still this one's (it took a newer engine's, which then couldn't be reached:
@@ -370,13 +381,13 @@ async function serve({ profile = {}, request = null, browser = false, standalone
       if (Deno.lstatSync(instance).ino === socketInode) Deno.removeSync(instance);
     } catch { /* gone already */ }
   }
-  if (restart) {
+  if (restart && !windows.signalled) {
     server.terminate(); // (its ports given up for the new one's)
     // (Retired: the newer engine (the socket's) asked to open it; none there, one started.)
     const handed = retired && instance ? await ask(instance, restart).catch(() => null) : null;
     if (!handed) await startEngine({ profile, request: restart }, instance);
   }
   // (The next engine plays on from where this one was.)
-  if ((restart || retired) && instance) await handMusicOn();
+  if (next) await handMusicOn();
   Deno.exit(0);
 }

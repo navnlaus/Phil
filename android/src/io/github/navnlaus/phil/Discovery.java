@@ -47,9 +47,13 @@ final class Discovery {
         Runnable job = () -> nsd.resolveService(service, new NsdManager.ResolveListener() {
             @Override public void onResolveFailed(NsdServiceInfo s, int code) { next(); }
             @Override public void onServiceResolved(NsdServiceInfo s) {
-                byte[] fp = s.getAttributes().get("fp");
-                if (s.getHost() != null) found.found(usable(s), s.getPort(), fp == null ? null : new String(fp, StandardCharsets.UTF_8));
-                next();
+                try {
+                    byte[] fp = s.getAttributes().get("fp");
+                    if (s.getHost() != null) found.found(usable(s), s.getPort(), fp == null ? null : new String(fp, StandardCharsets.UTF_8));
+                } catch (RuntimeException ignored) { /* (a service that's gone: its executor shut) */
+                } finally {
+                    next(); // (whatever it threw: else nothing's resolved again)
+                }
             }
         });
         synchronized (waiting) {

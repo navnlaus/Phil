@@ -53,7 +53,11 @@ final class Local {
     }
 
     static String kind(File f) {
-        if (f.isDirectory()) return "dir";
+        return kind(f, f.isDirectory());
+    }
+
+    private static String kind(File f, boolean dir) {
+        if (dir) return "dir";
         String ext = extension(f.getName());
         if (IMAGE.contains(ext)) return "image";
         if (VIDEO.contains(ext)) return "video";
@@ -100,14 +104,16 @@ final class Local {
         sort(shown);
         JSONArray entries = new JSONArray();
         for (File f : shown) {
-            String kind = kind(f);
+            boolean isDir = f.isDirectory(); // (asked once each: shared storage answers slowly)
+            long mtime = f.lastModified();
+            String kind = kind(f, isDir);
             JSONObject e = new JSONObject().put("name", f.getName()).put("path", f.getPath()).put("kind", kind)
-                .put("size", f.isDirectory() ? 0 : f.length()).put("mtime", f.lastModified());
-            if (kind.equals("dir")) {
+                .put("size", isDir ? 0 : f.length()).put("mtime", mtime);
+            if (isDir) {
                 Object[] known = summaries.get(f.getPath());
-                if (known != null && (long) known[0] == f.lastModified()) e.put("summary", known[1]);
+                if (known != null && (long) known[0] == mtime) e.put("summary", known[1]);
             } else if (Thumbs.hasThumb(kind)) {
-                e.put("thumb", "/phone/thumb?path=" + android.net.Uri.encode(f.getPath()) + "&v=" + f.lastModified());
+                e.put("thumb", "/phone/thumb?path=" + android.net.Uri.encode(f.getPath()) + "&v=" + mtime);
             }
             entries.put(e);
         }
@@ -116,8 +122,16 @@ final class Local {
     }
 
     // Folders first, then by name (numbers as numbers would be nice; the collator is close enough).
+    // (Whether each is a folder, and its name's key, found once: asked at each comparison, a
+    // folder of 20,000 photos was half a million questions to the storage before it showed.)
     private static void sort(List<File> files) {
-        files.sort((a, b) -> a.isDirectory() != b.isDirectory() ? (a.isDirectory() ? -1 : 1) : ORDER.compare(a.getName(), b.getName()));
+        Map<File, Object[]> keys = new java.util.IdentityHashMap<>();
+        for (File f : files) keys.put(f, new Object[] {f.isDirectory(), ORDER.getCollationKey(f.getName())});
+        files.sort((a, b) -> {
+            Object[] x = keys.get(a), y = keys.get(b);
+            if ((boolean) x[0] != (boolean) y[0]) return (boolean) x[0] ? -1 : 1;
+            return ((java.text.CollationKey) x[1]).compareTo((java.text.CollationKey) y[1]);
+        });
     }
 
     // A song's title, artist, album and length (s), from its tags, for its tile (as phil's audio.js has them).

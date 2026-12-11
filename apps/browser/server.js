@@ -1,4 +1,4 @@
-// browser's server: its history, bookmarks, settings (store.js: DuckDB), ad blocking's lists
+// browser's server: its history, bookmarks, settings (store.js: PostgreSQL), ad blocking's lists
 // (adblock.js), and what the page can't do itself (a file opened, a window, a file chosen).
 // Runs in the engine's server worker (engine/server.js). A private window's page says
 // so (?private=1 on what it asks): nothing it does is kept.
@@ -12,7 +12,6 @@
 //   GET    /api/history?q=&before=  {visits}: the newest first
 //   DELETE /api/history?url= | ?since=   a page forgotten, or the visits since then (ms; 0: all)
 //   GET    /api/suggest?q=          {pages, bookmarks, searches}: for the address bar
-//   GET    /api/top                 {sites}: the most visited (a new tab's)
 //   POST   /api/bookmarks           {parent, title, url, folder}: {id}; PUT ?id= changed; DELETE ?id=
 //   PUT    /api/zoom                {host, level}: a site's zoom
 //   GET    /api/userscripts         {dir, scripts}; POST {file, enabled} | {create: name} | {edit: file} | {folder: true} (userscripts.js)
@@ -32,7 +31,6 @@
 //   POST   /api/playlist            {url}: a YouTube video added to today's (what's known of it found out after)
 //   GET    /api/playlist?day=       {days: [{day, count}], day, videos}: a day's (the latest's if none)
 //   DELETE /api/playlist?day=&video=
-//   POST   /api/playlist/position   {video, at}: where it was left (s), played from there next time
 //   POST   /api/playlist/watched    {video, watched}; GET /api/playlist/unwatched?limit=: the latest not watched
 //   (A change to the playlist to every window: {playlist: {day}} on /api/events.)
 //   GET    /api/events              (server-sent) addresses to open in a new tab (`browser URL` with a window open)
@@ -66,6 +64,7 @@ import { sudoPassword } from "../phil/sudo.js";
 export const UI_DIR = new URL("./ui/", import.meta.url);
 
 const AGENT = "phil-browser";
+const MAX_TABS = 2000; // a window's tabs kept (200 once: the rest of a big window's weren't opened again, nothing said)
 
 const home = () => Deno.env.get("HOME") ?? "/";
 const cacheDir = () => join(Deno.env.get("XDG_CACHE_HOME") || join(home(), ".cache"), "phil", "browser");
@@ -90,17 +89,22 @@ export function createServer({ profile = {}, open = null, float = null, appWindo
   // codecs are Linux's.)
   // The sites left as they are (the shield turned off), for salir: a file of their hosts.
   const unblockedFile = join(dirname(adblock.cosmetic), "unblocked.json");
-  const writeUnblocked = () => Deno.mkdir(dirname(unblockedFile), { recursive: true }).then(() => Deno.writeTextFile(unblockedFile, JSON.stringify(store.unblockedSites())));
+  // (A private window's: this engine's while it runs, not kept: the store's would say where it had been.)
+  const privateUnblocked = new Set();
+  const unblockedNow = () => [...new Set([...store.unblockedSites(), ...privateUnblocked])].sort();
+  const writeUnblocked = () => Deno.mkdir(dirname(unblockedFile), { recursive: true }).then(() => Deno.writeTextFile(unblockedFile, JSON.stringify(unblockedNow())));
   try {
     Deno.mkdirSync(dirname(unblockedFile), { recursive: true });
     Deno.writeTextFileSync(unblockedFile, JSON.stringify(store.unblockedSites()));
   } catch (err) {
     console.error(`browser: ${unblockedFile}: ${err.message}`);
   }
-  refreshAdblock(cacheDir()).catch((err) => console.error(`browser: ad blocking's lists weren't fetched (${err.message})`));
+  const freshLists = () => refreshAdblock(cacheDir()).catch((err) => console.error(`browser: ad blocking's lists weren't fetched (${err.message})`));
+  freshLists();
+  setInterval(freshLists, 86_400_000); // (an engine left running for weeks: looked at daily, fetched when a week old)
 
   // Windows listening for addresses to open (server-sent events), and the one last used.
-  const windows = new Map(); // id -> {send, focused, private, title}
+  const windows = new Map(); // id -> {send, focused, private, title, address (Hyprland's, once it's been the one used)}
   let dragTarget = null; // (the window a tab's dragged over, out of its own: tab-over)
 
   // A tab dragged out of a window: a small window of its own (tab-float.html, the engine's float)
@@ -163,7 +167,7 @@ export function createServer({ profile = {}, open = null, float = null, appWindo
       if (m.playlist) for (const w of windows.values()) w.send({ playlist: m.playlist });
       if (m.unblocked) {
         writeUnblocked().catch(() => {});
-        for (const w of windows.values()) w.send({ unblocked: store.unblockedSites() });
+        for (const w of windows.values()) w.send({ unblocked: unblockedNow() });
       }
     });
     setInterval(() => {
@@ -184,7 +188,7 @@ export function createServer({ profile = {}, open = null, float = null, appWindo
   const release = async (req) => {
     const b = await req.json().catch(() => ({}));
     exiting = true;
-    if (kept && b.window && Array.isArray(b.tabs)) store.saveSession(String(b.window), b.tabs.slice(0, 200).map((t) => ({ url: String(t.url ?? ""), title: String(t.title ?? "") })), Number(b.here) || 0, b.ai ?? null);
+    if (kept && b.window && Array.isArray(b.tabs)) store.saveSession(String(b.window), b.tabs.slice(0, MAX_TABS).map((t) => ({ url: String(t.url ?? ""), title: String(t.title ?? "") })), Number(b.here) || 0, b.ai ?? null);
     if (kept) store.forgetSessionsBut([...windows].filter(([, w]) => !w.private).map(([id]) => id));
   };
   const restoring = new Map(); // a saved session opened, decrypted, for its window to take: id -> its data
@@ -192,7 +196,9 @@ export function createServer({ profile = {}, open = null, float = null, appWindo
     if (!windows.delete(id)) return;
     if (exiting) return void (windows.size || (exiting = false));
     setTimeout(() => {
-      if ([...windows.values()].some((w) => !w.private)) store.forgetSession(id);
+      try {
+        if ([...windows.values()].some((w) => !w.private)) store.forgetSession(id);
+      } catch { /* the database gone a moment: kept, then */ }
     }, 3000);
   };
   const started = new Map(); // a download's id -> when it began
@@ -237,7 +243,7 @@ export function createServer({ profile = {}, open = null, float = null, appWindo
       switch (route) {
         case "GET /api/state":
           return json({
-            settings: store.settings(), engines: SEARCH_ENGINES, unblocked: { file: unblockedFile, hosts: store.unblockedSites() }, userscripts: await userscripts.ready.then(() => userscripts.file), notifications: priv ? {} : store.notificationDecisions(), bookmarks: store.bookmarks(), zoom: store.zoomLevels(),
+            settings: store.settings(), engines: SEARCH_ENGINES, unblocked: { file: unblockedFile, hosts: unblockedNow() }, userscripts: await userscripts.ready.then(() => userscripts.file), notifications: priv ? {} : store.notificationDecisions(), bookmarks: store.bookmarks(), zoom: store.zoomLevels(),
             adblock: await exists(adblock.filters) && await exists(adblock.cosmetic) ? adblock : null, incognito, kept, tools: await tools,
             downloadsDir: await Deno.mkdir(join(home(), "Downloads"), { recursive: true }).then(() => join(home(), "Downloads"), () => join(home(), "Downloads")), // (phil's download manager's, too)
           });
@@ -278,8 +284,6 @@ export function createServer({ profile = {}, open = null, float = null, appWindo
           const searches = q && part !== "local" && store.settings().suggest && !priv ? await searchSuggestions(q) : [];
           return json({ pages: part !== "searches" ? store.matches(q) : [], bookmarks, searches });
         }
-        case "GET /api/top":
-          return json({ sites: store.topSites() });
         case "POST /api/bookmarks":
           return json({ id: store.addBookmark(await body()), bookmarks: store.bookmarks() });
         case "PUT /api/bookmarks":
@@ -339,19 +343,13 @@ export function createServer({ profile = {}, open = null, float = null, appWindo
             store.setPlaylistInfo(video, await quickInfo(video).catch(() => ({})));
             told();
             if ((await tools).ytdlp) store.setPlaylistInfo(video, await fullInfo(video).catch(() => ({}))), told();
-          })();
+          })().catch((err) => console.error(`browser: the playlist's ${video}: ${err.message}`)); // (the database gone a moment: not the engine with it)
           return json({ day, video });
         }
         case "POST /api/playlist/watched": {
           // {video, watched}: marked so (its check; played to its end, or skipped, in the playlist's player).
           const { video, watched } = await body();
           store.setWatched(String(video), !!watched);
-          toldPlaylist({ video });
-          return json({ ok: true });
-        }
-        case "POST /api/playlist/position": {
-          const { video, at } = await body();
-          store.setPosition(String(video), Number(at) || 0);
           toldPlaylist({ video });
           return json({ ok: true });
         }
@@ -407,7 +405,8 @@ export function createServer({ profile = {}, open = null, float = null, appWindo
             if (!sessions.ownFile(b.file)) throw httpError(400, "not a saved session of phil's");
             await sessions.load(b.file, String(b.passphrase ?? "")); // (the wrong passphrase: refused, as it is)
           }
-          return json({ file: await sessions.save(String(b.name ?? ""), String(b.passphrase ?? ""), b.data ?? {}, { replace: !!b.replace }) });
+          // (Over that file itself: not one beside it, where its name has what a new one's wouldn't.)
+          return json({ file: await sessions.save(String(b.name ?? ""), String(b.passphrase ?? ""), b.data ?? {}, { replace: !!b.replace, file: b.file ?? null }) });
         }
         case "POST /api/sessions/open": { // {file, passphrase}: decrypted, opened in a new private window (its data given it once)
           const b = await body();
@@ -546,13 +545,15 @@ export function createServer({ profile = {}, open = null, float = null, appWindo
           return json({ ok: true });
         }
         case "POST /api/session": {
-          // {window, tabs: [{url, title}], here}: a window's tabs, to be opened again.
-          const { window: w, tabs, here, ai } = await body();
+          // {window, tabs: [{url, title}], here, ai?}: a window's tabs, to be opened again (its AI
+          // page's with them when it's changed: not sent, as it was kept).
+          const b = await body();
+          const { window: w, tabs, here, ai } = b;
           const aiKept = ai && typeof ai === "object" ? { model: String(ai.model ?? ""), context: String(ai.context ?? "").slice(0, 4_000_000), open: !!ai.open, options: ai.options && typeof ai.options === "object" && JSON.stringify(ai.options).length < 10_000 ? ai.options : {} } : null;
-          if (!priv && Array.isArray(tabs)) store.saveSession(String(w), tabs.slice(0, 200).map((t) => ({ url: String(t.url ?? ""), title: String(t.title ?? "") })), Number(here) || 0, aiKept);
+          if (!priv && Array.isArray(tabs)) store.saveSession(String(w), tabs.slice(0, MAX_TABS).map((t) => ({ url: String(t.url ?? ""), title: String(t.title ?? "") })), Number(here) || 0, "ai" in b ? aiKept : undefined);
           return json({ ok: true });
         }
-        case "GET /api/restore": {
+        case "POST /api/restore": { // (not a GET: it forgets the session it gives)
           // What a window starting opens again: the session it's given (?session=: another window
           // opened for it), else, no other window open, the last one kept; the rest kept, each in
           // a window of its own.
@@ -743,10 +744,11 @@ export function createServer({ profile = {}, open = null, float = null, appWindo
           // every window told (its views: salir reads the file again).
           const { host, on } = await body();
           if (!/^[\w.-]+$/.test(host ?? "")) return json({ ok: false });
-          store.setUnblocked(String(host).toLowerCase(), !!on);
+          if (priv && on) privateUnblocked.add(String(host).toLowerCase());
+          else (privateUnblocked.delete(String(host).toLowerCase()), store.setUnblocked(String(host).toLowerCase(), !!on));
           await writeUnblocked();
-          for (const w of windows.values()) w.send({ unblocked: store.unblockedSites() });
-          tellEngines({ unblocked: true });
+          for (const w of windows.values()) w.send({ unblocked: unblockedNow() });
+          if (!priv) tellEngines({ unblocked: true });
           return json({ ok: true });
         }
         case "POST /api/notify": {
@@ -757,7 +759,7 @@ export function createServer({ profile = {}, open = null, float = null, appWindo
           notifier.show(n, {
             onClick: () => tell({ notificationClick: { id: n.id, tab } }),
             onClose: () => tell({ notificationClosed: { id: n.id, tab } }),
-          });
+          }).catch((err) => console.error(`browser: a notification: ${err.message}`));
           return json({ ok: true });
         }
         case "POST /api/notify-close":
@@ -771,13 +773,22 @@ export function createServer({ profile = {}, open = null, float = null, appWindo
           const w = windows.get(b.id);
           if (w) w.focused = Date.now();
           if (w && typeof b.title === "string") w.title = b.title;
+          // (Which of Hyprland's windows it is: the one used now, if it's titled so. A tab dragged to
+          // it finds it by that: by its title, two windows titled the same took each other's.)
+          if (w && typeof b.title === "string") {
+            const active = await hyprJson("activewindow");
+            if (active?.address && active.title === b.title) {
+              for (const o of windows.values()) if (o !== w && o.address === active.address) o.address = null;
+              w.address = active.address;
+            }
+          }
           return json({ ok: true });
         }
         case "POST /api/tab-float": { // {title, icon, grab}: a tab dragged out: floating; {label}: what it says; {end: true}: let go
           const b = await body();
           if (b.end) endFloat();
           else if (b.title === undefined && b.label !== undefined) floating?.send?.({ label: String(b.label) }); // (what it says, only)
-          else startFloat(b);
+          else startFloat(b).catch((err) => (endFloat(), console.error(`browser: a tab dragged out: ${err.message}`)));
           return json({ ok: true });
         }
         case "GET /api/float-events": { // the floating tab's page: told what to say, and to close
@@ -811,7 +822,10 @@ export function createServer({ profile = {}, open = null, float = null, appWindo
           const b = await body();
           const from = windows.get(b.id);
           const at = b.end ? null : await windowAtPointer();
-          const hit = at && [...windows].find(([id, w]) => id !== b.id && w.title === at.title && !!w.private === !!from?.private);
+          // (The window there: the one known by Hyprland's address; by its title if none's known yet.)
+          const others = [...windows].filter(([id, w]) => id !== b.id && !!w.private === !!from?.private);
+          const known = at && [...windows.values()].some((w) => w.address === at.address);
+          const hit = at && (known ? others.find(([, w]) => w.address === at.address) : others.find(([, w]) => !w.address && w.title === at.title));
           if (dragTarget && dragTarget !== hit?.[0]) windows.get(dragTarget)?.send({ dragOver: null });
           dragTarget = hit?.[0] ?? null;
           if (!hit) return json({ target: false, moved: false });

@@ -205,22 +205,81 @@ function stop(t) {
   t.video.load();
 }
 
+// Its stream's address now (asked each time it's connected: a signed one expires); null:
+// not given (tried again after a while), or the tile plays something else by now.
+async function mpvSource(t, player) {
+  try {
+    const source = await api(`api/source?id=${encodeURIComponent(t.camera.id)}&profile=${encodeURIComponent(t.profile ?? "")}`);
+    return player === t.player ? source : null;
+  } catch (err) {
+    if (player === t.player) retryMpv(t, player, err.message);
+    return null;
+  }
+}
+
+// Not playing (the stream ended, couldn't be read, its address wasn't given): connected again
+// after a while, longer each time in a row (3 s, then up to a minute), in the same player. (A
+// new one each time, every 3 s for as long as a camera was off: mpv torn down and made in
+// salir's own thread, every window held a moment each time.)
+const RETRY_S = [3, 6, 12, 24, 48, 60];
+function retryMpv(t, player, why) {
+  say(t, `${why}: trying again…`);
+  clearTimeout(player.retry);
+  const wait = RETRY_S[Math.min(t.fails ?? 0, RETRY_S.length - 1)];
+  t.fails = (t.fails ?? 0) + 1;
+  player.retry = setTimeout(() => {
+    if (player !== t.player) return;
+    if (!player.embed) return play(t); // (no player yet: its address never came)
+    t.connects++;
+    connectMpv(t, player);
+  }, wait * 1000);
+}
+
+// The player's stream read (again). Not a tile hidden behind the one filling the window: it
+// waits (suspended) till the wall's back.
+async function connectMpv(t, player) {
+  if (focused && focused !== t) return void (player.suspended = true);
+  player.suspended = false;
+  const source = await mpvSource(t, player);
+  if (!source) return;
+  if (focused && focused !== t) return void (player.suspended = true);
+  player.embed.send({ command: ["loadfile", source.url, "replace"] });
+}
+
+// One camera filling the window: the others, hidden behind it, let go of their streams (they
+// were read and decoded on, unseen: a camera's place and the GPU's work each), and take them up
+// again when the wall's back. (mpv's: the other ways are a browser's, --browser.)
+function suspend(t) {
+  const p = t.player;
+  if (p?.mode !== "mpv" || !p.embed || p.suspended) return;
+  p.suspended = true;
+  clearTimeout(p.retry);
+  p.embed.send({ command: ["stop"] });
+}
+function resume(t) {
+  const p = t.player;
+  if (!p?.suspended || !p.embed) return;
+  say(t, "Connecting…");
+  connectMpv(t, p);
+}
+
+// The stats' properties (showMpvStats): heard only while they're shown, of the tile they're
+// shown for (each changes with every frame: 20 messages a second a tile, read by nobody).
+const STATS = ["estimated-vf-fps", "frame-drop-count", "demuxer-cache-duration", "video-bitrate"];
+function watchStats(player, on) {
+  if (!player?.embed || !!player.stats === on) return;
+  player.stats = on;
+  player.embed.send(on ? { observe: STATS } : { unobserve: STATS });
+}
+
 // mpv: the stream as it is (the server's /api/source), read by mpv, which reconnects
-// itself; when it ends, connected again after a while. No mpv here (the embed's error):
-// the other ways.
+// itself; when it ends, connected again after a while (retryMpv). No mpv here (the embed's
+// error): the other ways.
 async function playMpv(t, player) {
   t.video.hidden = true;
   t.img.hidden = true;
-  let source;
-  try {
-    source = await api(`api/source?id=${encodeURIComponent(t.camera.id)}&profile=${encodeURIComponent(t.profile ?? "")}`);
-  } catch (err) {
-    if (player !== t.player) return;
-    say(t, `${err.message}: trying again…`);
-    player.retry = setTimeout(() => player === t.player && play(t), 3000);
-    return;
-  }
-  if (player !== t.player) return;
+  const source = await mpvSource(t, player);
+  if (!source) return;
   const el = document.createElement("salir-embed");
   // Its buffer (the camera's settings, the list's): automatic, none on the local network
   // (shown as it comes: no cache, no clock to keep to), a second over the internet, whose
@@ -240,24 +299,27 @@ async function playMpv(t, player) {
   el.className = "cam-mpv";
   player.embed = el;
   player.props = {};
-  el.addEventListener("error", (e) => player === t.player && nextMode(t, player, `can't be played by mpv (${e.detail?.error})`));
-  el.addEventListener("message", (e) => {
-    const m = e.detail;
+  // (What has an "error" in it comes as the element's "error" event: a stream that ended in
+  // one, a command refused, as well as no mpv here at all. Only that last is another way's.)
+  const heard = (m) => {
     if (player !== t.player || !m) return;
     if (m.properties) Object.assign(player.props, m.properties);
     if (m.event === "playback-restart") {
       say(t, "");
-      player.lastData = Date.now();
+      t.fails = 0;
       if (!player.logged) (player.logged = true), log(`${t.camera.id}: mpv plays (${player.props.width}×${player.props.height}, ${player.props["video-codec"] ?? "?"})`);
     } else if (m.event === "end-file" && m.reason !== "stop") {
-      say(t, `${m.error ?? "The stream ended"}: trying again…`);
-      player.retry = setTimeout(() => player === t.player && play(t), 3000);
-    }
-  });
+      if (!player.suspended) retryMpv(t, player, m.error ?? "The stream ended");
+    } else if (m.command) retryMpv(t, player, `mpv: ${m.error}`);
+    else if (!m.event && m.error) nextMode(t, player, `can't be played by mpv (${m.error})`);
+  };
+  el.addEventListener("error", (e) => heard(e.detail));
+  el.addEventListener("message", (e) => heard(e.detail));
   t.el.prepend(el);
   t.el.classList.add("mpv");
-  el.send({ observe: ["width", "height", "video-codec", "estimated-vf-fps", "frame-drop-count", "demuxer-cache-duration", "video-bitrate"] });
-  el.send({ command: ["loadfile", source.url, "replace"] });
+  el.send({ observe: ["width", "height", "video-codec"] });
+  if (focused && focused !== t) player.suspended = true; // (made behind the one filling the window: when the wall's back)
+  else el.send({ command: ["loadfile", source.url, "replace"] });
 }
 
 // A camera's buffer, in seconds (its setting; automatic: none here, a second over the internet).
@@ -344,11 +406,13 @@ async function run(t, player) {
   let trimmed = 0;
   const pump = () => {
     if (buffer.updating || !queue.length || player !== t.player) return;
+    const chunk = queue.length > 1 ? concat(...queue.splice(0)) : queue.shift();
     try {
-      buffer.appendBuffer(queue.length > 1 ? concat(...queue.splice(0)) : queue.shift());
+      buffer.appendBuffer(chunk);
     } catch (err) {
-      if (err.name === "QuotaExceededError") buffer.remove(0, Math.max(0, t.video.currentTime - 2));
-      else throw err;
+      if (err.name !== "QuotaExceededError") throw err;
+      queue.unshift(chunk); // (not lost: added once there's room, the removal's "updateend")
+      buffer.remove(0, Math.max(0, t.video.currentTime - 2));
     }
   };
   buffer.addEventListener("updateend", () => {
@@ -419,6 +483,7 @@ function focusTile(t) {
   t.el.classList.add("focused");
   document.body.classList.add("focused");
   document.title = `${t.camera.name} — camview`;
+  for (const o of tiles) o === t ? resume(o) : suspend(o);
   showControls(t);
   wall.focus({ preventScroll: true });
 }
@@ -433,6 +498,7 @@ function unfocusTile({ keep = false } = {}) {
   document.body.classList.remove("focused");
   document.title = "Cameras — camview";
   if (!statsBox.hidden) showStats(false, { remember: false });
+  for (const o of tiles) resume(o);
   wall.focus({ preventScroll: true });
 }
 
@@ -668,6 +734,7 @@ function showStats(on, { remember = true } = {}) {
   clearInterval(statsTimer);
   last = null;
   if (on) updateStats(), (statsTimer = setInterval(updateStats, 1000));
+  else for (const t of tiles) watchStats(t.player, false);
 }
 
 function updateStats() {
@@ -701,6 +768,7 @@ function updateStats() {
 
 // mpv's, from its properties.
 function showMpvStats(t, p) {
+  watchStats(p, true); // (this player's, from now: another's since they were shown)
   const v = p.props ?? {}, up = Math.round((Date.now() - p.started) / 1000);
   statsBox.textContent = [
     `stream    ${MODE_NAMES.mpv}${v["video-codec"] ? ` (${v["video-codec"]})` : ""}`,

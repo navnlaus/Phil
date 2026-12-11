@@ -79,7 +79,7 @@ export function decode(bytes, { partial = false } = {}) {
 }
 
 /** What a file's bytes would be, if text: {encoding, bom} (UTF-8 unless they say or look otherwise). */
-export function sniffEncoding(bytes) {
+function sniffEncoding(bytes) {
   const starts = (...b) => b.every((x, i) => bytes[i] === x);
   const bom = starts(0xef, 0xbb, 0xbf) ? "utf-8" : starts(0xff, 0xfe) ? "utf-16le" : starts(0xfe, 0xff) ? "utf-16be" : null;
   return { encoding: bom ?? utf16Guess(bytes) ?? "utf-8", bom: !!bom };
@@ -99,7 +99,7 @@ function utf16Guess(bytes) {
 }
 
 /** `text` as bytes in `encoding` (see ENCODINGS), with its BOM if `bom`. */
-export function encode(text, encoding = "utf-8", bom = false) {
+function encode(text, encoding = "utf-8", bom = false) {
   if (encoding === "utf-8") {
     const body = new TextEncoder().encode(text);
     if (!bom) return body;
@@ -152,8 +152,13 @@ export async function write({ path, text, mtime = null, force = false, sudo, enc
   } catch (err) {
     await Deno.remove(tmp).catch(() => {});
     if (!(err instanceof Deno.errors.PermissionDenied)) throw err;
-    if (!root) throw httpError(403, `${basename(real)} can't be written here (it's root's)`);
-    await sudoWrite(real, bytes, sudo);
+    // (Yours to write, in a folder that isn't (no file can be made beside it): written where it is,
+    // not asked for root's password, or refused as root's.)
+    const inPlace = stat ? await Deno.writeFile(real, bytes).then(() => true, (e) => (e instanceof Deno.errors.PermissionDenied ? false : Promise.reject(e))) : false;
+    if (!inPlace) {
+      if (!root) throw httpError(403, `${basename(real)} can't be written here (it's root's)`);
+      await sudoWrite(real, bytes, sudo);
+    }
   }
   wrote(real);
   return { path, mtime: (await Deno.stat(path)).mtime?.getTime() ?? 0 };
