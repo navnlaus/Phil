@@ -236,6 +236,7 @@ function show(tab) {
 
 // (`moved`: gone to another window: not one closed, to open again here too.)
 function close(tab, { moved = false } = {}) {
+  tab.aiStop?.(); // (the AI page's answer coming: stopped, what's come kept)
   const i = state.tabs.indexOf(tab);
   if (i < 0) return;
   if (tab.url && !internalOf(tab.url) && !moved) state.closed.push({ url: tab.url, index: i });
@@ -2643,6 +2644,9 @@ async function aiPage(tab) {
   for (const c of [".o-font", ".o-size"]) $(c, page).addEventListener("change", () => requestAnimationFrame(follow));
   let running = null;
   stop.addEventListener("click", () => running?.abort());
+  // (The page left as it answers, its tab closed with it: stopped there, what's come kept. It
+  // went on unseen, with no Stop, into a page that was gone, and was lost to the one opened next.)
+  tab.aiStop = () => (running?.abort(), keep());
   // (What's loaded, and how much GPU memory it takes: Unload, all of them freed.)
   const unload = $(".unload", page);
   let loaded = [];

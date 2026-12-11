@@ -330,6 +330,9 @@ async function save(overwrite = false) {
     const r = await res.json();
     saved.className = "";
     saved.textContent = `Saved ${r.path.split("/").pop()}: ${formatSize(r.bytes)}, ${r.width} × ${r.height}`;
+    // (The original replaced: the page begun again on it as it is now. It kept the old one's size and
+    // crop, and the next save cut what's there by them: a right half one pixel wide.)
+    if (r.path === S.info.path) setTimeout(() => location.reload(), 1500);
   } catch (err) {
     saved.className = "failed";
     saved.textContent = `Couldn't save: ${err.message}`;

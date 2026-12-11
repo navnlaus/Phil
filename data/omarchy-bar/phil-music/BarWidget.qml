@@ -70,8 +70,9 @@ BarWidget {
   }
 
   // The position as it plays, and the file going stale (the engine gone).
+  // (Every 5 s while there's nothing of phil's to show: looked for each second, for as long as the bar ran.)
   Timer {
-    interval: 1000
+    interval: root.music === null ? 5000 : 1000
     running: true
     repeat: true
     onTriggered: {

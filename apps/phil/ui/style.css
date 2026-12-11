@@ -445,6 +445,9 @@ main { padding-top: var(--bar-h); }
   aspect-ratio: 16 / 9;
   overflow: hidden;
   --label-h: 0px; /* room the label takes under the thumbnail */
+  /* What's in a tile off the screen isn't laid out or painted till it's near (its size is the
+     grid's and its shape's, not its content's): a folder of 100,000 was all drawn, each time. */
+  content-visibility: auto;
 }
 .tile, .tile * { -webkit-user-drag: none; }
 .tile.selected { -webkit-user-drag: element; } /* dragged out as files (startsFileDrag in app.js) */

@@ -96,7 +96,10 @@ export class Player {
     if (paused) await this.#command(["set_property", "pause", true]); // (not a moment of it heard)
     await this.#command(["loadfile", item.song ? item.song.path : item.station.url, "replace", -1, ...(start ? [`start=${start}`] : [])]);
     if (!paused) await this.#command(["set_property", "pause", false]);
-    if (item.station) {
+    // (Still the one played: another asked for while this one loaded has its own asking, and this
+    // one's went on beside it for good, the timer no one's to stop.)
+    if (item.station && this.queue[this.at] === item) {
+      clearInterval(this.#radioTimer);
       const ask = async () => {
         const now = await nowPlaying(item.station).catch(() => null);
         if (this.queue[this.at] !== item) return;
@@ -288,11 +291,13 @@ export class Player {
   // playing unheard of or both at once.)
   #starting = null;
   #failed = 0; // songs that couldn't be played, in a row
+  #entry = 0; // what mpv last loaded (a loadfile's playlist_entry_id: an end-file's says whose end it is)
   #start() {
     if (this.#mpv) return Promise.resolve(this.#mpv);
     return this.#starting ??= this.#startNow().finally(() => (this.#starting = null));
   }
   async #startNow() {
+    this.#entry = 0; // (a new mpv's numbers begin again)
     this.socketPath ??= await this.#socketPath();
     await Deno.remove(this.socketPath).catch(() => {});
     const args = ["--idle=yes", "--no-video", "--no-terminal", "--audio-display=no", "--force-window=no", `--volume=${this.volume}`,
@@ -357,6 +362,7 @@ export class Player {
   }
 
   #onMessage(m) {
+    if (m.data?.playlist_entry_id) this.#entry = Math.max(this.#entry, m.data.playlist_entry_id); // (a loadfile's answer)
     if (m.request_id && this.#requests.has(m.request_id)) {
       this.#requests.get(m.request_id)(m);
       this.#requests.delete(m.request_id);
@@ -376,6 +382,8 @@ export class Player {
       }
     } else if (m.event === "end-file") { // ("stop": the one another replaced, or a station paused)
       if (m.reason !== "eof" && m.reason !== "error") return;
+      // (An earlier load's, come late, one that couldn't be read with another asked for since: not this one's end.)
+      if (m.playlist_entry_id && m.playlist_entry_id < this.#entry) return;
       // A song ended, or can't be played: the next; a station: played again.
       if (this.queue[this.at]?.station) return void (!this.paused && this.#reconnect());
       // (Ones that can't be played, one after another: once through the queue, then no more. Its

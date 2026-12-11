@@ -42,8 +42,9 @@ BarWidget {
   }
 
   // A job passes 10 seconds, or phil stops writing (gone), with nothing new in the file.
+  // (Every 5 s while there's nothing of phil's to show: looked for each second, for as long as the bar ran.)
   Timer {
-    interval: 1000
+    interval: root.progress === null ? 5000 : 1000
     running: true
     repeat: true
     onTriggered: {
